@@ -1,0 +1,115 @@
+"""Testy logiki Giełdowego Analityka PRO bez uruchamiania interfejsu Streamlit."""
+import ast
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+APP_SOURCE = Path(__file__).resolve().parents[1] / "app.py"
+TREE = ast.parse(APP_SOURCE.read_text(encoding="utf-8"))
+
+
+def load_pure_function(name):
+    """Ładuje wyłącznie wskazaną funkcję z app.py, bez efektów ubocznych UI."""
+    node = next(
+        (item for item in TREE.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == name),
+        None,
+    )
+    if node is None:
+        raise AssertionError(f"Nie znaleziono funkcji {name} w app.py")
+    namespace = {"pd": pd, "STARTING_CASH": 2200.0}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(APP_SOURCE), "exec"), namespace)
+    return namespace[name]
+
+
+assess = load_pure_function("assess")
+risk_snapshot = load_pure_function("risk_snapshot")
+learning_profile = load_pure_function("learning_profile")
+holdings_from_trades = load_pure_function("holdings_from_trades")
+
+
+class TechnicalAnalysisTests(unittest.TestCase):
+    def test_assess_returns_neutral_for_insufficient_history(self):
+        label, score, explanation = assess(pd.DataFrame())
+        self.assertEqual(label, "Brak danych")
+        self.assertEqual(score, 0)
+        self.assertTrue(explanation)
+
+    def test_assess_scores_positive_trend(self):
+        data = pd.DataFrame([{
+            "Close": 110.0, "SMA20": 105.0, "SMA50": 100.0, "RSI14": 60.0
+        }] * 55)
+        label, score, _ = assess(data)
+        self.assertEqual(score, 3)
+        self.assertEqual(label, "Pozytywny układ techniczny")
+
+
+class RiskTests(unittest.TestCase):
+    def test_risk_snapshot_handles_missing_high_low(self):
+        data = pd.DataFrame({"Close": range(100, 130)})
+        self.assertEqual(risk_snapshot(data, 129.0), {})
+
+    def test_risk_snapshot_returns_positive_atr_and_position(self):
+        close = list(range(100, 130))
+        data = pd.DataFrame({
+            "Close": close,
+            "High": [value + 2 for value in close],
+            "Low": [value - 2 for value in close],
+        })
+        result = risk_snapshot(data, 129.0)
+        self.assertGreater(result["ATR"], 0)
+        self.assertGreater(result["Wielkość pozycji"], 0)
+        self.assertGreater(result["Cel"], 129.0)
+        self.assertLess(result["Stop"], 129.0)
+
+
+class PortfolioAndLearningTests(unittest.TestCase):
+    def test_holdings_net_buy_and_sell(self):
+        trades = [
+            {"ticker": "PKN.WA", "side": "BUY", "quantity": 5},
+            {"ticker": "PKN.WA", "side": "SELL", "quantity": 2},
+            {"ticker": "AAPL", "side": "BUY", "quantity": 1},
+        ]
+        self.assertEqual(holdings_from_trades(trades), {"PKN.WA": 3.0, "AAPL": 1.0})
+
+    def test_learning_profile_waits_for_three_closed_forecasts(self):
+        forecasts = [
+            {"ticker": "PKN.WA", "status": "Trafna"},
+            {"ticker": "PKN.WA", "status": "Nietrafna"},
+        ]
+        profile = learning_profile(forecasts, "PKN.WA")
+        self.assertEqual(profile["count"], 2)
+        self.assertIsNone(profile["accuracy"])
+        self.assertEqual(profile["adjustment"], 0)
+
+    def test_learning_profile_adjusts_after_three_forecasts(self):
+        forecasts = [
+            {"ticker": "PKN.WA", "status": "Trafna"},
+            {"ticker": "PKN.WA", "status": "Trafna"},
+            {"ticker": "PKN.WA", "status": "Trafna"},
+            {"ticker": "AAPL", "status": "Nietrafna"},
+        ]
+        profile = learning_profile(forecasts, "PKN.WA")
+        self.assertEqual(profile["count"], 3)
+        self.assertEqual(profile["accuracy"], 100.0)
+        self.assertEqual(profile["adjustment"], 1)
+
+
+class ApplicationStructureTests(unittest.TestCase):
+    def test_persistent_storage_functions_exist(self):
+        names = {
+            item.name for item in TREE.body
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        self.assertTrue({"load_state", "save_state", "load_portfolio", "save_portfolio",
+                         "load_forecasts", "save_forecasts"}.issubset(names))
+
+    def test_secrets_are_read_from_streamlit_configuration(self):
+        source = APP_SOURCE.read_text(encoding="utf-8")
+        self.assertIn('st.secrets.get("SUPABASE_URL"', source)
+        self.assertIn('st.secrets.get("SUPABASE_SECRET_KEY"', source)
+        self.assertNotIn("sb_secret_", source)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
