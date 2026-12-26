@@ -228,6 +228,7 @@ class SignalEngineTests(unittest.TestCase):
         result = validate_market_data(data)
         self.assertTrue(any("Powielone daty" in issue for issue in result["issues"]))
         self.assertTrue(any("Ujemny wolumen" in issue for issue in result["issues"]))
+        self.assertFalse(result["valid"])
 
 
     def test_benchmark_buy_hold_return_uses_requested_window(self):
