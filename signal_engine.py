@@ -361,6 +361,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             q = q.dropna().drop_duplicates("Date").sort_values("Date")
             prices[str(ticker)] = {row.Date: float(row.Close) for row in q.itertuples(index=False) if row.Close > 0}
     rows = [row for _, row in d.iterrows()]
+    enforce_market_cap = "Rynek" in d.columns
+    effective_market_cap = market_cap if enforce_market_cap else 100.0
     events = sorted(set(d["_entry"].dt.normalize()).union(set(d["_exit"].dt.normalize())))
     if prices:
         for series in prices.values():
@@ -398,7 +400,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             row = trade.drop(labels=["_entry", "_exit", "_return", "_entry_price", "_exit_price"]).to_dict()
             market = str(row.get("Rynek", "Nieokreślony"))
             market_used = sum(p["capital"] for p in active if p["market"] == market)
-            market_room = max(0.0, equity_now * market_cap / 100 - market_used)
+            market_room = max(0.0, equity_now * effective_market_cap / 100 - market_used)
             capital = min(cash, equity_now * allocation / 100, market_room)
             if capital <= 0:
                 rejected += 1
@@ -426,7 +428,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
     return {"trades": pd.DataFrame(results), "starting_cash": cash0, "ending_equity": ending,
             "total_return_pct": (ending / cash0 - 1) * 100, "max_drawdown_pct": drawdown,
             "executed": len(results), "rejected": rejected,
-            "mark_to_market": use_mtm, "max_market_exposure_pct": market_cap,
+            "mark_to_market": use_mtm, "max_market_exposure_pct": effective_market_cap,
             "reason": "Codzienna wycena po cenach zamknięcia." if use_mtm else "Brak pełnych notowań dziennych — obsunięcie tylko zrealizowane."}
 
 
