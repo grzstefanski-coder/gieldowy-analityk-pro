@@ -170,6 +170,28 @@ class SignalEngineTests(unittest.TestCase):
         self.assertEqual(result["rejected"], 1)
         self.assertEqual(set(result["trades"]["Ticker"]), {"AAA", "CCC"})
 
+    def test_portfolio_backtest_halts_new_entries_after_drawdown_limit(self):
+        from signal_engine import simulate_portfolio_backtest
+
+        trades = pd.DataFrame([
+            {"Ticker": "AAA", "Rynek": "USA", "entry_date": "2026-01-02", "exit_date": "2026-01-06",
+             "entry_price": 100.0, "exit_price": 70.0, "net_return_pct": -30.0},
+            {"Ticker": "BBB", "Rynek": "GPW", "entry_date": "2026-01-05", "exit_date": "2026-01-08",
+             "entry_price": 100.0, "exit_price": 110.0, "net_return_pct": 10.0},
+        ])
+        prices = {"AAA": pd.DataFrame({
+            "Date": pd.to_datetime(["2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06"]),
+            "Close": [100.0, 70.0, 70.0, 70.0, 70.0],
+        })}
+        result = simulate_portfolio_backtest(
+            trades, starting_cash=1000, max_positions=3, max_allocation_pct=50,
+            market_data=prices, max_market_exposure_pct=100, max_drawdown_stop_pct=10,
+        )
+        self.assertTrue(result["entries_halted"])
+        self.assertEqual(result["executed"], 1)
+        self.assertEqual(result["stopped_entries"], 1)
+        self.assertEqual(result["halt_date"].strftime("%Y-%m-%d"), "2026-01-03")
+
     def test_portfolio_backtest_marks_open_positions_to_daily_market_prices(self):
         from signal_engine import simulate_portfolio_backtest
 
