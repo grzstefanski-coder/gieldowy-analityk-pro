@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -608,10 +608,18 @@ with tab_backtest:
     st.caption(f"Instrumenty: {len(bt_tickers)} • historia: do 5 lat • wejście: następna sesja • koszt rundy: {round_trip_cost:.2f}%.")
     if st.button("Uruchom test strategii", type="primary", disabled=not bt_tickers):
         all_returns = []
+        data_quality_issues = []
+        rejected_data = 0
         progress = st.progress(0, text="Przygotowuję test...")
         for index, (market, symbol) in enumerate(bt_tickers):
             try:
                 hist = load_history(symbol, "5y").copy()
+                quality = validate_market_data(hist)
+                if not quality["valid"]:
+                    rejected_data += 1
+                    data_quality_issues.append({"Ticker": symbol, "Problemy": " ".join(quality["issues"])})
+                    progress.progress((index + 1) / len(bt_tickers), text=f"Odrzucam błędne dane {symbol} ({index + 1}/{len(bt_tickers)})")
+                    continue
                 trades = backtest_long_signals(hist, horizon=int(horizon), round_trip_cost_pct=float(round_trip_cost))
                 if not trades.empty:
                     trades["Rynek"] = market
@@ -627,12 +635,22 @@ with tab_backtest:
             st.session_state["backtest_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
             st.session_state["backtest_horizon"] = int(horizon)
             st.session_state["backtest_cost"] = float(round_trip_cost)
+            st.session_state["backtest_data_quality"] = data_quality_issues
+            st.session_state["backtest_rejected_data"] = rejected_data
         else:
             st.warning("Nie znaleziono wystarczających danych lub transakcji dla wybranych instrumentów.")
     if "backtest_results" in st.session_state:
         bt = st.session_state["backtest_results"]
         h = st.session_state.get("backtest_horizon", horizon)
         st.caption(f"Ostatni test: {st.session_state.get('backtest_time', '—')} • horyzont: {h} sesji • koszt rundy: {st.session_state.get('backtest_cost', round_trip_cost):.2f}%")
+        rejected_quality = st.session_state.get("backtest_rejected_data", 0)
+        if rejected_quality:
+            st.warning(f"Pominięto {rejected_quality} instrumentów z nieprawidłowymi danymi OHLC. Szczegóły poniżej.")
+            quality_rows = st.session_state.get("backtest_data_quality", [])
+            if quality_rows:
+                st.dataframe(pd.DataFrame(quality_rows), use_container_width=True, hide_index=True)
+        else:
+            st.success("Kontrola jakości danych OHLC: brak wykrytych błędów krytycznych w analizowanych instrumentach.")
         net = pd.to_numeric(bt["net_return_pct"], errors="coerce")
         gross = pd.to_numeric(bt["gross_return_pct"], errors="coerce")
         count = len(bt)
