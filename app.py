@@ -608,6 +608,7 @@ with tab_backtest:
     st.caption(f"Instrumenty: {len(bt_tickers)} • historia: do 5 lat • wejście: następna sesja • koszt rundy: {round_trip_cost:.2f}%.")
     if st.button("Uruchom test strategii", type="primary", disabled=not bt_tickers):
         all_returns = []
+        backtest_market_data = {}
         data_quality_issues = []
         rejected_data = 0
         progress = st.progress(0, text="Przygotowuję test...")
@@ -620,6 +621,7 @@ with tab_backtest:
                     data_quality_issues.append({"Ticker": symbol, "Problemy": " ".join(quality["issues"])})
                     progress.progress((index + 1) / len(bt_tickers), text=f"Odrzucam błędne dane {symbol} ({index + 1}/{len(bt_tickers)})")
                     continue
+                backtest_market_data[symbol] = hist[["Date", "Close"]].copy() if "Date" in hist.columns else hist.reset_index()[["Date", "Close"]].copy()
                 trades = backtest_long_signals(hist, horizon=int(horizon), round_trip_cost_pct=float(round_trip_cost))
                 if not trades.empty:
                     trades["Rynek"] = market
@@ -638,6 +640,7 @@ with tab_backtest:
         if all_returns:
             bt = pd.concat(all_returns, ignore_index=True)
             st.session_state["backtest_results"] = bt
+            st.session_state["backtest_market_data"] = backtest_market_data
             st.session_state["backtest_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
             st.session_state["backtest_horizon"] = int(horizon)
             st.session_state["backtest_cost"] = float(round_trip_cost)
@@ -699,13 +702,16 @@ with tab_backtest:
         portfolio_start = pc1.number_input("Kapitał startowy (PLN)", min_value=100.0, max_value=1000000.0, value=2200.0, step=100.0, key="bt_portfolio_cash")
         portfolio_slots = pc2.number_input("Maks. jednoczesnych pozycji", min_value=1, max_value=20, value=5, step=1, key="bt_portfolio_slots")
         portfolio_allocation = pc3.number_input("Maks. alokacja na pozycję (%)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="bt_portfolio_allocation")
-        portfolio_result = simulate_portfolio_backtest(bt, portfolio_start, int(portfolio_slots), portfolio_allocation)
+        portfolio_result = simulate_portfolio_backtest(
+            bt, portfolio_start, int(portfolio_slots), portfolio_allocation,
+            st.session_state.get("backtest_market_data", {})
+        )
         p1, p2, p3, p4 = st.columns(4)
         p1.metric("Kapitał końcowy", f"{portfolio_result['ending_equity']:.2f} zł")
         p2.metric("Łączna stopa zwrotu", f"{portfolio_result['total_return_pct']:+.2f}%")
-        p3.metric("Obsunięcie zrealizowane", f"{portfolio_result['max_drawdown_pct']:.2f}%")
+        p3.metric("Maks. obsunięcie", f"{portfolio_result['max_drawdown_pct']:.2f}%")
         p4.metric("Wykonane / pominięte", f"{portfolio_result['executed']} / {portfolio_result['rejected']}")
-        st.caption("Symulacja zakłada stały limit alokacji na pozycję, rozlicza kapitał po zamknięciu transakcji i nie wycenia otwartych pozycji po drodze. Nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik jest przybliżeniem, nie pełnym backtestem egzekucji.")
+        st.caption(("Kapitał portfela jest wyceniany codziennie po kursach zamknięcia; obsunięcie obejmuje także niezrealizowane straty." if portfolio_result.get("mark_to_market") else "Brak kompletnych notowań dziennych dla wyceny; obsunięcie może obejmować tylko zrealizowane wyniki.") + " Symulacja nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik pozostaje przybliżeniem.")
         if not portfolio_result["trades"].empty:
             st.dataframe(portfolio_result["trades"].round(3), use_container_width=True, hide_index=True)
         summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
