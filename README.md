@@ -1,8 +1,8 @@
 # Giełdowy Analityk PRO
 
-Bezpłatny prototyp lokalnego dashboardu do analizy technicznej akcji i ETF-ów.
+Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów. Aktualna aplikacja jest prototypem badawczym z symulowanym portfelem; nie wykonuje transakcji.
 
-## Funkcje wersji 0.1
+## Funkcje aktualnej wersji
 - pobieranie dziennych notowań historycznych przez Yahoo Finance,
 - wykres kursu i średnich SMA20/SMA50,
 - RSI(14) i szacowana zmienność,
@@ -11,6 +11,11 @@ Bezpłatny prototyp lokalnego dashboardu do analizy technicznej akcji i ETF-ów.
 - test historyczny zachowania kursów po sygnale technicznym (5/10/20 sesji),
 - dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
+- analiza podstawowych danych fundamentalnych z Yahoo Finance (jeśli są dostępne),
+- orientacyjna ocena ryzyka na podstawie ATR(14),
+- adaptacyjna korekta punktacji na podstawie co najmniej trzech zamkniętych prognoz danego instrumentu (prosta reguła statystyczna, nie ML),
+- raport agenta z podsumowaniem prognoz i ostatniego skanowania,
+- trwały zapis portfela i prognoz w Supabase (po konfiguracji sekretów),
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
 
 ## Uruchomienie w Windows
@@ -74,3 +79,25 @@ APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
 Przy pierwszym połączeniu aplikacja automatycznie przenosi dostępne lokalne pliki JSON do pustego rekordu w Supabase. Jeżeli dane nie są już dostępne w środowisku Streamlit, przywróć wcześniej pobrane kopie JSON. Eksporty JSON nadal warto przechowywać jako dodatkową kopię bezpieczeństwa.
 
 Aplikacja zapisuje wspólny rekord stanu (portfel + prognozy). Jest to wariant dla jednego właściciela aplikacji, zabezpieczony hasłem, a nie wieloużytkownikowy system kont.
+
+
+## Automatyczne testy
+
+Każdy push do gałęzi `main` oraz każdy pull request uruchamia GitHub Actions:
+
+- instalacja zależności z `requirements.txt`,
+- kontrola składni pliku aplikacji i testów,
+- testy jednostkowe obliczeń technicznych, ATR, portfela i profilu adaptacyjnego,
+- test uruchomienia interfejsu Streamlit z wyłączonym pobieraniem danych rynkowych i bez sekretów.
+
+Wyniki są dostępne w zakładce **Actions** repozytorium: https://github.com/grzstefanski-coder/gieldowy-analityk-pro/actions
+
+Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza poprawne wyświetlenie aplikacji, a nie bieżącą dostępność notowań. Testy CI nie mają dostępu do sekretów produkcyjnych Supabase i nie potwierdzają zapisu w Twojej bazie.
+
+## Ograniczenia analizy
+
+- Adaptacyjna punktacja jest prostą korektą statystyczną, nie samouczącym się modelem ML.
+- Fundamenty zależą od zakresu i jakości danych udostępnianych przez Yahoo Finance.
+- Model ATR jest orientacyjny; nie uwzględnia przewalutowania, poślizgu ani gwarancji realizacji zlecenia stop.
+- Test historyczny nie jest pełnym backtestem portfela i nie uwzględnia wszystkich kosztów transakcyjnych.
+- Raport jest generowany na żądanie. Skaner w aplikacji uruchamia się po kliknięciu; osobna automatyzacja ChatGPT może przygotowywać cykliczne analizy, ale nie uruchamia aplikacji Streamlit w tle.
