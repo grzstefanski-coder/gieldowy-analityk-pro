@@ -703,15 +703,21 @@ with tab_backtest:
         portfolio_slots = pc2.number_input("Maks. jednoczesnych pozycji", min_value=1, max_value=20, value=5, step=1, key="bt_portfolio_slots")
         portfolio_allocation = pc3.number_input("Maks. alokacja na pozycję (%)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="bt_portfolio_allocation")
         portfolio_market_cap = st.slider("Maks. ekspozycja na jeden rynek (%)", min_value=10, max_value=100, value=40, step=5, key="bt_portfolio_market_cap")
+        portfolio_drawdown_stop = st.slider("Zatrzymaj nowe pozycje po obsunięciu (%)", min_value=5, max_value=40, value=15, step=1, key="bt_portfolio_drawdown_stop")
         portfolio_result = simulate_portfolio_backtest(
             bt, portfolio_start, int(portfolio_slots), portfolio_allocation,
-            st.session_state.get("backtest_market_data", {}), float(portfolio_market_cap)
+            st.session_state.get("backtest_market_data", {}), float(portfolio_market_cap),
+            float(portfolio_drawdown_stop)
         )
         p1, p2, p3, p4 = st.columns(4)
         p1.metric("Kapitał końcowy", f"{portfolio_result['ending_equity']:.2f} zł")
         p2.metric("Łączna stopa zwrotu", f"{portfolio_result['total_return_pct']:+.2f}%")
         p3.metric("Maks. obsunięcie", f"{portfolio_result['max_drawdown_pct']:.2f}%")
         p4.metric("Wykonane / pominięte", f"{portfolio_result['executed']} / {portfolio_result['rejected']}")
+        if portfolio_result.get("entries_halted"):
+            st.warning(f"Blokada nowych pozycji: próg obsunięcia {portfolio_drawdown_stop}% został osiągnięty {portfolio_result.get('halt_date')}. Pominięte nowe wejścia: {portfolio_result.get('stopped_entries', 0)}.")
+        else:
+            st.caption(f"Wyłącznik obsunięcia: {portfolio_drawdown_stop}% — próg nie został osiągnięty.")
         st.caption(("Kapitał portfela jest wyceniany codziennie po kursach zamknięcia; obsunięcie obejmuje także niezrealizowane straty. Nowe pozycje podlegają limitowi ekspozycji na pojedynczy rynek." if portfolio_result.get("mark_to_market") else "Brak kompletnych notowań dziennych dla wyceny; obsunięcie może obejmować tylko zrealizowane wyniki.") + " Symulacja nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik pozostaje przybliżeniem.")
         if not portfolio_result["trades"].empty:
             st.dataframe(portfolio_result["trades"].round(3), use_container_width=True, hide_index=True)
