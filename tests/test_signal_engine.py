@@ -56,6 +56,27 @@ class SignalEngineTests(unittest.TestCase):
         self.assertFalse(result["applied"])
         self.assertEqual(result["samples"], 0)
 
+    def test_calibration_is_only_applied_when_holdout_brier_improves(self):
+        forecasts = []
+        for i in range(100):
+            high_probability = (i % 2 == 0)
+            raw_probability = 0.8 if high_probability else 0.2
+            # True frequencies are less extreme than raw probabilities.
+            positive = (i % 5 in (0, 1, 2)) if high_probability else (i % 5 in (0, 1))
+            forecasts.append({
+                "source": "ML Agent",
+                "status": "Trafna" if positive else "Nietrafna",
+                "ml_target": int(positive),
+                "raw_probability": raw_probability,
+                "created": f"2026-01-{(i % 28) + 1:02d}T00:00:{i:02d}",
+            })
+        result = calibrate_probability(0.8, forecasts)
+        self.assertEqual(result["samples"], 100)
+        self.assertTrue(result["applied"], result["reason"])
+        self.assertLess(result["candidate_brier"], result["baseline_brier"] - 0.002)
+        self.assertGreater(result["probability"], 0.5)
+        self.assertLess(result["probability"], 0.8)
+
     def test_missing_volume_is_supported(self):
         data = sample_prices()
         data = data.drop(columns=["Volume"])
