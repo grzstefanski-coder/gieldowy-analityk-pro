@@ -159,7 +159,18 @@ def load_state():
             timeout=15,
         )
         response.raise_for_status()
-        rows = response.json()
+        try:
+            rows = response.json()
+        except ValueError as parse_exc:
+            content_type = response.headers.get("Content-Type", "brak")
+            body_preview = (response.text or "").strip().replace("\\n", " ")[:300]
+            raise RuntimeError(
+                f"Supabase zwrócił odpowiedź bez poprawnego JSON (HTTP {response.status_code}, "
+                f"Content-Type: {content_type}). Początek odpowiedzi: {body_preview or '[pusta odpowiedź]'}. "
+                "Sprawdź Project URL i klucz API w Streamlit Secrets."
+            ) from parse_exc
+        if not isinstance(rows, list):
+            raise RuntimeError("Supabase zwrócił nieoczekiwany format danych zamiast listy rekordów.")
         if rows:
             row = rows[0]
             return {
@@ -170,7 +181,7 @@ def load_state():
         state = _local_state()
         save_state(state)
         return state
-    except requests.RequestException as exc:
+    except (requests.RequestException, RuntimeError) as exc:
         st.error(f"Nie można połączyć się z trwałą bazą Supabase. Dane nie zostały zapisane lokalnie jako pozorny sukces. Szczegóły: {exc}")
         st.stop()
 
