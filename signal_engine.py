@@ -401,7 +401,19 @@ def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0
     split_at = int(np.floor(len(d) * fraction))
     split_at = min(max(split_at, 2), len(d) - 2)
     cutoff = d.iloc[split_at]["_date"]
-    first = d.iloc[:split_at].drop(columns=["_date"])
-    later = d.iloc[split_at:].drop(columns=["_date"])
+    first_raw = d.iloc[:split_at].copy()
+    later_raw = d.iloc[split_at:].copy()
+    # Purge earlier trades whose holding period overlaps the first OOS entry.
+    if "exit_date" in first_raw and "entry_date" in later_raw:
+        first_exit = pd.to_datetime(first_raw["exit_date"], errors="coerce", utc=True)
+        later_entry = pd.to_datetime(later_raw["entry_date"], errors="coerce", utc=True)
+        first_oos_entry = later_entry.min()
+        if pd.notna(first_oos_entry):
+            first_raw = first_raw[first_exit < first_oos_entry]
+    first = first_raw.drop(columns=["_date"])
+    later = later_raw.drop(columns=["_date"])
+    if len(first) < 2 or len(later) < 2:
+        return {**empty, "cutoff": cutoff,
+                "reason": "Po usunięciu nakładających się transakcji zostało za mało danych w jednej z części."}
     return {"in_sample": first, "out_of_sample": later, "cutoff": cutoff,
-            "reason": "Podział chronologiczny; późniejsza część nie uczestniczyła w wyborze reguł."}
+            "reason": "Podział chronologiczny z purgingiem transakcji nachodzących na okres OOS."}
