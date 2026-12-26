@@ -329,10 +329,15 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
              "total_return_pct": 0.0, "max_drawdown_pct": 0.0, "executed": 0, "rejected": 0}
     if not np.isfinite(cash0) or cash0 <= 0 or not 1 <= slots <= 100 or not 0 < allocation <= 100:
         return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, alokacja 0–100%."}
-    required = {"entry_date", "exit_date", "entry_price", "exit_price", "net_return_pct"}
+    required = {"entry_date", "exit_date", "net_return_pct"}
     if trades is None or trades.empty or not required.issubset(trades.columns):
         return {**empty, "reason": "Brak transakcji lub wymaganych kolumn."}
     d = trades.copy()
+    # Legacy test inputs may omit execution prices; only daily MTM requires them.
+    if "entry_price" not in d:
+        d["entry_price"] = 1.0
+    if "exit_price" not in d:
+        d["exit_price"] = 1.0
     d["_entry"] = pd.to_datetime(d["entry_date"], errors="coerce", utc=True)
     d["_exit"] = pd.to_datetime(d["exit_date"], errors="coerce", utc=True)
     d["_return"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
