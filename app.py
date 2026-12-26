@@ -65,6 +65,55 @@ def assess(data):
     label = "Pozytywny układ techniczny" if score == 3 else ("Mieszany układ" if score == 2 else "Słaby układ techniczny")
     return label, score, " • ".join(notes)
 
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_fundamentals(ticker: str) -> dict:
+    """Podstawowe dane spółki z Yahoo Finance; pola mogą być niedostępne."""
+    try:
+        info = yf.Ticker(ticker).info or {}
+        keys = {
+            "Nazwa": "longName", "Sektor": "sector", "Branża": "industry",
+            "Kapitalizacja": "marketCap", "P/E": "trailingPE",
+            "Forward P/E": "forwardPE", "P/B": "priceToBook",
+            "Marża netto": "profitMargins", "ROE": "returnOnEquity",
+            "Dług / kapitał": "debtToEquity", "Wzrost przychodów": "revenueGrowth",
+            "Wzrost zysku": "earningsGrowth", "Przepływy operacyjne": "operatingCashflow",
+            "Wolne przepływy": "freeCashflow", "Dywidenda": "dividendYield",
+            "Beta": "beta", "Waluta": "currency"
+        }
+        return {label: info.get(key) for label, key in keys.items() if info.get(key) is not None}
+    except Exception:
+        return {}
+
+def risk_snapshot(data: pd.DataFrame, entry: float, risk_pct: float = 1.0) -> dict:
+    """Szacunkowy ATR i poziomy ryzyka; nie są gwarantowanymi poziomami realizacji."""
+    if data.empty or len(data) < 25 or entry <= 0:
+        return {}
+    d = data.copy()
+    high = pd.to_numeric(d.get("High"), errors="coerce")
+    low = pd.to_numeric(d.get("Low"), errors="coerce")
+    close = pd.to_numeric(d["Close"], errors="coerce")
+    prev = close.shift(1)
+    tr = pd.concat([(high-low), (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
+    atr = float(tr.rolling(14).mean().iloc[-1])
+    if not pd.notna(atr) or atr <= 0:
+        return {}
+    stop = entry - 2 * atr
+    target = entry + 3 * atr
+    return {"ATR": atr, "Stop": max(0.0, stop), "Cel": target,
+            "Ryzyko %": max(0.0, (entry-stop)/entry*100),
+            "Potencjał %": (target-entry)/entry*100,
+            "Wielkość pozycji": (STARTING_CASH * risk_pct/100) / max(entry-stop, 0.000001)}
+
+def learning_profile(forecasts: list, ticker: str) -> dict:
+    """Prosta kalibracja statystyczna na zamkniętych prognozach, bez trenowania ML."""
+    done = [x for x in forecasts if x.get("ticker") == ticker and x.get("status") in ("Trafna", "Nietrafna")]
+    if len(done) < 3:
+        return {"count": len(done), "accuracy": None, "adjustment": 0}
+    accuracy = sum(x.get("status") == "Trafna" for x in done) / len(done)
+    adjustment = 1 if accuracy >= 0.65 else (-1 if accuracy <= 0.35 else 0)
+    return {"count": len(done), "accuracy": accuracy * 100, "adjustment": adjustment}
+
 def get_storage_config():
     """Odczytuje konfigurację z Streamlit Secrets; klucze nigdy nie trafiają do repo."""
     try:
@@ -258,7 +307,7 @@ else:
     st.warning("Baza trwała nie jest jeszcze podłączona. W Streamlit Cloud pliki lokalne mogą zniknąć po restarcie.")
 
 portfolio = load_portfolio()
-tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz"])
+tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts, tab_fundamentals, tab_report = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz", "Fundamenty i ryzyko", "Raport agenta"])
 
 with tab_analysis:
     with st.sidebar:
@@ -383,14 +432,16 @@ with tab_scanner:
                     results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Brak wystarczających danych"})
                 else:
                     label, score, explanation = assess(hist)
+                    profile = learning_profile(load_forecasts(), symbol)
+                    adjusted_score = max(0, min(4, score + profile["adjustment"]))
                     last = hist.iloc[-1]
                     momentum = (float(last["Close"]) / float(hist.iloc[-21]["Close"]) - 1) * 100
-                    results.append({"Rynek": market, "Ticker": symbol, "Punkty": score, "RSI(14)": round(float(last["RSI14"]), 1) if pd.notna(last["RSI14"]) else None, "Zmiana 20 sesji": round(momentum, 2), "Ocena": label})
+                    results.append({"Rynek": market, "Ticker": symbol, "Punkty": score, "Punkty adaptacyjne": adjusted_score, "Trafność historyczna (%)": round(profile["accuracy"], 1) if profile["accuracy"] is not None else None, "Liczba prognoz": profile["count"], "RSI(14)": round(float(last["RSI14"]), 1) if pd.notna(last["RSI14"]) else None, "Zmiana 20 sesji": round(momentum, 2), "Ocena": label})
             except Exception:
                 results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Błąd pobierania danych"})
             progress.progress((index + 1) / len(scan_tickers), text=f"Sprawdzam {symbol} ({index + 1}/{len(scan_tickers)})")
         progress.empty()
-        ranking = pd.DataFrame(results).sort_values(["Punkty", "Zmiana 20 sesji"], ascending=[False, False], na_position="last").reset_index(drop=True)
+        ranking = pd.DataFrame(results).sort_values(["Punkty adaptacyjne", "Punkty", "Zmiana 20 sesji"], ascending=[False, False, False], na_position="last").reset_index(drop=True)
         st.session_state["market_scan_results"] = ranking
         st.session_state["market_scan_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
     if "market_scan_results" in st.session_state:
@@ -614,6 +665,69 @@ with tab_forecasts:
         st.info("Nie ma jeszcze prognoz. Zapisz pierwszą, aby rozpocząć mierzenie trafności.")
     if not REMOTE_STORAGE:
         st.warning("Podłącz Supabase, aby dziennik prognoz i portfel przetrwały restarty aplikacji. Kopie JSON nadal warto pobierać okresowo.")
+
+
+with tab_fundamentals:
+    st.subheader("📚 Fundamenty spółki i kontrola ryzyka")
+    fticker = st.text_input("Ticker do analizy fundamentalnej", value="AAPL", key="fund_ticker").strip().upper()
+    if st.button("Pobierz fundamenty i ryzyko", key="load_fundamentals"):
+        st.session_state["fundamental_result"] = load_fundamentals(fticker)
+        st.session_state["fundamental_ticker"] = fticker
+        st.session_state["risk_history"] = load_history(fticker, "2y")
+    if st.session_state.get("fundamental_ticker") == fticker:
+        facts = st.session_state.get("fundamental_result", {})
+        if facts:
+            st.dataframe(pd.DataFrame([{"Wskaźnik": k, "Wartość": (f"{v*100:.1f}%" if k in ("Marża netto", "ROE", "Wzrost przychodów", "Wzrost zysku", "Dywidenda") and isinstance(v, (int,float)) and abs(v) < 2 else (f"{v:,.2f}" if isinstance(v,(int,float)) else str(v)))} for k,v in facts.items()]), use_container_width=True, hide_index=True)
+        else:
+            st.warning("Dostawca nie zwrócił danych fundamentalnych dla tego instrumentu.")
+        hist = st.session_state.get("risk_history", pd.DataFrame())
+        if not hist.empty:
+            entry = float(hist.iloc[-1]["Close"])
+            risk = risk_snapshot(hist, entry)
+            if risk:
+                st.markdown("#### Model ryzyka na bazie ATR(14)")
+                a,b,d,e = st.columns(4)
+                a.metric("Cena odniesienia", f"{entry:.2f}")
+                b.metric("Poziom ochronny (2×ATR)", f"{risk['Stop']:.2f}", f"-{risk['Ryzyko %']:.1f}%")
+                d.metric("Cel orientacyjny (3×ATR)", f"{risk['Cel']:.2f}", f"+{risk['Potencjał %']:.1f}%")
+                e.metric("Jednostki przy ryzyku 1% kapitału", f"{risk['Wielkość pozycji']:.3f}")
+                st.caption("Model poglądowy: wielkość pozycji zakłada ryzyko 1% z 2 200 zł i przeliczenie w walucie notowania jest pominięte. ATR nie gwarantuje wykonania stop-loss.")
+    st.info("Wskaźniki fundamentalne zależą od dostępności danych Yahoo Finance; porównuj spółki z tego samego sektora i rynku.")
+
+with tab_report:
+    st.subheader("🗞️ Raport Giełdowego Analityka PRO")
+    now = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
+    st.caption(f"Raport generowany na żądanie • {now}")
+    forecasts_now = load_forecasts()
+    completed = [x for x in forecasts_now if x.get("status") in ("Trafna", "Nietrafna")]
+    pending = [x for x in forecasts_now if x.get("status") == "Oczekuje"]
+    st.write(f"Prognozy ocenione: **{len(completed)}** • oczekujące: **{len(pending)}**")
+    if completed:
+        accuracy = sum(x.get("status") == "Trafna" for x in completed)/len(completed)*100
+        st.metric("Historyczna trafność kierunku", f"{accuracy:.1f}%")
+        by_ticker = pd.DataFrame(completed).groupby("ticker").agg(
+            Prognozy=("status","size"),
+            Trafność=("status",lambda s:(s=="Trafna").mean()*100),
+            Średni_zwrot=("result_pct","mean")
+        ).reset_index().sort_values("Trafność",ascending=False)
+        st.dataframe(by_ticker.round(2), use_container_width=True, hide_index=True)
+    else:
+        st.info("Brak ocenionych prognoz. Raport skuteczności pojawi się po zamknięciu pierwszych obserwacji.")
+    if "market_scan_results" in st.session_state:
+        st.markdown("#### Ostatni ranking skanera")
+        st.dataframe(st.session_state["market_scan_results"].head(10), use_container_width=True, hide_index=True)
+    else:
+        st.info("Uruchom skaner rynku, aby dołączyć ranking okazji do raportu.")
+    report_text = [
+        "# Raport Giełdowego Analityka PRO",
+        f"Data: {now}",
+        f"Prognozy ocenione: {len(completed)}; oczekujące: {len(pending)}",
+        (f"Trafność kierunku: {accuracy:.1f}%" if completed else "Brak ocenionych prognoz."),
+        "Raport informacyjny; nie stanowi rekomendacji inwestycyjnej."
+    ]
+    if "market_scan_results" in st.session_state:
+        report_text += ["", "## Ranking skanera", st.session_state["market_scan_results"].head(10).to_csv(index=False)]
+    st.download_button("Pobierz raport dzienny Markdown", data="\\n".join(report_text), file_name=f"raport_gieldowy_{pd.Timestamp.now().strftime('%Y%m%d')}.md", mime="text/markdown")
 
 st.divider()
 st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
