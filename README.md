@@ -9,6 +9,7 @@ Bezpłatny prototyp lokalnego dashboardu do analizy technicznej akcji i ETF-ów.
 - jawna, prosta punktacja techniczna (0–3),
 - skaner rynku GPW, USA, Europy i Japonii z rankingiem TOP 10,
 - test historyczny zachowania kursów po sygnale technicznym (5/10/20 sesji),
+- dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
 
