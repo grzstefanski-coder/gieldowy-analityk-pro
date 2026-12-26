@@ -1,15 +1,18 @@
-"""Walk-forward machine-learning signal engine for Gieldowy Analityk PRO.
+"""Purged expanding-window ML signal engine for Gieldowy Analityk PRO.
 
-The model is trained only on historical rows whose forward label is already known.
-A chronological holdout is used for out-of-sample diagnostics before the final model
-is refit on all eligible historical observations.
+Validation folds are chronological and separated from training labels by a
+horizon-sized gap, preventing forward-return labels from crossing into a
+validation period. Signals remain experimental, not investment advice.
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, precision_score
+from sklearn.metrics import (
+    accuracy_score, balanced_accuracy_score, brier_score_loss, precision_score,
+)
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 
@@ -20,6 +23,7 @@ FEATURES = [
 ]
 FORWARD_SESSIONS = 10
 MIN_TRAIN_ROWS = 180
+VALIDATION_FOLDS = 3
 
 
 def build_features(data: pd.DataFrame) -> pd.DataFrame:
@@ -76,13 +80,18 @@ def _model() -> Pipeline:
 
 
 def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dict:
-    """Return a current BUY/HOLD/SELL/NO_TRADE signal plus chronological diagnostics."""
-    empty = {"signal": "BRAK DANYCH", "probability_up": None, "validation_accuracy": None,
-             "validation_balanced_accuracy": None, "validation_precision": None,
-             "training_rows": 0, "validation_rows": 0, "horizon": horizon,
-             "reason": "Za mało poprawnych danych do trenowania modelu."}
-    if data is None or len(data) < MIN_TRAIN_ROWS + horizon + 60:
+    """Return a current signal and purged expanding-window out-of-sample metrics."""
+    empty = {
+        "signal": "BRAK DANYCH", "probability_up": None,
+        "validation_accuracy": None, "validation_balanced_accuracy": None,
+        "validation_precision": None, "validation_brier": None,
+        "baseline_accuracy": None, "training_rows": 0, "validation_rows": 0,
+        "validation_folds": 0, "horizon": horizon,
+        "reason": "Za mało poprawnych danych do trenowania modelu.",
+    }
+    if horizon < 1 or data is None or len(data) < MIN_TRAIN_ROWS + horizon + 60:
         return empty
+
     features = build_features(data)
     close = pd.to_numeric(data["Close"], errors="coerce")
     forward_return = close.shift(-horizon) / close - 1
@@ -90,23 +99,46 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     labelled["target"] = (forward_return > 0.005).astype(float)
     labelled.loc[forward_return.isna(), "target"] = np.nan
     labelled = labelled.dropna(subset=["target"])
-    if len(labelled) < MIN_TRAIN_ROWS + 40 or labelled["target"].nunique() < 2:
-        return {**empty, "reason": "Za mało zróżnicowanych obserwacji do wiarygodnego treningu."}
+    if len(labelled) < MIN_TRAIN_ROWS + 90 or labelled["target"].nunique() < 2:
+        return {**empty, "reason": "Za mało zróżnicowanych obserwacji do walidacji kroczącej."}
 
-    split = int(len(labelled) * 0.8)
-    train, valid = labelled.iloc[:split], labelled.iloc[split:]
-    if train["target"].nunique() < 2 or valid.empty:
-        return {**empty, "reason": "Dane nie pozwalają na chronologiczny test modelu."}
+    # Expanding-window validation. gap=horizon purges training observations
+    # whose forward-return labels would otherwise overlap the validation set.
+    test_size = max(30, len(labelled) // 8)
+    splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon)
+    fold_metrics = []
+    validation_count = 0
+    last_train_count = 0
+    try:
+        splits = list(splitter.split(labelled))
+    except ValueError:
+        return {**empty, "reason": "Historia jest zbyt krótka dla walidacji kroczącej."}
 
-    validation_model = _model()
-    validation_model.fit(train[FEATURES], train["target"].astype(int))
-    y_true = valid["target"].astype(int)
-    y_pred = validation_model.predict(valid[FEATURES])
-    accuracy = float(accuracy_score(y_true, y_pred))
-    balanced = float(balanced_accuracy_score(y_true, y_pred))
-    precision = float(precision_score(y_true, y_pred, zero_division=0))
+    for train_idx, valid_idx in splits:
+        train = labelled.iloc[train_idx]
+        valid = labelled.iloc[valid_idx]
+        if len(train) < MIN_TRAIN_ROWS or train["target"].nunique() < 2 or valid["target"].nunique() < 2:
+            continue
+        model = _model()
+        model.fit(train[FEATURES], train["target"].astype(int))
+        y_true = valid["target"].astype(int)
+        probabilities = model.predict_proba(valid[FEATURES])[:, list(model.classes_).index(1)]
+        y_pred = (probabilities >= 0.5).astype(int)
+        majority = int(train["target"].mean() >= 0.5)
+        fold_metrics.append({
+            "accuracy": float(accuracy_score(y_true, y_pred)),
+            "balanced": float(balanced_accuracy_score(y_true, y_pred)),
+            "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+            "brier": float(brier_score_loss(y_true, probabilities)),
+            "baseline": float(accuracy_score(y_true, np.full(len(y_true), majority))),
+        })
+        validation_count += len(valid)
+        last_train_count = len(train)
 
-    # Refit after out-of-sample evaluation; only past labels are included.
+    if len(fold_metrics) < 2:
+        return {**empty, "reason": "Nie udało się uzyskać co najmniej dwóch poprawnych, purged foldów."}
+
+    mean = lambda key: float(np.mean([m[key] for m in fold_metrics]))
     final_model = _model()
     final_model.fit(labelled[FEATURES], labelled["target"].astype(int))
     latest = features.iloc[[-1]]
@@ -123,8 +155,14 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         signal, reason = "TRZYMAJ / CZEKAJ", "Brak wystarczającej przewagi statystycznej dla nowego wejścia."
     return {
         "signal": signal, "probability_up": probability,
-        "validation_accuracy": accuracy, "validation_balanced_accuracy": balanced,
-        "validation_precision": precision, "training_rows": len(labelled),
-        "validation_rows": len(valid), "horizon": horizon, "reason": reason,
+        "validation_accuracy": mean("accuracy"),
+        "validation_balanced_accuracy": mean("balanced"),
+        "validation_precision": mean("precision"),
+        "validation_brier": mean("brier"),
+        "baseline_accuracy": mean("baseline"),
+        "training_rows": len(labelled), "validation_rows": validation_count,
+        "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
+        "horizon": horizon, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
+        "validation_method": "3-fold expanding window; purged gap = forecast horizon",
     }
