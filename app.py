@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -527,27 +527,24 @@ with tab_scanner:
 
 
 with tab_backtest:
-    st.subheader("🧪 Test historyczny sygnałów")
-    st.write("Sprawdzamy, jak zachowywał się kurs po wystąpieniu takiego samego układu technicznego w przeszłości. To badanie sygnałów, a nie symulacja pełnego portfela.")
+    st.subheader("🧪 Test historyczny strategii")
+    st.write("Testuje sygnały techniczne bez podglądania przyszłości: sygnał po zamknięciu sesji, wejście na otwarciu następnej sesji, wyjście po wybranym horyzoncie. Transakcje na jednym instrumencie nie nakładają się.")
     bt_markets = st.multiselect("Rynki do testu", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="bt_markets")
     bt_tickers = [(market, ticker) for market in bt_markets for ticker in MARKET_UNIVERSE[market]]
-    horizon = st.selectbox("Okres oceny po sygnale", [5, 10, 20], index=1, format_func=lambda x: f"{x} sesji", key="bt_horizon")
-    st.caption(f"Instrumenty: {len(bt_tickers)} • historia: do 5 lat • sygnał: kurs > SMA20, SMA20 > SMA50, RSI 50–70.")
-    if st.button("Uruchom test historyczny", type="primary", disabled=not bt_tickers):
+    horizon = st.selectbox("Okres utrzymania pozycji", [5, 10, 20], index=1, format_func=lambda x: f"{x} sesji", key="bt_horizon")
+    round_trip_cost = st.number_input("Szacowany łączny koszt wejścia i wyjścia (%)", min_value=0.0, max_value=3.0, value=0.20, step=0.05, help="Uwzględnij tu prowizje, spread i poślizg. To założenie testu, nie rzeczywista taryfa brokera.")
+    st.caption(f"Instrumenty: {len(bt_tickers)} • historia: do 5 lat • wejście: następna sesja • koszt rundy: {round_trip_cost:.2f}%.")
+    if st.button("Uruchom test strategii", type="primary", disabled=not bt_tickers):
         all_returns = []
         progress = st.progress(0, text="Przygotowuję test...")
         for index, (market, symbol) in enumerate(bt_tickers):
             try:
                 hist = load_history(symbol, "5y").copy()
-                if hist.empty or len(hist) < 100:
-                    progress.progress((index + 1) / len(bt_tickers), text=f"Pomijam {symbol}: za mało danych")
-                    continue
-                signal = (hist["Close"] > hist["SMA20"]) & (hist["SMA20"] > hist["SMA50"]) & hist["RSI14"].between(50, 70)
-                forward_return = (hist["Close"].shift(-int(horizon)) / hist["Close"] - 1) * 100
-                sample = pd.DataFrame({"Rynek": market, "Ticker": symbol, "Zwrot po sygnale (%)": forward_return[signal]})
-                sample = sample.dropna(subset=["Zwrot po sygnale (%)"])
-                if not sample.empty:
-                    all_returns.append(sample)
+                trades = backtest_long_signals(hist, horizon=int(horizon), round_trip_cost_pct=float(round_trip_cost))
+                if not trades.empty:
+                    trades["Rynek"] = market
+                    trades["Ticker"] = symbol
+                    all_returns.append(trades)
             except Exception:
                 pass
             progress.progress((index + 1) / len(bt_tickers), text=f"Testuję {symbol} ({index + 1}/{len(bt_tickers)})")
@@ -557,31 +554,36 @@ with tab_backtest:
             st.session_state["backtest_results"] = bt
             st.session_state["backtest_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
             st.session_state["backtest_horizon"] = int(horizon)
+            st.session_state["backtest_cost"] = float(round_trip_cost)
         else:
-            st.warning("Nie udało się uzyskać wystarczających danych do testu. Spróbuj ponownie później.")
+            st.warning("Nie znaleziono wystarczających danych lub transakcji dla wybranych instrumentów.")
     if "backtest_results" in st.session_state:
         bt = st.session_state["backtest_results"]
         h = st.session_state.get("backtest_horizon", horizon)
-        st.caption(f"Ostatni test: {st.session_state.get('backtest_time', '—')} • horyzont: {h} sesji")
+        st.caption(f"Ostatni test: {st.session_state.get('backtest_time', '—')} • horyzont: {h} sesji • koszt rundy: {st.session_state.get('backtest_cost', round_trip_cost):.2f}%")
+        net = pd.to_numeric(bt["net_return_pct"], errors="coerce")
+        gross = pd.to_numeric(bt["gross_return_pct"], errors="coerce")
         count = len(bt)
-        win_rate = (bt["Zwrot po sygnale (%)"] > 0).mean() * 100
-        avg_return = bt["Zwrot po sygnale (%)"].mean()
-        median_return = bt["Zwrot po sygnale (%)"].median()
+        win_rate = (net > 0).mean() * 100
+        avg_return = net.mean()
+        median_return = net.median()
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Liczba sygnałów", f"{count}")
-        m2.metric("Odsetek dodatnich", f"{win_rate:.1f}%")
-        m3.metric("Średni zwrot", f"{avg_return:+.2f}%")
-        m4.metric("Mediana zwrotu", f"{median_return:+.2f}%")
-        summary = bt.groupby(["Rynek", "Ticker"])["Zwrot po sygnale (%)"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
-        summary.columns = ["Rynek", "Ticker", "Sygnały", "Średni zwrot (%)", "Mediana (%)", "Dodatnie sygnały (%)"]
-        summary = summary.sort_values(["Średni zwrot (%)", "Dodatnie sygnały (%)"], ascending=False)
+        m1.metric("Liczba transakcji", f"{count}")
+        m2.metric("Zyskowne netto", f"{win_rate:.1f}%")
+        m3.metric("Średni zwrot netto", f"{avg_return:+.2f}%")
+        m4.metric("Mediana netto", f"{median_return:+.2f}%")
+        st.caption(f"Średni zwrot brutto: {gross.mean():+.2f}% • suma kosztów modelowych: {st.session_state.get('backtest_cost', round_trip_cost):.2f}% na transakcję.")
+        summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
+        summary.columns = ["Rynek", "Ticker", "Transakcje", "Średni zwrot netto (%)", "Mediana netto (%)", "Zyskowne netto (%)"]
+        summary = summary.sort_values(["Średni zwrot netto (%)", "Zyskowne netto (%)"], ascending=False)
         st.markdown("#### Wyniki według instrumentu")
         st.dataframe(summary.round(2), use_container_width=True, hide_index=True)
-        st.download_button("Pobierz wyniki testu CSV", data=summary.to_csv(index=False).encode("utf-8-sig"), file_name="giełdowy_analityk_test_historyczny.csv", mime="text/csv")
-        st.caption("Ograniczenia: test nie uwzględnia prowizji, spreadu, poślizgu cenowego, podatków ani przewalutowania. Sygnały mogą się nakładać. Wyniki historyczne nie gwarantują przyszłych rezultatów; nie traktuj ich jako rekomendacji.")
+        st.markdown("#### Dziennik transakcji testowych")
+        st.dataframe(bt[["Rynek", "Ticker", "signal_date", "entry_date", "exit_date", "entry_price", "exit_price", "gross_return_pct", "net_return_pct"]].round(3), use_container_width=True, hide_index=True)
+        st.download_button("Pobierz wyniki testu CSV", data=bt.to_csv(index=False).encode("utf-8-sig"), file_name="giełdowy_analityk_test_strategii.csv", mime="text/csv")
+        st.caption("Ograniczenia: test jest long-only, nie modeluje dywidend, podatków, przewalutowania ani częściowych realizacji. Wynik zależy od przyjętego kosztu transakcyjnego; wyniki historyczne nie gwarantują przyszłych rezultatów.")
     else:
-        st.info("Uruchom test, aby sprawdzić historyczne zachowanie kursów po sygnałach.")
-
+        st.info("Uruchom test, aby sprawdzić historyczne zachowanie strategii.")
 
 with tab_forecasts:
     st.subheader("🧠 Dziennik prognoz agenta")
