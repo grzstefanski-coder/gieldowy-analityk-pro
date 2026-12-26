@@ -7,6 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
+from signal_engine import train_and_signal
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -313,7 +314,7 @@ else:
     st.warning("Baza trwała nie jest jeszcze podłączona. W Streamlit Cloud pliki lokalne mogą zniknąć po restarcie.")
 
 portfolio = load_portfolio()
-tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts, tab_fundamentals, tab_report = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz", "Fundamenty i ryzyko", "Raport agenta"])
+tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts, tab_fundamentals, tab_report, tab_ml = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz", "Fundamenty i ryzyko", "Raport agenta", "Sygnały ML"])
 
 with tab_analysis:
     with st.sidebar:
@@ -734,6 +735,52 @@ with tab_report:
     if "market_scan_results" in st.session_state:
         report_text += ["", "## Ranking skanera", st.session_state["market_scan_results"].head(10).to_csv(index=False)]
     st.download_button("Pobierz raport dzienny Markdown", data="\\n".join(report_text), file_name=f"raport_gieldowy_{pd.Timestamp.now().strftime('%Y%m%d')}.md", mime="text/markdown")
+
+
+with tab_ml:
+    st.subheader("🤖 Model uczący się na historii notowań")
+    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Ostatnie 20% oznaczonych obserwacji służy do chronologicznego testu poza próbą, a dopiero potem model jest trenowany na całej dostępnej historii.")
+    st.warning("Sygnały są eksperymentalne. Prawdopodobieństwo nie jest gwarancją, a test historyczny może nie odzwierciedlać przyszłości. Najpierw używaj portfela symulowanego.")
+    ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
+    ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
+    st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: kierunek po 10 sesjach • próg KUP: 62%")
+    if st.button("Trenuj modele i skanuj sygnały", type="primary", disabled=not ml_tickers):
+        ml_rows = []
+        progress = st.progress(0, text="Trenuję modele...")
+        for idx, (market, symbol) in enumerate(ml_tickers):
+            try:
+                hist = load_history(symbol, "5y")
+                result = train_and_signal(hist, horizon=10)
+                ml_rows.append({
+                    "Rynek": market, "Ticker": symbol, "Sygnał": result["signal"],
+                    "Prawdopodobieństwo wzrostu (%)": round(result["probability_up"] * 100, 1) if result["probability_up"] is not None else None,
+                    "Trafność testu poza próbą (%)": round(result["validation_accuracy"] * 100, 1) if result["validation_accuracy"] is not None else None,
+                    "Balanced accuracy (%)": round(result["validation_balanced_accuracy"] * 100, 1) if result["validation_balanced_accuracy"] is not None else None,
+                    "Próba treningowa": result["training_rows"], "Próba testowa": result["validation_rows"],
+                    "Uzasadnienie": result["reason"],
+                })
+            except Exception as exc:
+                ml_rows.append({"Rynek": market, "Ticker": symbol, "Sygnał": "BRAK DANYCH", "Uzasadnienie": f"Błąd analizy: {type(exc).__name__}"})
+            progress.progress((idx + 1) / len(ml_tickers), text=f"Analizuję {symbol} ({idx + 1}/{len(ml_tickers)})")
+        ml_result = pd.DataFrame(ml_rows)
+        order = {"KUP": 0, "TRZYMAJ / CZEKAJ": 1, "SPRZEDAJ / UNIKAJ": 2, "BRAK DANYCH": 3}
+        ml_result["_sort"] = ml_result["Sygnał"].map(order).fillna(4)
+        ml_result = ml_result.sort_values(["_sort", "Prawdopodobieństwo wzrostu (%)"], ascending=[True, False], na_position="last").drop(columns="_sort")
+        st.session_state["ml_signal_results"] = ml_result
+        st.session_state["ml_signal_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
+    if "ml_signal_results" in st.session_state:
+        ml_result = st.session_state["ml_signal_results"]
+        st.caption(f"Ostatni trening i skan: {st.session_state.get('ml_signal_time', '—')}")
+        st.dataframe(ml_result, use_container_width=True, hide_index=True)
+        st.download_button("Pobierz sygnały ML CSV", data=ml_result.to_csv(index=False).encode("utf-8-sig"), file_name="sygnaly_ml_gieldowy_analityk.csv", mime="text/csv")
+        st.markdown("#### Jak czytać sygnały")
+        st.write("- **KUP**: prawdopodobieństwo dodatniego ruchu przekracza 62%.")
+        st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")
+        st.write("- **SPRZEDAJ / UNIKAJ**: prawdopodobieństwo dodatniego ruchu wynosi 38% lub mniej.")
+        st.write("- **BRAK DANYCH**: za mało historii albo model nie może się wiarygodnie wytrenować.")
+        st.caption("Metryki walidacji są liczone na chronologicznie późniejszej części danych, ale nie są jeszcze symulacją strategii po kosztach. Progi są wstępne i wymagają kalibracji walk-forward.")
+    else:
+        st.info("Uruchom trening, aby wygenerować sygnały dla wybranych rynków.")
 
 st.divider()
 st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
