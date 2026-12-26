@@ -1,7 +1,9 @@
+import hmac
 import json
 from pathlib import Path
 
 import pandas as pd
+import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
@@ -63,35 +65,154 @@ def assess(data):
     label = "Pozytywny układ techniczny" if score == 3 else ("Mieszany układ" if score == 2 else "Słaby układ techniczny")
     return label, score, " • ".join(notes)
 
-def load_portfolio():
-    DATA_DIR.mkdir(exist_ok=True)
-    if not PORTFOLIO_FILE.exists():
-        return {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []}
+def get_storage_config():
+    """Odczytuje konfigurację z Streamlit Secrets; klucze nigdy nie trafiają do repo."""
     try:
-        return json.loads(PORTFOLIO_FILE.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        st.error("Nie można odczytać pliku portfela. Nie zapisuj nowych transakcji; sprawdź plik data/paper_portfolio.json.")
-        return {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []}
+        url = str(st.secrets.get("SUPABASE_URL", "")).strip().rstrip("/")
+        key = str(st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")).strip()
+        app_password = str(st.secrets.get("APP_PASSWORD", "")).strip()
+    except Exception:
+        return {"url": "", "key": "", "app_password": ""}
+    if bool(url) != bool(key):
+        st.error("Konfiguracja bazy jest niepełna. Ustaw SUPABASE_URL i SUPABASE_SERVICE_ROLE_KEY w Streamlit Secrets.")
+        st.stop()
+    return {"url": url, "key": key, "app_password": app_password}
+
+
+STORAGE = get_storage_config()
+REMOTE_STORAGE = bool(STORAGE["url"] and STORAGE["key"])
+
+
+def require_app_access():
+    """Przy bazie chmurowej wymagaj hasła, aby nie udostępniać danych publicznie."""
+    if not REMOTE_STORAGE:
+        return
+    if not STORAGE["app_password"]:
+        st.error("Baza danych jest skonfigurowana, ale brakuje APP_PASSWORD. Ustaw hasło dostępu w Streamlit Secrets.")
+        st.stop()
+    if not st.session_state.get("authenticated", False):
+        st.title("🔐 Giełdowy Analityk PRO")
+        with st.form("app_login"):
+            entered = st.text_input("Hasło dostępu", type="password")
+            submitted = st.form_submit_button("Zaloguj")
+        if submitted:
+            if hmac.compare_digest(entered, STORAGE["app_password"]):
+                st.session_state["authenticated"] = True
+                st.rerun()
+            st.error("Nieprawidłowe hasło.")
+        st.stop()
+
+
+def _supabase_headers():
+    return {
+        "apikey": STORAGE["key"],
+        "Authorization": f"Bearer {STORAGE['key']}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation,resolution=merge-duplicates",
+    }
+
+
+def _local_state():
+    DATA_DIR.mkdir(exist_ok=True)
+    portfolio = {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []}
+    forecasts = []
+    try:
+        if PORTFOLIO_FILE.exists():
+            loaded = json.loads(PORTFOLIO_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("trades"), list):
+                portfolio = loaded
+    except (json.JSONDecodeError, OSError, TypeError):
+        st.error("Nie można odczytać lokalnego pliku portfela.")
+    try:
+        if FORECAST_FILE.exists():
+            loaded = json.loads(FORECAST_FILE.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                forecasts = loaded
+    except (json.JSONDecodeError, OSError, TypeError):
+        st.error("Nie można odczytać lokalnego dziennika prognoz.")
+    return {"portfolio": portfolio, "forecasts": forecasts}
+
+
+def _write_local_state(state):
+    DATA_DIR.mkdir(exist_ok=True)
+    PORTFOLIO_FILE.write_text(json.dumps(state["portfolio"], ensure_ascii=False, indent=2), encoding="utf-8")
+    FORECAST_FILE.write_text(json.dumps(state["forecasts"], ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_state():
+    """Pobiera stan z Supabase. Przy pierwszym uruchomieniu migruje lokalne JSON-y."""
+    if not REMOTE_STORAGE:
+        return _local_state()
+    endpoint = f"{STORAGE['url']}/rest/v1/app_state"
+    try:
+        response = requests.get(
+            endpoint,
+            params={"id": "eq.1", "select": "portfolio,forecasts"},
+            headers=_supabase_headers(),
+            timeout=15,
+        )
+        response.raise_for_status()
+        rows = response.json()
+        if rows:
+            row = rows[0]
+            return {
+                "portfolio": row.get("portfolio") or {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []},
+                "forecasts": row.get("forecasts") or [],
+            }
+        # Jednorazowe przeniesienie istniejących danych plikowych do bazy.
+        state = _local_state()
+        save_state(state)
+        return state
+    except requests.RequestException as exc:
+        st.error(f"Nie można połączyć się z trwałą bazą Supabase. Dane nie zostały zapisane lokalnie jako pozorny sukces. Szczegóły: {exc}")
+        st.stop()
+
+
+def save_state(state):
+    if not REMOTE_STORAGE:
+        _write_local_state(state)
+        return
+    endpoint = f"{STORAGE['url']}/rest/v1/app_state"
+    payload = {
+        "id": 1,
+        "portfolio": state["portfolio"],
+        "forecasts": state["forecasts"],
+        "updated_at": pd.Timestamp.now(tz="UTC").isoformat(),
+    }
+    try:
+        response = requests.post(
+            endpoint,
+            params={"on_conflict": "id"},
+            headers=_supabase_headers(),
+            json=payload,
+            timeout=15,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        st.error(f"Nie udało się zapisać danych w Supabase. Zmiana nie została potwierdzona: {exc}")
+        st.stop()
+
+
+APP_STATE = None
+
+
+def load_portfolio():
+    return APP_STATE["portfolio"]
+
 
 def save_portfolio(portfolio):
-    DATA_DIR.mkdir(exist_ok=True)
-    PORTFOLIO_FILE.write_text(json.dumps(portfolio, ensure_ascii=False, indent=2), encoding="utf-8")
+    APP_STATE["portfolio"] = portfolio
+    save_state(APP_STATE)
 
 
 def load_forecasts():
-    DATA_DIR.mkdir(exist_ok=True)
-    if not FORECAST_FILE.exists():
-        return []
-    try:
-        data = json.loads(FORECAST_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except (json.JSONDecodeError, OSError):
-        st.error("Nie można odczytać dziennika prognoz.")
-        return []
+    return APP_STATE["forecasts"]
+
 
 def save_forecasts(forecasts):
-    DATA_DIR.mkdir(exist_ok=True)
-    FORECAST_FILE.write_text(json.dumps(forecasts, ensure_ascii=False, indent=2), encoding="utf-8")
+    APP_STATE["forecasts"] = forecasts
+    save_state(APP_STATE)
+
 
 def holdings_from_trades(trades):
     holdings = {}
@@ -100,8 +221,17 @@ def holdings_from_trades(trades):
         holdings[ticker] = holdings.get(ticker, 0.0) + (1 if trade["side"] == "BUY" else -1) * float(trade["quantity"])
     return {k: v for k, v in holdings.items() if v > 1e-8}
 
+require_app_access()
+APP_STATE = load_state()
+
 st.title("📈 Giełdowy Analityk PRO")
-st.caption("Wersja 0.6 • dziennik prognoz, skaner rynku i test historyczny • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
+storage_label = "Supabase – zapis trwały" if REMOTE_STORAGE else "Tryb lokalny – zapis nietrwały w chmurze"
+st.caption(f"Wersja 0.7 • {storage_label} • dziennik prognoz, skaner rynku i test historyczny • portfel wyłącznie symulowany")
+
+if REMOTE_STORAGE:
+    st.success("Dane portfela i prognoz są pobierane z trwałej bazy Supabase.")
+else:
+    st.warning("Baza trwała nie jest jeszcze podłączona. W Streamlit Cloud pliki lokalne mogą zniknąć po restarcie.")
 
 portfolio = load_portfolio()
 tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz"])
@@ -146,7 +276,8 @@ with tab_analysis:
 with tab_portfolio:
     st.subheader("💼 Portfel testowy")
     st.info("Kapitał początkowy: 2 200,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
-    st.warning("Ważne: bez zewnętrznej bazy danych pliki na Streamlit Cloud mogą nie przetrwać restartu aplikacji. Regularnie pobieraj kopię portfela i zachowuj ją u siebie.")
+    if not REMOTE_STORAGE:
+        st.warning("Bez podłączonego Supabase pliki na Streamlit Cloud mogą zniknąć po restarcie. Pobieraj kopie JSON.")
     st.download_button("Pobierz kopię zapasową portfela", data=json.dumps(portfolio, ensure_ascii=False, indent=2), file_name="portfel_testowy_backup.json", mime="application/json")
     backup_file = st.file_uploader("Przywróć portfel z kopii JSON", type=["json"], key="portfolio_backup_upload")
     if backup_file is not None and st.button("Przywróć kopię portfela"):
@@ -189,7 +320,7 @@ with tab_portfolio:
                 portfolio["cash"] = cash - value if side == "BUY" else cash + value
                 portfolio["trades"].append({"side": side, "ticker": trade_ticker, "quantity": float(quantity), "price_pln": float(price_pln), "date": pd.Timestamp.now().isoformat(timespec="seconds")})
                 save_portfolio(portfolio)
-                st.success("Transakcja testowa zapisana lokalnie.")
+                st.success("Transakcja testowa zapisana trwale." if REMOTE_STORAGE else "Transakcja testowa zapisana lokalnie.")
                 st.rerun()
     if holdings:
         st.markdown("#### Aktualne pozycje")
@@ -457,7 +588,8 @@ with tab_forecasts:
         st.download_button("Pobierz kopię dziennika JSON", data=json.dumps(forecasts, ensure_ascii=False, indent=2), file_name="dziennik_prognoz_backup.json", mime="application/json")
     else:
         st.info("Nie ma jeszcze prognoz. Zapisz pierwszą, aby rozpocząć mierzenie trafności.")
-    st.warning("Ważne: pliki na Streamlit Cloud nie są trwałą bazą danych. Pobieraj kopię JSON, aby zachować dziennik między restartami aplikacji.")
+    if not REMOTE_STORAGE:
+        st.warning("Podłącz Supabase, aby dziennik prognoz i portfel przetrwały restarty aplikacji. Kopie JSON nadal warto pobierać okresowo.")
 
 st.divider()
 st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
