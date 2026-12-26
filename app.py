@@ -11,6 +11,12 @@ DATA_DIR = Path("data")
 PORTFOLIO_FILE = DATA_DIR / "paper_portfolio.json"
 STARTING_CASH = 2200.0
 WATCHLIST = ["PKN.WA", "KGH.WA", "ALE.WA", "AAPL", "MSFT", "8031.T", "SXR8.DE"]
+MARKET_UNIVERSE = {
+    "GPW": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"],
+    "USA": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA"],
+    "Europa": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA"],
+    "Japonia": ["8031.T", "8058.T", "7203.T", "6758.T"],
+}
 
 @st.cache_data(ttl=900, show_spinner=False)
 def load_history(ticker: str, period: str = "2y") -> pd.DataFrame:
@@ -72,10 +78,10 @@ def holdings_from_trades(trades):
     return {k: v for k, v in holdings.items() if v > 1e-8}
 
 st.title("📈 Giełdowy Analityk PRO")
-st.caption("Wersja 0.2 • lokalny prototyp • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
+st.caption("Wersja 0.3 • skaner rynku i portfel testowy • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
 
 portfolio = load_portfolio()
-tab_analysis, tab_portfolio, tab_watchlist = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista"])
+tab_analysis, tab_portfolio, tab_watchlist, tab_scanner = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku"])
 
 with tab_analysis:
     with st.sidebar:
@@ -166,6 +172,46 @@ with tab_watchlist:
     st.subheader("Watchlista – szybki podgląd")
     st.caption("Lista obserwacyjna. Dane pobierane są po wybraniu symbolu w zakładce Analiza spółki.")
     st.dataframe(pd.DataFrame({"Ticker": WATCHLIST}), use_container_width=True, hide_index=True)
+
+
+with tab_scanner:
+    st.subheader("🔎 Skaner rynku – ranking TOP 10")
+    st.write("Skaner sprawdza listę spółek z GPW, USA, Europy i Japonii. Ranking bazuje na trzech jawnych kryteriach: kurs powyżej SMA20, SMA20 powyżej SMA50 oraz RSI(14) w przedziale 50–70.")
+    selected_markets = st.multiselect("Rynki do przeskanowania", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()))
+    scan_tickers = [(market, ticker) for market in selected_markets for ticker in MARKET_UNIVERSE[market]]
+    st.caption(f"Do sprawdzenia: {len(scan_tickers)} instrumentów. Dane Yahoo Finance mogą być opóźnione.")
+    if st.button("Uruchom skanowanie rynku", type="primary", disabled=not scan_tickers):
+        results = []
+        progress = st.progress(0, text="Rozpoczynam skanowanie...")
+        for index, (market, symbol) in enumerate(scan_tickers):
+            try:
+                hist = load_history(symbol, "1y")
+                if hist.empty or len(hist) < 55:
+                    results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Brak wystarczających danych"})
+                else:
+                    label, score, explanation = assess(hist)
+                    last = hist.iloc[-1]
+                    momentum = (float(last["Close"]) / float(hist.iloc[-21]["Close"]) - 1) * 100
+                    results.append({"Rynek": market, "Ticker": symbol, "Punkty": score, "RSI(14)": round(float(last["RSI14"]), 1) if pd.notna(last["RSI14"]) else None, "Zmiana 20 sesji": round(momentum, 2), "Ocena": label})
+            except Exception:
+                results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Błąd pobierania danych"})
+            progress.progress((index + 1) / len(scan_tickers), text=f"Sprawdzam {symbol} ({index + 1}/{len(scan_tickers)})")
+        progress.empty()
+        ranking = pd.DataFrame(results).sort_values(["Punkty", "Zmiana 20 sesji"], ascending=[False, False], na_position="last").reset_index(drop=True)
+        st.session_state["market_scan_results"] = ranking
+        st.session_state["market_scan_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
+    if "market_scan_results" in st.session_state:
+        st.caption(f"Ostatnie skanowanie: {st.session_state.get('market_scan_time', '—')}")
+        ranking = st.session_state["market_scan_results"]
+        st.markdown("#### TOP 10 według punktacji")
+        top10 = ranking.head(10).copy()
+        top10.insert(0, "Miejsce", range(1, len(top10) + 1))
+        st.dataframe(top10, use_container_width=True, hide_index=True)
+        with st.expander("Pokaż wszystkie przeskanowane instrumenty"):
+            st.dataframe(ranking, use_container_width=True, hide_index=True)
+        st.caption("Ranking porządkuje sygnały techniczne, a nie przewiduje zysków. 3/3 oznacza zgodność trzech reguł, nie rekomendację kupna.")
+    else:
+        st.info("Kliknij „Uruchom skanowanie rynku”, aby utworzyć pierwszy ranking.")
 
 st.divider()
 st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
