@@ -54,7 +54,7 @@ Aplikacja obsługuje trwały zapis portfela testowego i dziennika prognoz w Supa
 
 1. Załóż bezpłatny projekt w [Supabase](https://supabase.com/).
 2. W projekcie otwórz **SQL Editor**, wklej całą zawartość pliku `supabase_setup.sql` z tego repozytorium i uruchom zapytanie.
-3. W Supabase przejdź do **Project Settings → API** i skopiuj:
+3. W Supabase otwórz **Project Settings → API Keys** (lub okno **Connect**) i skopiuj:
    - **Project URL**,
    - **Secret key** zaczynający się od `sb_secret_` (zalecany); starszy `service_role` JWT też jest obsługiwany. Nie używaj klucza `anon` / publishable do tego połączenia.
 4. W Streamlit Community Cloud otwórz aplikację → **Settings → Secrets** i wklej, uzupełniając własne wartości:
