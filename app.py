@@ -245,6 +245,12 @@ with tab_scanner:
         top10 = ranking.head(10).copy()
         top10.insert(0, "Miejsce", range(1, len(top10) + 1))
         st.dataframe(top10, use_container_width=True, hide_index=True)
+        st.download_button(
+            "Pobierz pełny ranking skanera CSV",
+            data=ranking.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"ranking_gieldowy_{pd.Timestamp.now().strftime('%Y%m%d_%H%M')}.csv",
+            mime="text/csv"
+        )
         with st.expander("Pokaż wszystkie przeskanowane instrumenty"):
             st.dataframe(ranking, use_container_width=True, hide_index=True)
         st.caption("Ranking porządkuje sygnały techniczne, a nie przewiduje zysków. 3/3 oznacza zgodność trzech reguł, nie rekomendację kupna.")
