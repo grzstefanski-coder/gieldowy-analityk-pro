@@ -582,6 +582,58 @@ def benchmark_buy_hold_return(data: pd.DataFrame, start_date, end_date) -> dict:
             "reason": "Zwrot buy-and-hold z cen Close skorygowanych przez źródło danych."}
 
 
+def label_trades_by_market_regime(trades: pd.DataFrame, benchmark_data: pd.DataFrame,
+                                   signal_date_col: str = "signal_date",
+                                   sma_days: int = 200, momentum_days: int = 63,
+                                   momentum_threshold_pct: float = 5.0) -> pd.DataFrame:
+    """Label each trade using benchmark data available on its signal date only.
+
+    Bull: close above full SMA and momentum >= +threshold.
+    Bear: close below full SMA and momentum <= -threshold.
+    Sideways: all other valid observations. Earlier trades without sufficient
+    history are labeled 'Brak klasyfikacji'.
+    """
+    if trades is None or trades.empty or signal_date_col not in trades:
+        return pd.DataFrame() if trades is None else trades.copy()
+    if (benchmark_data is None or benchmark_data.empty
+            or not {"Date", "Close"}.issubset(benchmark_data.columns)
+            or sma_days < 2 or momentum_days < 1):
+        out = trades.copy()
+        out["Reżim rynku"] = "Brak klasyfikacji"
+        return out
+    try:
+        threshold = float(momentum_threshold_pct)
+    except (TypeError, ValueError):
+        threshold = 5.0
+    if not np.isfinite(threshold) or threshold < 0:
+        threshold = 5.0
+    prices = benchmark_data[["Date", "Close"]].copy()
+    prices["Date"] = pd.to_datetime(prices["Date"], errors="coerce", utc=True).dt.normalize()
+    prices["Close"] = pd.to_numeric(prices["Close"], errors="coerce")
+    prices = prices.dropna().drop_duplicates("Date").sort_values("Date")
+    prices = prices[prices["Close"] > 0].copy()
+    prices["SMA"] = prices["Close"].rolling(sma_days, min_periods=sma_days).mean()
+    prices["Momentum"] = (prices["Close"] / prices["Close"].shift(momentum_days) - 1) * 100
+    prices["Reżim rynku"] = "Boczny"
+    bull = (prices["Close"] > prices["SMA"]) & (prices["Momentum"] >= threshold)
+    bear = (prices["Close"] < prices["SMA"]) & (prices["Momentum"] <= -threshold)
+    prices.loc[bull, "Reżim rynku"] = "Hossa"
+    prices.loc[bear, "Reżim rynku"] = "Bessa"
+    prices.loc[prices["SMA"].isna() | prices["Momentum"].isna(), "Reżim rynku"] = "Brak klasyfikacji"
+    left = trades.copy()
+    left["_original_order"] = np.arange(len(left))
+    left["_signal_date"] = pd.to_datetime(left[signal_date_col], errors="coerce", utc=True).dt.normalize()
+    right = prices[["Date", "Reżim rynku"]].sort_values("Date")
+    valid = left[left["_signal_date"].notna()].sort_values("_signal_date")
+    if valid.empty:
+        left["Reżim rynku"] = "Brak klasyfikacji"
+    else:
+        mapped = pd.merge_asof(valid, right, left_on="_signal_date", right_on="Date", direction="backward")
+        regime_map = mapped.set_index("_original_order")["Reżim rynku"]
+        left["Reżim rynku"] = left["_original_order"].map(regime_map).fillna("Brak klasyfikacji")
+    return left.sort_values("_original_order").drop(columns=["_original_order", "_signal_date"], errors="ignore")
+
+
 def simulate_buy_hold_benchmark(data: pd.DataFrame, start_date, end_date,
                                   starting_cash: float = 2200.0,
                                   allocation_pct: float = 20.0,
