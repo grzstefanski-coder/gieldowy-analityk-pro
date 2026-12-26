@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -613,6 +613,18 @@ with tab_backtest:
         m6.metric("Średnia na transakcję", f"{expectancy:+.2f}%")
         m7.metric("Obsunięcie indeksu transakcji", f"{max_drawdown:.2f}%")
         st.caption(f"Średni zwrot brutto: {gross.mean():+.2f}% • suma kosztów modelowych: {st.session_state.get('backtest_cost', round_trip_cost):.2f}% na transakcję.")
+        st.markdown("#### Kontrola poza próbą (out-of-sample)")
+        split_fraction = st.slider("Część wcześniejszej historii (%)", min_value=50, max_value=90, value=70, step=5, key="bt_split_fraction")
+        split_result = chronological_backtest_split(bt, split_fraction / 100)
+        if not split_result["out_of_sample"].empty:
+            oos = pd.to_numeric(split_result["out_of_sample"]["net_return_pct"], errors="coerce").dropna()
+            o1, o2, o3 = st.columns(3)
+            o1.metric("Transakcje poza próbą", str(len(oos)))
+            o2.metric("Średni zwrot netto OOS", f"{oos.mean():+.2f}%")
+            o3.metric("Zyskowne transakcje OOS", f"{(oos > 0).mean() * 100:.1f}%")
+            st.caption(f"Granica podziału: {split_result['cutoff'].date()}. To chronologiczny podział wyników, nie dowód przewagi; reguły strategii są stałe i nie były tu optymalizowane.")
+        else:
+            st.info(split_result["reason"])
         st.caption("Powyższe wskaźniki opisują pojedyncze transakcje. Poniżej znajduje się osobna symulacja portfela z jednoczesnymi pozycjami i ograniczeniem gotówki.")
         st.markdown("#### Symulacja portfela z pozycjami równoległymi")
         pc1, pc2, pc3 = st.columns(3)
