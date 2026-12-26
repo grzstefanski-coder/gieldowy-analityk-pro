@@ -388,7 +388,7 @@ with tab_forecasts:
         st.markdown("#### Zapisane prognozy")
         rows = []
         for item in forecasts:
-            rows.append({"Data": item.get("created", ""), "Ticker": item.get("ticker", ""), "Kierunek": item.get("direction", ""), "Horyzont": item.get("horizon", ""), "Cena startowa": item.get("entry_price", None), "Status": item.get("status", "Oczekuje"), "Wynik (%)": item.get("result_pct", None), "Uzasadnienie": item.get("note", "")})
+            rows.append({"Data": item.get("created", ""), "Ticker": item.get("ticker", ""), "Rynek": item.get("market", "Ręczna / nieoznaczona"), "Źródło": item.get("source", "Ręczna"), "Punkty": item.get("score", None), "Kierunek": item.get("direction", ""), "Horyzont": item.get("horizon", ""), "Cena startowa": item.get("entry_price", None), "Status": item.get("status", "Oczekuje"), "Wynik (%)": item.get("result_pct", None), "Uzasadnienie": item.get("note", "")})
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
         if st.button("Sprawdź dojrzałe prognozy"):
             changed = 0
@@ -396,11 +396,14 @@ with tab_forecasts:
                 if item.get("status") != "Oczekuje":
                     continue
                 try:
-                    start = pd.Timestamp(item["created"])
+                    # Normalizuj obie strony porównania do czasu UTC bez strefy.
+                    # Yahoo Finance i zapis ISO mogą zwracać daty ze strefą lub bez niej.
+                    start = pd.to_datetime(item["created"], utc=True).tz_convert(None)
                     hist = load_history(item["ticker"], "1y")
                     if hist.empty:
                         continue
-                    eligible = hist[hist["Date"] > start]
+                    hist_dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True).dt.tz_convert(None)
+                    eligible = hist.loc[hist_dates > start].copy()
                     if len(eligible) < int(item["horizon"]):
                         continue
                     exit_price = float(eligible.iloc[int(item["horizon"]) - 1]["Close"])
@@ -429,6 +432,21 @@ with tab_forecasts:
             d.metric("Średni zwrot kursu", f"{sum(returns)/len(returns):+.2f}%")
             e.metric("Profit factor", f"{profit_factor:.2f}" if profit_factor is not None else "n/d")
             st.caption("Profit factor = suma dodatnich zmian kursu / bezwzględna suma ujemnych zmian. To statystyka obserwacji, nie wynik portfela po kosztach.")
+            done_df = pd.DataFrame(done)
+            st.markdown("#### Skuteczność według rynku, instrumentu i horyzontu")
+            for dimension, title in [("market", "Rynek"), ("ticker", "Ticker"), ("horizon", "Horyzont sesji"), ("source", "Źródło prognozy")]:
+                if dimension not in done_df.columns:
+                    continue
+                grouped = done_df.groupby(dimension).agg(
+                    Prognozy=("status", "size"),
+                    Trafność=("status", lambda values: (values == "Trafna").mean() * 100),
+                    Średni_zwrot=("result_pct", "mean")
+                ).reset_index()
+                grouped = grouped.rename(columns={dimension: title, "Średni_zwrot": "Średni zwrot (%)"})
+                grouped["Trafność"] = grouped["Trafność"].round(1)
+                grouped["Średni zwrot (%)"] = grouped["Średni zwrot (%)"].round(2)
+                st.markdown(f"**{title}**")
+                st.dataframe(grouped.sort_values("Trafność", ascending=False), use_container_width=True, hide_index=True)
         st.download_button("Pobierz dziennik prognoz CSV", data=pd.DataFrame(rows).to_csv(index=False).encode("utf-8-sig"), file_name="dziennik_prognoz.csv", mime="text/csv")
         st.download_button("Pobierz kopię dziennika JSON", data=json.dumps(forecasts, ensure_ascii=False, indent=2), file_name="dziennik_prognoz_backup.json", mime="application/json")
     else:
