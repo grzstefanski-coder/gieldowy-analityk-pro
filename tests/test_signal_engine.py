@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from signal_engine import build_features, train_and_signal, calibrate_probability
+from signal_engine import build_features, train_and_signal, calibrate_probability, passes_signal_quality_gate
 
 
 def sample_prices(rows=620, seed=7):
@@ -32,7 +32,10 @@ class SignalEngineTests(unittest.TestCase):
 
     def test_trained_model_returns_bounded_probability_and_purged_oos_metrics(self):
         result = train_and_signal(sample_prices())
-        self.assertIn(result["signal"], {"KUP", "TRZYMAJ / CZEKAJ", "SPRZEDAJ / UNIKAJ"})
+        self.assertIn(result["signal"], {"KUP", "TRZYMAJ / CZEKAJ", "SPRZEDAJ / UNIKAJ", "OMIŃ / NISKA JAKOŚĆ"})
+        self.assertIsInstance(result["quality_gate_passed"], bool)
+        if not result["quality_gate_passed"]:
+            self.assertEqual(result["signal"], "OMIŃ / NISKA JAKOŚĆ")
         self.assertGreaterEqual(result["probability_up"], 0.0)
         self.assertLessEqual(result["probability_up"], 1.0)
         self.assertGreater(result["training_rows"], 0)
@@ -43,6 +46,12 @@ class SignalEngineTests(unittest.TestCase):
                        "validation_precision", "validation_brier", "baseline_accuracy"):
             self.assertGreaterEqual(result[metric], 0.0)
             self.assertLessEqual(result[metric], 1.0)
+
+    def test_signal_quality_gate_requires_both_metrics(self):
+        self.assertTrue(passes_signal_quality_gate(0.55, 0.20))
+        self.assertFalse(passes_signal_quality_gate(0.51, 0.20))
+        self.assertFalse(passes_signal_quality_gate(0.60, 0.25))
+        self.assertFalse(passes_signal_quality_gate(float("nan"), 0.20))
 
     def test_calibration_waits_for_enough_closed_ml_forecasts(self):
         result = calibrate_probability(0.7, [])
