@@ -417,3 +417,47 @@ def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0
                 "reason": "Po usunięciu nakładających się transakcji zostało za mało danych w jednej z części."}
     return {"in_sample": first, "out_of_sample": later, "cutoff": cutoff,
             "reason": "Podział chronologiczny z purgingiem transakcji nachodzących na okres OOS."}
+
+
+def validate_market_data(data: pd.DataFrame) -> dict:
+    """Check common OHLCV integrity issues without silently repairing market data."""
+    if data is None or data.empty:
+        return {"valid": False, "rows": 0, "issues": ["Brak danych."], "invalid_ohlc_rows": 0}
+    issues = []
+    required = {"Open", "High", "Low", "Close"}
+    missing = sorted(required - set(data.columns))
+    if missing:
+        issues.append("Brak kolumn OHLC: " + ", ".join(missing))
+        return {"valid": False, "rows": len(data), "issues": issues, "invalid_ohlc_rows": 0}
+    d = data.copy()
+    prices = {col: pd.to_numeric(d[col], errors="coerce") for col in required}
+    invalid_price = pd.Series(False, index=d.index)
+    for col, values in prices.items():
+        invalid_price |= values.isna() | (values <= 0)
+    invalid_ohlc = (
+        (prices["High"] < prices["Low"]) |
+        (prices["High"] < prices["Open"]) |
+        (prices["High"] < prices["Close"]) |
+        (prices["Low"] > prices["Open"]) |
+        (prices["Low"] > prices["Close"])
+    )
+    invalid_rows = int((invalid_price | invalid_ohlc).sum())
+    if invalid_price.any():
+        issues.append(f"Nieprawidłowe lub puste ceny w {int(invalid_price.sum())} wierszach.")
+    if invalid_ohlc.any():
+        issues.append(f"Niespójny zakres OHLC w {int(invalid_ohlc.sum())} wierszach.")
+    if "Date" in d:
+        dates = pd.to_datetime(d["Date"], errors="coerce")
+        if dates.isna().any():
+            issues.append(f"Nieprawidłowe daty w {int(dates.isna().sum())} wierszach.")
+        if dates.duplicated().any():
+            issues.append(f"Powielone daty: {int(dates.duplicated().sum())}.")
+        if not dates.dropna().is_monotonic_increasing:
+            issues.append("Daty nie są uporządkowane rosnąco.")
+    if "Volume" in d:
+        volume = pd.to_numeric(d["Volume"], errors="coerce")
+        bad_volume = volume.notna() & (volume < 0)
+        if bad_volume.any():
+            issues.append(f"Ujemny wolumen w {int(bad_volume.sum())} wierszach.")
+    return {"valid": invalid_rows == 0, "rows": len(d), "issues": issues,
+            "invalid_ohlc_rows": invalid_rows}
