@@ -13,7 +13,9 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - eksport i przywracanie kopii zapasowej portfela testowego,
 - analiza podstawowych danych fundamentalnych z Yahoo Finance (jeśli są dostępne),
 - orientacyjna ocena ryzyka na podstawie ATR(14),
-- adaptacyjna korekta punktacji na podstawie co najmniej trzech zamkniętych prognoz danego instrumentu (prosta reguła statystyczna, nie ML),
+- adaptacyjna korekta punktacji na podstawie co najmniej trzech zamkniętych prognoz danego instrumentu,
+- model ML Random Forest trenowany na cechach technicznych i historycznych zmianach cen, z chronologiczną walidacją poza próbą,
+- sygnały modelu: KUP / TRZYMAJ-CZEKAJ / SPRZEDAJ-UNIKAJ / BRAK DANYCH, wraz z prawdopodobieństwem wzrostu i metrykami walidacji,
 - raport agenta z podsumowaniem prognoz i ostatniego skanowania,
 - trwały zapis portfela i prognoz w Supabase (po konfiguracji sekretów),
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
@@ -96,7 +98,9 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 
 ## Ograniczenia analizy
 
-- Adaptacyjna punktacja jest prostą korektą statystyczną, nie samouczącym się modelem ML.
+- Model Random Forest jest ponownie trenowany na historycznych danych cenowych przy uruchomieniu skanera ML. To automatyczne dopasowywanie do danych historycznych, nie ciągłe uczenie w tle ani samodzielna optymalizacja strategii na rzeczywistych transakcjach.
+- Prawdopodobieństwa modelu nie są jeszcze kalibrowane na niezależnym, wieloletnim zbiorze rynków; progi sygnałów są eksperymentalne i wymagają dalszego walk-forward backtestu.
+- Dziennik prognoz dostarcza statystyk wyników, ale nie jest jeszcze używany do automatycznego ponownego trenowania modelu ML.
 - Fundamenty zależą od zakresu i jakości danych udostępnianych przez Yahoo Finance.
 - Model ATR jest orientacyjny; nie uwzględnia przewalutowania, poślizgu ani gwarancji realizacji zlecenia stop.
 - Test historyczny nie jest pełnym backtestem portfela i nie uwzględnia wszystkich kosztów transakcyjnych.
