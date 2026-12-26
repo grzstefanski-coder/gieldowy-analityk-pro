@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal
+from signal_engine import train_and_signal, calibrate_probability
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -739,32 +739,99 @@ with tab_report:
 
 with tab_ml:
     st.subheader("🤖 Model uczący się na historii notowań")
-    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Jakość sprawdzana jest w trzech chronologicznych foldach expanding-window; pomiędzy treningiem i walidacją pomijamy liczbę sesji równą horyzontowi prognozy, aby etykiety nie przeciekały do walidacji. Na końcu model jest trenowany na całej dostępnej historii.")
+    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Agent zapisuje własne prognozy, automatycznie rozlicza je po 10 sesjach i kalibruje prawdopodobieństwa na własnych zamkniętych prognozach, gdy zbierze wystarczająco dużo danych. Jakość sprawdzana jest w trzech chronologicznych foldach expanding-window; pomiędzy treningiem i walidacją pomijamy liczbę sesji równą horyzontowi prognozy, aby etykiety nie przeciekały do walidacji. Na końcu model jest trenowany na całej dostępnej historii.")
     st.warning("Sygnały są eksperymentalne. Prawdopodobieństwo nie jest gwarancją, a test historyczny może nie odzwierciedlać przyszłości. Najpierw używaj portfela symulowanego.")
     ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
     ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
     st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: kierunek po 10 sesjach • próg KUP: 62%")
     if st.button("Trenuj modele i skanuj sygnały", type="primary", disabled=not ml_tickers):
         ml_rows = []
-        progress = st.progress(0, text="Trenuję modele...")
+        forecasts = load_forecasts()
+        forecasts_changed = False
+        progress = st.progress(0, text="Trenuję modele i oceniam wcześniejsze prognozy...")
         for idx, (market, symbol) in enumerate(ml_tickers):
             try:
                 hist = load_history(symbol, "5y")
+                if hist.empty:
+                    raise ValueError("Brak historii notowań")
+
+                # Najpierw automatycznie rozlicz dojrzałe prognozy ML tego instrumentu.
+                hist_dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True).dt.tz_convert(None)
+                for item in forecasts:
+                    if item.get("source") != "ML Agent" or item.get("ticker") != symbol or item.get("status") != "Oczekuje":
+                        continue
+                    try:
+                        created = pd.to_datetime(item["created"], utc=True).tz_convert(None)
+                        eligible = hist.loc[hist_dates > created]
+                        horizon_days = int(item.get("horizon", 10))
+                        if len(eligible) < horizon_days:
+                            continue
+                        exit_price = float(eligible.iloc[horizon_days - 1]["Close"])
+                        pct = (exit_price / float(item["entry_price"]) - 1) * 100
+                        item["result_pct"] = round(pct, 3)
+                        item["exit_price"] = exit_price
+                        item["ml_target"] = 1 if pct > 0.5 else 0
+                        item["status"] = "Trafna" if ((pct > 0 and item.get("direction") == "Wzrost") or (pct < 0 and item.get("direction") == "Spadek")) else "Nietrafna"
+                        item["evaluated"] = pd.Timestamp.now().isoformat(timespec="seconds")
+                        forecasts_changed = True
+                    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                        continue
+
                 result = train_and_signal(hist, horizon=10)
+                raw_probability = result["probability_up"]
+                calibration = calibrate_probability(raw_probability, forecasts) if raw_probability is not None else {
+                    "probability": None, "applied": False, "samples": 0, "reason": "Brak prognozy modelu."
+                }
+                probability = calibration["probability"]
+                signal = result["signal"]
+                if probability is not None:
+                    if probability >= 0.62:
+                        signal = "KUP"
+                    elif probability <= 0.38:
+                        signal = "SPRZEDAJ / UNIKAJ"
+                    else:
+                        signal = "TRZYMAJ / CZEKAJ"
+
+                    # Każda predykcja modelu trafia do trwałego dziennika; bez duplikatów dziennych.
+                    today = pd.Timestamp.now().date().isoformat()
+                    duplicate = any(
+                        x.get("source") == "ML Agent" and x.get("ticker") == symbol
+                        and str(x.get("created", ""))[:10] == today
+                        and int(x.get("horizon", 0)) == 10
+                        for x in forecasts
+                    )
+                    if not duplicate:
+                        forecasts.append({
+                            "id": pd.Timestamp.now().strftime("%Y%m%d%H%M%S%f") + symbol,
+                            "ticker": symbol, "market": market, "source": "ML Agent",
+                            "direction": "Wzrost" if probability >= 0.5 else "Spadek",
+                            "horizon": 10, "created": pd.Timestamp.now().isoformat(timespec="seconds"),
+                            "entry_price": float(hist.iloc[-1]["Close"]),
+                            "raw_probability": float(raw_probability),
+                            "probability_up": float(probability),
+                            "ml_target": None, "signal": signal, "status": "Oczekuje",
+                            "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach."
+                        })
+                        forecasts_changed = True
+
                 ml_rows.append({
-                    "Rynek": market, "Ticker": symbol, "Sygnał": result["signal"],
-                    "Prawdopodobieństwo wzrostu (%)": round(result["probability_up"] * 100, 1) if result["probability_up"] is not None else None,
-                    "Trafność testu poza próbą (%)": round(result["validation_accuracy"] * 100, 1) if result["validation_accuracy"] is not None else None,
-                    "Balanced accuracy (%)": round(result["validation_balanced_accuracy"] * 100, 1) if result["validation_balanced_accuracy"] is not None else None,
+                    "Rynek": market, "Ticker": symbol, "Sygnał": signal,
+                    "Prawdopodobieństwo wzrostu (%)": round(probability * 100, 1) if probability is not None else None,
+                    "Surowe prawdopodobieństwo (%)": round(raw_probability * 100, 1) if raw_probability is not None else None,
+                    "Kalibracja aktywna": "Tak" if calibration.get("applied") else "Nie",
+                    "Próbki uczenia": calibration.get("samples", 0),
                     "Brier score": round(result["validation_brier"], 3) if result["validation_brier"] is not None else None,
                     "Baseline accuracy (%)": round(result["baseline_accuracy"] * 100, 1) if result["baseline_accuracy"] is not None else None,
                     "Foldy walidacji": result["validation_folds"],
                     "Próba treningowa": result["training_rows"], "Próba testowa": result["validation_rows"],
-                    "Uzasadnienie": result["reason"],
+                    "Uzasadnienie": result["reason"] + " " + calibration.get("reason", ""),
                 })
             except Exception as exc:
                 ml_rows.append({"Rynek": market, "Ticker": symbol, "Sygnał": "BRAK DANYCH", "Uzasadnienie": f"Błąd analizy: {type(exc).__name__}"})
             progress.progress((idx + 1) / len(ml_tickers), text=f"Analizuję {symbol} ({idx + 1}/{len(ml_tickers)})")
+        progress.empty()
+        if forecasts_changed:
+            save_forecasts(forecasts)
         ml_result = pd.DataFrame(ml_rows)
         order = {"KUP": 0, "TRZYMAJ / CZEKAJ": 1, "SPRZEDAJ / UNIKAJ": 2, "BRAK DANYCH": 3}
         ml_result["_sort"] = ml_result["Sygnał"].map(order).fillna(4)
@@ -781,7 +848,7 @@ with tab_ml:
         st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")
         st.write("- **SPRZEDAJ / UNIKAJ**: prawdopodobieństwo dodatniego ruchu wynosi 38% lub mniej.")
         st.write("- **BRAK DANYCH**: za mało historii albo model nie może się wiarygodnie wytrenować.")
-        st.caption("Metryki pochodzą z trzech purged foldów walk-forward. Brier score mierzy jakość prawdopodobieństw (niżej = lepiej), a baseline accuracy pokazuje wynik prostego przewidywania najczęstszej klasy. To nadal nie jest symulacja strategii po kosztach ani dowód przewagi rynkowej.")
+        st.caption("Agent prowadzi dziennik własnych prognoz. Po 10 sesjach automatycznie ocenia wynik; po zebraniu co najmniej 40 zamkniętych prognoz (min. 10 wzrostowych i 10 spadkowych) próbuje kalibracji Platta. Kalibrację wdraża tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. Trening i ocena odbywają się przy uruchomieniu skanera ML, nie w tle 24/7.")
     else:
         st.info("Uruchom trening, aby wygenerować sygnały dla wybranych rynków.")
 
