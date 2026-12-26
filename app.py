@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -834,6 +834,73 @@ with tab_backtest:
             st.dataframe(pd.DataFrame(benchmark_rows).round(2), use_container_width=True, hide_index=True)
         else:
             st.info("Brak transakcji dla rynków z przypisanymi benchmarkami.")
+        st.markdown("#### Odporność strategii: hossa, bessa i rynek boczny")
+        st.caption("Reżim jest przypisywany według benchmarku danego rynku na dzień sygnału, bez używania przyszłych notowań. Hossa: kurs powyżej SMA200 i momentum 63 sesji co najmniej +5%; bessa: poniżej SMA200 i momentum najwyżej −5%; pozostałe obserwacje to rynek boczny. Pierwsze 200 sesji może pozostać bez klasyfikacji.")
+        regime_benchmarks = {
+            "GPW": "WIG20.WA", "USA": "^GSPC",
+            "Europa": "^STOXX50E", "Japonia": "^N225",
+        }
+        regime_frames = []
+        for market, benchmark_ticker in regime_benchmarks.items():
+            market_trades = bt[bt["Rynek"] == market].copy() if "Rynek" in bt else pd.DataFrame()
+            if market_trades.empty:
+                continue
+            try:
+                regime_history = load_history(benchmark_ticker, "5y")
+                labelled = label_trades_by_market_regime(market_trades, regime_history)
+                regime_frames.append(labelled)
+            except Exception as exc:
+                st.warning(f"Nie udało się sklasyfikować reżimów dla {market}: {type(exc).__name__}.")
+        if regime_frames:
+            regime_all = pd.concat(regime_frames, ignore_index=True)
+            def regime_summary(frame):
+                if frame.empty:
+                    return pd.DataFrame()
+                frame = frame[frame["Reżim rynku"] != "Brak klasyfikacji"].copy()
+                if frame.empty:
+                    return pd.DataFrame()
+                frame["net_return_pct"] = pd.to_numeric(frame["net_return_pct"], errors="coerce")
+                rows = []
+                for regime, group in frame.groupby("Reżim rynku"):
+                    returns = group["net_return_pct"].dropna()
+                    gains = float(returns[returns > 0].sum())
+                    losses = float(-returns[returns < 0].sum())
+                    rows.append({
+                        "Reżim": regime, "Transakcje": len(returns),
+                        "Zyskowne (%)": (returns > 0).mean() * 100 if len(returns) else None,
+                        "Średni zwrot netto (%)": returns.mean() if len(returns) else None,
+                        "Mediana netto (%)": returns.median() if len(returns) else None,
+                        "Profit Factor": gains / losses if losses > 0 else (float("inf") if gains > 0 else 0.0),
+                    })
+                order_regime = {"Hossa": 0, "Boczny": 1, "Bessa": 2}
+                return pd.DataFrame(rows).sort_values("Reżim", key=lambda s: s.map(order_regime))
+            st.markdown("**Cała historia**")
+            regime_all_summary = regime_summary(regime_all)
+            if not regime_all_summary.empty:
+                st.dataframe(regime_all_summary.round(2), use_container_width=True, hide_index=True)
+            else:
+                st.info("Brak wystarczającej historii benchmarków do klasyfikacji reżimów.")
+            oos_regime_frames = []
+            for market, benchmark_ticker in regime_benchmarks.items():
+                market_oos = oos_trades[oos_trades["Rynek"] == market].copy() if "Rynek" in oos_trades else pd.DataFrame()
+                if market_oos.empty:
+                    continue
+                try:
+                    regime_history = load_history(benchmark_ticker, "5y")
+                    oos_regime_frames.append(label_trades_by_market_regime(market_oos, regime_history))
+                except Exception:
+                    continue
+            if oos_regime_frames:
+                st.markdown("**Późniejszy okres poza próbą (OOS)**")
+                regime_oos_summary = regime_summary(pd.concat(oos_regime_frames, ignore_index=True))
+                if not regime_oos_summary.empty:
+                    st.dataframe(regime_oos_summary.round(2), use_container_width=True, hide_index=True)
+                else:
+                    st.info("Za mało transakcji OOS z dostępną klasyfikacją reżimu.")
+            st.caption("Zestawienia łączą transakcje z różnych rynków i walut, więc służą do porównania zachowania strategii w reżimach, a nie do wyliczenia jednego portfela PLN. Małe próby transakcji mogą dawać niestabilne wyniki.")
+        else:
+            st.info("Brak danych benchmarków do analizy reżimów.")
+
         st.markdown("#### Dziennik transakcji testowych")
         st.dataframe(bt[["Rynek", "Ticker", "signal_date", "entry_date", "exit_date", "entry_price", "exit_price", "gross_return_pct", "net_return_pct"]].round(3), use_container_width=True, hide_index=True)
         st.download_button("Pobierz wyniki testu CSV", data=bt.to_csv(index=False).encode("utf-8-sig"), file_name="giełdowy_analityk_test_strategii.csv", mime="text/csv")
