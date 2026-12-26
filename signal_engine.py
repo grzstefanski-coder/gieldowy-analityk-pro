@@ -271,3 +271,40 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
         })
         last_exit = exit_i
     return pd.DataFrame(trades, columns=columns)
+
+
+
+def calculate_position_size(entry_price: float, atr: float, equity: float,
+                            risk_pct: float = 1.0, stop_atr: float = 2.0,
+                            max_allocation_pct: float = 20.0) -> dict:
+    """ATR-based long position sizing constrained by risk budget and allocation cap."""
+    values = (entry_price, atr, equity, risk_pct, stop_atr, max_allocation_pct)
+    try:
+        entry, volatility, capital, risk, multiple, allocation = map(float, values)
+    except (TypeError, ValueError):
+        return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
+                "position_value": 0.0, "risk_amount": 0.0, "reason": "Nieprawidłowe dane wejściowe."}
+    if not all(np.isfinite(v) for v in (entry, volatility, capital, risk, multiple, allocation)):
+        return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
+                "position_value": 0.0, "risk_amount": 0.0, "reason": "Dane muszą być skończonymi liczbami."}
+    if entry <= 0 or volatility <= 0 or capital <= 0 or risk <= 0 or multiple <= 0 or not 0 < allocation <= 100:
+        return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
+                "position_value": 0.0, "risk_amount": 0.0, "reason": "Parametry muszą być dodatnie, a limit alokacji <=100%."}
+    stop = max(0.0, entry - multiple * volatility)
+    per_unit_risk = entry - stop
+    if per_unit_risk <= 0:
+        return {"quantity": 0.0, "stop_price": stop, "risk_budget": capital * risk / 100,
+                "position_value": 0.0, "risk_amount": 0.0, "reason": "Odległość stop-loss jest zerowa."}
+    risk_budget = capital * risk / 100
+    risk_limited_qty = risk_budget / per_unit_risk
+    allocation_limited_qty = capital * allocation / 100 / entry
+    quantity = max(0.0, min(risk_limited_qty, allocation_limited_qty))
+    value = quantity * entry
+    risk_amount = quantity * per_unit_risk
+    return {
+        "quantity": quantity, "stop_price": stop, "risk_budget": risk_budget,
+        "position_value": value, "risk_amount": risk_amount,
+        "allocation_pct": value / capital * 100,
+        "risk_pct_equity": risk_amount / capital * 100,
+        "reason": "Wielkość ograniczona budżetem ryzyka i limitem alokacji.",
+    }
