@@ -260,10 +260,6 @@ with tab_backtest:
         m2.metric("Odsetek dodatnich", f"{win_rate:.1f}%")
         m3.metric("Średni zwrot", f"{avg_return:+.2f}%")
         m4.metric("Mediana zwrotu", f"{median_return:+.2f}%")
-        by_ticker = bt.groupby(["Rynek", "Ticker"])["Zwrot po sygnale (%)"].agg(
-            Sygnały="count",
-            "Odsetek dodatnich" if False else "Średni zwrot"
-        )
         summary = bt.groupby(["Rynek", "Ticker"])["Zwrot po sygnale (%)"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
         summary.columns = ["Rynek", "Ticker", "Sygnały", "Średni zwrot (%)", "Mediana (%)", "Dodatnie sygnały (%)"]
         summary = summary.sort_values(["Średni zwrot (%)", "Dodatnie sygnały (%)"], ascending=False)
