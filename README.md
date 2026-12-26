@@ -44,3 +44,33 @@ Bezpłatny prototyp lokalnego dashboardu do analizy technicznej akcji i ETF-ów.
 - Plikowy zapis portfela w środowisku chmurowym nie jest trwałą bazą danych. Regularnie pobieraj kopię JSON z zakładki „Portfel testowy”.
 - Skaner i test historyczny korzystają z Yahoo Finance; dostępność i opóźnienie danych zależą od dostawcy.
 - Ranking i test historyczny są narzędziami edukacyjnymi, nie rekomendacjami ani gwarancją przyszłych wyników.
+
+
+## Trwały zapis danych w Streamlit Cloud (Supabase)
+
+Aplikacja obsługuje trwały zapis portfela testowego i dziennika prognoz w Supabase. Bez konfiguracji Supabase działa w trybie lokalnym, którego pliki w Streamlit Community Cloud mogą zostać utracone po restarcie.
+
+### Jednorazowa konfiguracja
+
+1. Załóż bezpłatny projekt w [Supabase](https://supabase.com/).
+2. W projekcie otwórz **SQL Editor**, wklej całą zawartość pliku `supabase_setup.sql` z tego repozytorium i uruchom zapytanie.
+3. W Supabase przejdź do **Project Settings → API** i skopiuj:
+   - **Project URL**,
+   - **service_role key** (tajny klucz serwerowy; nie używaj klucza `anon`).
+4. W Streamlit Community Cloud otwórz aplikację → **Settings → Secrets** i wklej, uzupełniając własne wartości:
+
+```toml
+SUPABASE_URL = "https://TWOJ-PROJEKT.supabase.co"
+SUPABASE_SERVICE_ROLE_KEY = "TU_TAJNY_KLUCZ_SERVICE_ROLE"
+APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
+```
+
+5. Zapisz Secrets i zrestartuj aplikację. Od tej chwili aplikacja poprosi o hasło, a portfel i prognozy będzie odczytywać oraz zapisywać w Supabase.
+
+**Bezpieczeństwo:** repozytorium nie zawiera kluczy ani haseł. Klucz `service_role` ma szerokie uprawnienia i omija RLS — przechowuj go wyłącznie w Streamlit Secrets, nigdy w kodzie, GitHubie ani czacie. Dostęp do aplikacji chroni ustawione przez Ciebie `APP_PASSWORD`. Nie udostępniaj go innym osobom.
+
+### Migracja i kopie
+
+Przy pierwszym połączeniu aplikacja automatycznie przenosi dostępne lokalne pliki JSON do pustego rekordu w Supabase. Jeżeli dane nie są już dostępne w środowisku Streamlit, przywróć wcześniej pobrane kopie JSON. Eksporty JSON nadal warto przechowywać jako dodatkową kopię bezpieczeństwa.
+
+Aplikacja zapisuje wspólny rekord stanu (portfel + prognozy). Jest to wariant dla jednego właściciela aplikacji, zabezpieczony hasłem, a nie wieloużytkownikowy system kont.
