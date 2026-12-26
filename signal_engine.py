@@ -582,6 +582,49 @@ def benchmark_buy_hold_return(data: pd.DataFrame, start_date, end_date) -> dict:
             "reason": "Zwrot buy-and-hold z cen Close skorygowanych przez źródło danych."}
 
 
+def simulate_buy_hold_benchmark(data: pd.DataFrame, start_date, end_date,
+                                  starting_cash: float = 2200.0,
+                                  allocation_pct: float = 20.0,
+                                  round_trip_cost_pct: float = 0.20) -> dict:
+    """Mark a fixed-allocation buy-and-hold benchmark to market over an exact date window."""
+    empty = {"ending_equity": None, "return_pct": None, "max_drawdown_pct": None,
+             "start_date": None, "end_date": None, "reason": "Brak danych benchmarku."}
+    try:
+        cash0, allocation, cost = float(starting_cash), float(allocation_pct), float(round_trip_cost_pct)
+    except (TypeError, ValueError):
+        return {**empty, "reason": "Nieprawidłowe parametry benchmarku."}
+    if (not np.isfinite(cash0) or cash0 <= 0 or not np.isfinite(allocation)
+            or not 0 < allocation <= 100 or not np.isfinite(cost) or cost < 0 or cost >= 100):
+        return {**empty, "reason": "Kapitał, alokacja lub koszt benchmarku są nieprawidłowe."}
+    if data is None or data.empty or not {"Date", "Close"}.issubset(data.columns):
+        return empty
+    d = data[["Date", "Close"]].copy()
+    d["Date"] = pd.to_datetime(d["Date"], errors="coerce", utc=True).dt.normalize()
+    d["Close"] = pd.to_numeric(d["Close"], errors="coerce")
+    d = d.dropna().drop_duplicates("Date").sort_values("Date")
+    d = d[d["Close"] > 0]
+    start = pd.to_datetime(start_date, errors="coerce", utc=True)
+    end = pd.to_datetime(end_date, errors="coerce", utc=True)
+    if pd.isna(start) or pd.isna(end) or end < start:
+        return {**empty, "reason": "Nieprawidłowy zakres dat benchmarku."}
+    window = d[(d["Date"] >= start.normalize()) & (d["Date"] <= end.normalize())]
+    if len(window) < 2:
+        return {**empty, "reason": "Za mało notowań benchmarku w porównywanym okresie."}
+    first, last = float(window.iloc[0]["Close"]), float(window.iloc[-1]["Close"])
+    invested = cash0 * allocation / 100
+    invested_after_cost = invested * (1 - cost / 100)
+    units = invested_after_cost / first
+    equity = cash0 - invested + units * window["Close"].astype(float)
+    peak = equity.cummax()
+    drawdown = (equity / peak - 1) * 100
+    ending = float(equity.iloc[-1])
+    return {"ending_equity": ending, "return_pct": (ending / cash0 - 1) * 100,
+            "max_drawdown_pct": float(drawdown.min()),
+            "start_date": window.iloc[0]["Date"], "end_date": window.iloc[-1]["Date"],
+            "allocation_pct": allocation, "round_trip_cost_pct": cost,
+            "reason": "Buy-and-hold z tą samą początkową alokacją i kosztem modelowym; reszta kapitału pozostaje w gotówce."}
+
+
 def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
     """Compound each ticker's sequential net trades, then equal-weight ticker returns."""
     empty = {"return_pct": None, "tickers": 0, "reason": "Brak transakcji strategii."}
