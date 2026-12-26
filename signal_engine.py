@@ -313,7 +313,8 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
 def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 2200.0,
                                 max_positions: int = 5,
                                 max_allocation_pct: float = 20.0,
-                                market_data: dict | None = None) -> dict:
+                                market_data: dict | None = None,
+                                max_market_exposure_pct: float = 40.0) -> dict:
     """Simulate concurrent long positions with daily close-to-market equity.
 
     market_data maps ticker symbols to frames containing Date and Close.
@@ -321,14 +322,17 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
     """
     try:
         cash0, allocation, slots = float(starting_cash), float(max_allocation_pct), int(max_positions)
+        market_cap = float(max_market_exposure_pct)
     except (TypeError, ValueError):
         return {"trades": pd.DataFrame(), "starting_cash": 0.0, "ending_equity": 0.0,
                 "total_return_pct": 0.0, "max_drawdown_pct": 0.0, "executed": 0,
                 "rejected": 0, "reason": "Nieprawidłowe parametry portfela."}
     empty = {"trades": pd.DataFrame(), "starting_cash": cash0, "ending_equity": cash0,
              "total_return_pct": 0.0, "max_drawdown_pct": 0.0, "executed": 0, "rejected": 0}
-    if not np.isfinite(cash0) or cash0 <= 0 or not 1 <= slots <= 100 or not 0 < allocation <= 100:
-        return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, alokacja 0–100%."}
+    if (not np.isfinite(cash0) or cash0 <= 0 or not 1 <= slots <= 100
+            or not 0 < allocation <= 100 or not np.isfinite(market_cap)
+            or not 0 < market_cap <= 100):
+        return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, limity alokacji 0–100%."}
     required = {"entry_date", "exit_date", "net_return_pct"}
     if trades is None or trades.empty or not required.issubset(trades.columns):
         return {**empty, "reason": "Brak transakcji lub wymaganych kolumn."}
@@ -391,13 +395,16 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             if len(active) >= slots or cash <= 0:
                 rejected += 1
                 continue
-            capital = min(cash, equity_now * allocation / 100)
+            row = trade.drop(labels=["_entry", "_exit", "_return", "_entry_price", "_exit_price"]).to_dict()
+            market = str(row.get("Rynek", "Nieokreślony"))
+            market_used = sum(p["capital"] for p in active if p["market"] == market)
+            market_room = max(0.0, equity_now * market_cap / 100 - market_used)
+            capital = min(cash, equity_now * allocation / 100, market_room)
             if capital <= 0:
                 rejected += 1
                 continue
-            row = trade.drop(labels=["_entry", "_exit", "_return", "_entry_price", "_exit_price"]).to_dict()
             ticker = str(row.get("Ticker", ""))
-            active.append({"exit": trade["_exit"], "capital": capital,
+            active.append({"exit": trade["_exit"], "capital": capital, "market": market,
                            "return_pct": float(trade["_return"]), "entry_price": float(trade["_entry_price"]),
                            "ticker": ticker, "row": row})
             cash -= capital
@@ -419,7 +426,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
     return {"trades": pd.DataFrame(results), "starting_cash": cash0, "ending_equity": ending,
             "total_return_pct": (ending / cash0 - 1) * 100, "max_drawdown_pct": drawdown,
             "executed": len(results), "rejected": rejected,
-            "mark_to_market": use_mtm,
+            "mark_to_market": use_mtm, "max_market_exposure_pct": market_cap,
             "reason": "Codzienna wycena po cenach zamknięcia." if use_mtm else "Brak pełnych notowań dziennych — obsunięcie tylko zrealizowane."}
 
 
