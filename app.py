@@ -429,7 +429,7 @@ with tab_scanner:
             try:
                 hist = load_history(symbol, "1y")
                 if hist.empty or len(hist) < 55:
-                    results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Brak wystarczających danych"})
+                    results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "Punkty adaptacyjne": 0, "Trafność historyczna (%)": None, "Liczba prognoz": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Brak wystarczających danych"})
                 else:
                     label, score, explanation = assess(hist)
                     profile = learning_profile(load_forecasts(), symbol)
@@ -438,7 +438,7 @@ with tab_scanner:
                     momentum = (float(last["Close"]) / float(hist.iloc[-21]["Close"]) - 1) * 100
                     results.append({"Rynek": market, "Ticker": symbol, "Punkty": score, "Punkty adaptacyjne": adjusted_score, "Trafność historyczna (%)": round(profile["accuracy"], 1) if profile["accuracy"] is not None else None, "Liczba prognoz": profile["count"], "RSI(14)": round(float(last["RSI14"]), 1) if pd.notna(last["RSI14"]) else None, "Zmiana 20 sesji": round(momentum, 2), "Ocena": label})
             except Exception:
-                results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Błąd pobierania danych"})
+                results.append({"Rynek": market, "Ticker": symbol, "Punkty": 0, "Punkty adaptacyjne": 0, "Trafność historyczna (%)": None, "Liczba prognoz": 0, "RSI(14)": None, "Zmiana 20 sesji": None, "Ocena": "Błąd pobierania danych"})
             progress.progress((index + 1) / len(scan_tickers), text=f"Sprawdzam {symbol} ({index + 1}/{len(scan_tickers)})")
         progress.empty()
         ranking = pd.DataFrame(results).sort_values(["Punkty adaptacyjne", "Punkty", "Zmiana 20 sesji"], ascending=[False, False, False], na_position="last").reset_index(drop=True)
