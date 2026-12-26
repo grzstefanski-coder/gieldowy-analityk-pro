@@ -230,5 +230,28 @@ class SignalEngineTests(unittest.TestCase):
         self.assertTrue(any("Ujemny wolumen" in issue for issue in result["issues"]))
 
 
+    def test_benchmark_buy_hold_return_uses_requested_window(self):
+        from signal_engine import benchmark_buy_hold_return
+
+        data = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=5, freq="D"),
+            "Close": [100.0, 105.0, 110.0, 120.0, 125.0],
+        })
+        result = benchmark_buy_hold_return(data, "2026-01-02", "2026-01-04")
+        self.assertAlmostEqual(result["return_pct"], (120 / 105 - 1) * 100)
+        self.assertIsNotNone(result["start_date"])
+        self.assertIsNotNone(result["end_date"])
+
+    def test_benchmark_buy_hold_return_rejects_insufficient_window(self):
+        from signal_engine import benchmark_buy_hold_return
+
+        data = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=2, freq="D"),
+            "Close": [100.0, 105.0],
+        })
+        result = benchmark_buy_hold_return(data, "2026-01-01", "2026-01-01")
+        self.assertIsNone(result["return_pct"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
