@@ -242,6 +242,57 @@ with tab_scanner:
         with st.expander("Pokaż wszystkie przeskanowane instrumenty"):
             st.dataframe(ranking, use_container_width=True, hide_index=True)
         st.caption("Ranking porządkuje sygnały techniczne, a nie przewiduje zysków. 3/3 oznacza zgodność trzech reguł, nie rekomendację kupna.")
+        st.markdown("#### Automatyczne przekazanie TOP 10 do dziennika")
+        st.write("Możesz zapisać najlepsze wyniki jako prognozy wzrostowe na 10 sesji. Agent pobierze cenę referencyjną, dopisze punktację i pominie aktywne duplikaty.")
+        if st.button("Zapisz TOP 10 jako prognozy 10-sesyjne", key="save_scan_forecasts", type="secondary"):
+            forecasts = load_forecasts()
+            today = pd.Timestamp.now().date().isoformat()
+            added, skipped, errors = 0, 0, 0
+            candidates = ranking.head(10)
+            progress = st.progress(0, text="Tworzę prognozy na podstawie skanera...")
+            for index, row in enumerate(candidates.itertuples(index=False)):
+                symbol = str(getattr(row, "Ticker", ""))
+                duplicate = any(
+                    x.get("ticker") == symbol
+                    and int(x.get("horizon", 0)) == 10
+                    and x.get("status", "Oczekuje") == "Oczekuje"
+                    and str(x.get("created", ""))[:10] == today
+                    and x.get("source") == "Skaner TOP 10"
+                    for x in forecasts
+                )
+                if duplicate:
+                    skipped += 1
+                else:
+                    try:
+                        price_data = load_history(symbol, "6mo")
+                        if price_data.empty:
+                            errors += 1
+                        else:
+                            entry = float(price_data.iloc[-1]["Close"])
+                            score = int(getattr(row, "Punkty", 0))
+                            market = str(getattr(row, "Rynek", ""))
+                            forecasts.append({
+                                "id": pd.Timestamp.now().strftime("%Y%m%d%H%M%S%f") + str(index),
+                                "ticker": symbol,
+                                "direction": "Wzrost",
+                                "horizon": 10,
+                                "note": f"Automatyczny sygnał skanera: {market}, {score}/3 pkt.",
+                                "created": pd.Timestamp.now().isoformat(timespec="seconds"),
+                                "entry_price": entry,
+                                "status": "Oczekuje",
+                                "source": "Skaner TOP 10",
+                                "market": market,
+                                "score": score
+                            })
+                            added += 1
+                    except Exception:
+                        errors += 1
+                progress.progress((index + 1) / max(len(candidates), 1), text=f"Przetwarzam {symbol} ({index + 1}/{len(candidates)})")
+            progress.empty()
+            if added:
+                save_forecasts(forecasts)
+            st.success(f"Dodano: {added} • pominięto duplikaty: {skipped} • błędy danych: {errors}.")
+            st.rerun()
     else:
         st.info("Kliknij „Uruchom skanowanie rynku”, aby utworzyć pierwszy ranking.")
 
