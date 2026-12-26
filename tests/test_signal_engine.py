@@ -77,6 +77,26 @@ class SignalEngineTests(unittest.TestCase):
         self.assertGreater(result["probability"], 0.5)
         self.assertLess(result["probability"], 0.8)
 
+    def test_position_sizing_respects_risk_budget_and_allocation_cap(self):
+        from signal_engine import calculate_position_size
+
+        result = calculate_position_size(
+            entry_price=100, atr=5, equity=10000,
+            risk_pct=1, stop_atr=2, max_allocation_pct=20,
+        )
+        self.assertAlmostEqual(result["stop_price"], 90)
+        self.assertAlmostEqual(result["risk_budget"], 100)
+        self.assertAlmostEqual(result["quantity"], 10)
+        self.assertAlmostEqual(result["position_value"], 1000)
+        self.assertLessEqual(result["risk_amount"], result["risk_budget"])
+
+    def test_position_sizing_rejects_invalid_inputs(self):
+        from signal_engine import calculate_position_size
+
+        result = calculate_position_size(100, 0, 10000)
+        self.assertEqual(result["quantity"], 0)
+        self.assertIn("reason", result)
+
     def test_missing_volume_is_supported(self):
         data = sample_prices()
         data = data.drop(columns=["Volume"])
