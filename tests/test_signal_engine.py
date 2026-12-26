@@ -68,7 +68,7 @@ class SignalEngineTests(unittest.TestCase):
                 "status": "Trafna" if positive else "Nietrafna",
                 "ml_target": int(positive),
                 "raw_probability": raw_probability,
-                "created": f"2026-01-{(i % 28) + 1:02d}T00:00:{i:02d}",
+                "created": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}",
             })
         result = calibrate_probability(0.8, forecasts)
         self.assertEqual(result["samples"], 100)
