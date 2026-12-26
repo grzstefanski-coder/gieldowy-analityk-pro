@@ -308,3 +308,82 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
         "risk_pct_equity": risk_amount / capital * 100,
         "reason": "Wielkość ograniczona budżetem ryzyka i limitem alokacji.",
     }
+
+
+def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 2200.0,
+                                max_positions: int = 5,
+                                max_allocation_pct: float = 20.0) -> dict:
+    """Simulate concurrent long positions with cash and per-position allocation limits.
+
+    Trade returns are applied to the capital committed at entry. Exits are
+    processed before entries on the same date. The model does not mark open
+    positions to market between entry and exit and assumes fills at supplied
+    backtest prices; it is a portfolio-allocation approximation, not a broker
+    execution simulator.
+    """
+    empty = {"trades": pd.DataFrame(), "starting_cash": float(starting_cash),
+             "ending_equity": float(starting_cash), "total_return_pct": 0.0,
+             "max_drawdown_pct": 0.0, "executed": 0, "rejected": 0}
+    try:
+        cash0 = float(starting_cash)
+        allocation = float(max_allocation_pct)
+        slots = int(max_positions)
+    except (TypeError, ValueError):
+        return {**empty, "reason": "Nieprawidłowe parametry portfela."}
+    if not np.isfinite(cash0) or cash0 <= 0 or not 1 <= slots <= 100 or not 0 < allocation <= 100:
+        return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, alokacja 0–100%."}
+    required = {"entry_date", "exit_date", "net_return_pct"}
+    if trades is None or trades.empty or not required.issubset(trades.columns):
+        return {**empty, "reason": "Brak transakcji lub wymaganych kolumn."}
+    d = trades.copy()
+    d["_entry"] = pd.to_datetime(d["entry_date"], errors="coerce", utc=True)
+    d["_exit"] = pd.to_datetime(d["exit_date"], errors="coerce", utc=True)
+    d["_return"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
+    d = d.dropna(subset=["_entry", "_exit", "_return"])
+    d = d[d["_exit"] >= d["_entry"]].sort_values(["_entry", "_exit"], kind="stable")
+    cash = cash0
+    active = []
+    results = []
+    curve = [cash0]
+    rejected = 0
+    for _, trade in d.iterrows():
+        entry_date = trade["_entry"]
+        still_open = []
+        for position in active:
+            if position["exit"] <= entry_date:
+                proceeds = position["capital"] * (1 + position["return_pct"] / 100)
+                cash += proceeds
+                results.append({**position["row"], "allocated_capital": position["capital"],
+                                "pnl": proceeds - position["capital"], "status": "Zamknięta"})
+                curve.append(cash + sum(p["capital"] for p in still_open) +
+                             sum(p["capital"] for p in active[active.index(position)+1:]))
+            else:
+                still_open.append(position)
+        active = still_open
+        equity = cash + sum(p["capital"] for p in active)
+        if len(active) >= slots or cash <= 0:
+            rejected += 1
+            continue
+        capital = min(cash, equity * allocation / 100)
+        if capital <= 0:
+            rejected += 1
+            continue
+        row = trade.drop(labels=["_entry", "_exit", "_return"]).to_dict()
+        active.append({"exit": trade["_exit"], "capital": capital,
+                       "return_pct": float(trade["_return"]), "row": row})
+        cash -= capital
+    for position in sorted(active, key=lambda p: p["exit"]):
+        proceeds = position["capital"] * (1 + position["return_pct"] / 100)
+        cash += proceeds
+        results.append({**position["row"], "allocated_capital": position["capital"],
+                        "pnl": proceeds - position["capital"], "status": "Zamknięta"})
+        curve.append(cash)
+    result_frame = pd.DataFrame(results)
+    ending = float(cash)
+    values = pd.Series(curve, dtype=float)
+    peaks = values.cummax()
+    drawdown = float(((values / peaks) - 1).min() * 100) if len(values) else 0.0
+    return {"trades": result_frame, "starting_cash": cash0, "ending_equity": ending,
+            "total_return_pct": (ending / cash0 - 1) * 100,
+            "max_drawdown_pct": drawdown, "executed": len(result_frame),
+            "rejected": rejected, "reason": "Symulacja kapitału z ograniczeniem liczby i wielkości pozycji."}
