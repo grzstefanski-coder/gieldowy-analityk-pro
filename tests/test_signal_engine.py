@@ -323,6 +323,35 @@ class SignalEngineTests(unittest.TestCase):
         self.assertIsNone(result["return_pct"])
 
 
+    def test_fixed_allocation_buy_hold_benchmark_uses_same_capital_and_cost(self):
+        from signal_engine import simulate_buy_hold_benchmark
+
+        data = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=3, freq="D"),
+            "Close": [100.0, 105.0, 110.0],
+        })
+        result = simulate_buy_hold_benchmark(
+            data, "2026-01-01", "2026-01-03",
+            starting_cash=2200.0, allocation_pct=20.0, round_trip_cost_pct=0.20
+        )
+        invested_after_cost = 2200.0 * 0.20 * (1 - 0.002)
+        expected_ending = 2200.0 - 440.0 + invested_after_cost * 1.10
+        self.assertAlmostEqual(result["ending_equity"], expected_ending)
+        self.assertAlmostEqual(result["return_pct"], (expected_ending / 2200.0 - 1) * 100)
+        self.assertLessEqual(result["max_drawdown_pct"], 0.0)
+
+    def test_fixed_allocation_buy_hold_benchmark_rejects_bad_inputs(self):
+        from signal_engine import simulate_buy_hold_benchmark
+
+        data = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=2, freq="D"),
+            "Close": [100.0, 105.0],
+        })
+        result = simulate_buy_hold_benchmark(
+            data, "2026-01-01", "2026-01-02", allocation_pct=0
+        )
+        self.assertIsNone(result["return_pct"])
+
     def test_equal_weight_strategy_return_compounds_ticker_trades(self):
         from signal_engine import equal_weight_strategy_return
 
