@@ -69,6 +69,12 @@ def get_storage_config():
     """Odczytuje konfigurację z Streamlit Secrets; klucze nigdy nie trafiają do repo."""
     try:
         url = str(st.secrets.get("SUPABASE_URL", "")).strip().rstrip("/")
+        # Accept either the project root URL or a copied REST endpoint.
+        # The app constructs /rest/v1/app_state itself, so remove API suffixes.
+        for suffix in ("/rest/v1/app_state", "/rest/v1"):
+            if url.lower().endswith(suffix):
+                url = url[:-len(suffix)].rstrip("/")
+                break
         # Prefer the current Supabase secret key; retain legacy service_role support.
         key = str(st.secrets.get("SUPABASE_SECRET_KEY", "")).strip()
         if not key:
