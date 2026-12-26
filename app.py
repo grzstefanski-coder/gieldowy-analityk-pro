@@ -744,6 +744,26 @@ with tab_ml:
     ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
     ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
     st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: kierunek po 10 sesjach • próg KUP: 62%")
+
+    # Widoczny postęp samouczenia i gotowość kalibracji.
+    learning_log = [x for x in load_forecasts() if x.get("source") == "ML Agent"]
+    learning_done = [x for x in learning_log if x.get("status") in ("Trafna", "Nietrafna") and x.get("ml_target") in (0, 1) and x.get("raw_probability") is not None]
+    learning_pending = [x for x in learning_log if x.get("status") == "Oczekuje"]
+    learning_up = sum(x.get("ml_target") == 1 for x in learning_done)
+    learning_down = sum(x.get("ml_target") == 0 for x in learning_done)
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Prognozy ML zapisane", len(learning_log))
+    m2.metric("Rozliczone", len(learning_done))
+    m3.metric("Oczekujące", len(learning_pending))
+    m4.metric("Próbki do kalibracji", f"{len(learning_done)}/40")
+    st.progress(min(len(learning_done) / 40, 1.0), text=f"Postęp do minimalnej liczby próbek: {len(learning_done)}/40")
+    if len(learning_done) >= 40 and min(learning_up, learning_down) >= 10:
+        st.success(f"Zebrano próbki obu klas: wzrostowe {learning_up}, spadkowe {learning_down}. Kalibracja może zostać przetestowana przy kolejnym skanie.")
+    elif len(learning_done) >= 40:
+        st.info(f"Jest 40 zamkniętych prognoz, ale potrzeba przykładów obu klas (wzrostowe: {learning_up}/10, spadkowe: {learning_down}/10).")
+    else:
+        st.info(f"Kalibracja jeszcze nieaktywna. Brakuje {40 - len(learning_done)} zamkniętych prognoz ML; wyniki dopisują się po 10 sesjach i kolejnym skanie.")
+
     if st.button("Trenuj modele i skanuj sygnały", type="primary", disabled=not ml_tickers):
         ml_rows = []
         forecasts = load_forecasts()
