@@ -69,7 +69,10 @@ def get_storage_config():
     """Odczytuje konfigurację z Streamlit Secrets; klucze nigdy nie trafiają do repo."""
     try:
         url = str(st.secrets.get("SUPABASE_URL", "")).strip().rstrip("/")
-        key = str(st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")).strip()
+        # Prefer the current Supabase secret key; retain legacy service_role support.
+        key = str(st.secrets.get("SUPABASE_SECRET_KEY", "")).strip()
+        if not key:
+            key = str(st.secrets.get("SUPABASE_SERVICE_ROLE_KEY", "")).strip()
         app_password = str(st.secrets.get("APP_PASSWORD", "")).strip()
     except Exception:
         return {"url": "", "key": "", "app_password": ""}
@@ -104,12 +107,16 @@ def require_app_access():
 
 
 def _supabase_headers():
-    return {
+    headers = {
         "apikey": STORAGE["key"],
-        "Authorization": f"Bearer {STORAGE['key']}",
         "Content-Type": "application/json",
         "Prefer": "return=representation,resolution=merge-duplicates",
     }
+    # Legacy service_role keys are JWTs and also work as bearer tokens.
+    # New sb_secret keys are API keys, not JWTs: send them only in apikey.
+    if STORAGE["key"].startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {STORAGE['key']}"
+    return headers
 
 
 def _local_state():
