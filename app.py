@@ -47,6 +47,45 @@ def load_history(ticker: str, period: str = "2y") -> pd.DataFrame:
     data["Volatility20"] = data["Return"].rolling(20).std() * (252 ** 0.5) * 100
     return data.dropna(subset=["Close"])
 
+@st.cache_data(ttl=900, show_spinner=False)
+def load_fx_to_pln(currency: str) -> float | None:
+    """Return PLN per one unit of foreign currency using Yahoo Finance FX quotes."""
+    currency = str(currency).upper().strip()
+    if currency == "PLN":
+        return 1.0
+    if currency not in {"USD", "EUR", "JPY", "GBP", "CHF"}:
+        return None
+    try:
+        fx = yf.download(f"{currency}PLN=X", period="5d", interval="1d",
+                         auto_adjust=True, progress=False)
+        if fx.empty or "Close" not in fx:
+            return None
+        values = pd.to_numeric(fx["Close"].iloc[:, 0] if isinstance(fx["Close"], pd.DataFrame)
+                               else fx["Close"], errors="coerce").dropna()
+        rate = float(values.iloc[-1]) if not values.empty else None
+        return rate if rate is not None and np.isfinite(rate) and rate > 0 else None
+    except Exception:
+        return None
+
+
+def quote_currency_for_ticker(ticker: str) -> str | None:
+    """Map the supported universe suffixes to their normal quote currencies."""
+    symbol = str(ticker).upper().strip()
+    if symbol.endswith(".WA"):
+        return "PLN"
+    if symbol.endswith(".T"):
+        return "JPY"
+    if symbol.endswith((".DE", ".AS", ".PA")):
+        return "EUR"
+    if symbol.endswith(".L"):
+        return "GBP"
+    if symbol.endswith(".SW"):
+        return "CHF"
+    if symbol and "." not in symbol:
+        return "USD"
+    return None
+
+
 def assess(data):
     if data.empty or len(data) < 55:
         return "Brak danych", 0, "Za mało danych do oceny."
@@ -393,17 +432,22 @@ with tab_portfolio:
                 st.warning("Brak danych cenowych dla wybranego tickera.")
             else:
                 latest_price = float(risk_history.iloc[-1]["Close"])
+                currency = quote_currency_for_ticker(risk_ticker)
+                fx_rate = load_fx_to_pln(currency) if currency else None
                 risk_data = risk_snapshot(risk_history, latest_price)
                 if not risk_data or not risk_data.get("ATR"):
                     st.warning("Za mało danych OHLC do obliczenia ATR.")
+                elif fx_rate is None:
+                    st.warning("Nie udało się wiarygodnie pobrać kursu walutowego. Kalkulator nie wyliczy pozycji bez przeliczenia na PLN.")
                 else:
-                    sizing = calculate_position_size(latest_price, risk_data["ATR"], cash, risk_pct, stop_multiple, allocation_pct)
+                    sizing = calculate_position_size(latest_price * fx_rate, risk_data["ATR"] * fx_rate,
+                                                     cash, risk_pct, stop_multiple, allocation_pct)
                     q1, q2, q3, q4 = st.columns(4)
-                    q1.metric("Cena odniesienia", f"{latest_price:.2f}")
+                    q1.metric("Cena odniesienia", f"{latest_price:.2f} {currency}")
                     q2.metric("Sugerowana liczba jednostek", f"{sizing['quantity']:.4f}")
                     q3.metric("Wartość pozycji", f"{sizing['position_value']:.2f} zł")
-                    q4.metric("Stop-loss orientacyjny", f"{sizing['stop_price']:.2f}")
-                    st.caption(f"Budżet ryzyka: {sizing['risk_budget']:.2f} zł • ryzyko przy stopie: {sizing['risk_amount']:.2f} zł • alokacja: {sizing.get('allocation_pct', 0):.1f}% gotówki. Obliczenie zakłada cenę w PLN; dla zagranicznych tickerów przelicz walutę przed użyciem.")
+                    q4.metric("Stop-loss orientacyjny", f"{sizing['stop_price'] / fx_rate:.2f} {currency}")
+                    st.caption(f"Kurs orientacyjny: 1 {currency} = {fx_rate:.4f} PLN • budżet ryzyka: {sizing['risk_budget']:.2f} zł • ryzyko przy stopie: {sizing['risk_amount']:.2f} zł • alokacja: {sizing.get('allocation_pct', 0):.1f}% gotówki. Kurs walutowy może się zmieniać.")
         except Exception as exc:
             st.error(f"Nie udało się obliczyć wielkości pozycji: {type(exc).__name__}")
 
