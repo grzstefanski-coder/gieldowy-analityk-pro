@@ -8,7 +8,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - RSI(14) i szacowana zmienność,
 - jawna, prosta punktacja techniczna (0–3),
 - skaner rynku GPW, USA, Europy i Japonii z rankingiem TOP 10,
-- test historyczny zachowania kursów po sygnale technicznym (5/10/20 sesji),
+- test historyczny strategii long-only (5/10/20 sesji): sygnał po zamknięciu, wejście na następnym otwarciu, transakcje bez nakładania i konfigurowalny koszt rundy,
 - dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
 - analiza podstawowych danych fundamentalnych z Yahoo Finance (jeśli są dostępne),
@@ -39,8 +39,8 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 1. Stabilne pobieranie i walidacja danych.
 2. Watchlista rynków USA, Europy, Japonii i GPW.
 3. Portfel testowy (paper trading) i dziennik decyzji.
-4. Testy historyczne strategii z uwzględnieniem kosztów i ryzyka.
-5. Dopiero później moduł uczenia na wynikach oraz ewentualne integracje.
+4. Rozszerzenie testów historycznych o zarządzanie wielkością pozycji, limity ryzyka, benchmark i obsługę walut.
+5. Dalsza walidacja kalibracji oraz monitoring jakości prognoz po zebraniu rzeczywistych wyników.
 
 > To narzędzie edukacyjne, nie porada inwestycyjna. Dane mogą być opóźnione lub niedostępne. Punktacja nie jest rekomendacją kupna ani sprzedaży.
 
