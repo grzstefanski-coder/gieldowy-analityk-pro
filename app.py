@@ -739,7 +739,7 @@ with tab_report:
 
 with tab_ml:
     st.subheader("🤖 Model uczący się na historii notowań")
-    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Ostatnie 20% oznaczonych obserwacji służy do chronologicznego testu poza próbą, a dopiero potem model jest trenowany na całej dostępnej historii.")
+    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Jakość sprawdzana jest w trzech chronologicznych foldach expanding-window; pomiędzy treningiem i walidacją pomijamy liczbę sesji równą horyzontowi prognozy, aby etykiety nie przeciekały do walidacji. Na końcu model jest trenowany na całej dostępnej historii.")
     st.warning("Sygnały są eksperymentalne. Prawdopodobieństwo nie jest gwarancją, a test historyczny może nie odzwierciedlać przyszłości. Najpierw używaj portfela symulowanego.")
     ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
     ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
@@ -756,6 +756,9 @@ with tab_ml:
                     "Prawdopodobieństwo wzrostu (%)": round(result["probability_up"] * 100, 1) if result["probability_up"] is not None else None,
                     "Trafność testu poza próbą (%)": round(result["validation_accuracy"] * 100, 1) if result["validation_accuracy"] is not None else None,
                     "Balanced accuracy (%)": round(result["validation_balanced_accuracy"] * 100, 1) if result["validation_balanced_accuracy"] is not None else None,
+                    "Brier score": round(result["validation_brier"], 3) if result["validation_brier"] is not None else None,
+                    "Baseline accuracy (%)": round(result["baseline_accuracy"] * 100, 1) if result["baseline_accuracy"] is not None else None,
+                    "Foldy walidacji": result["validation_folds"],
                     "Próba treningowa": result["training_rows"], "Próba testowa": result["validation_rows"],
                     "Uzasadnienie": result["reason"],
                 })
@@ -778,7 +781,7 @@ with tab_ml:
         st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")
         st.write("- **SPRZEDAJ / UNIKAJ**: prawdopodobieństwo dodatniego ruchu wynosi 38% lub mniej.")
         st.write("- **BRAK DANYCH**: za mało historii albo model nie może się wiarygodnie wytrenować.")
-        st.caption("Metryki walidacji są liczone na chronologicznie późniejszej części danych, ale nie są jeszcze symulacją strategii po kosztach. Progi są wstępne i wymagają kalibracji walk-forward.")
+        st.caption("Metryki pochodzą z trzech purged foldów walk-forward. Brier score mierzy jakość prawdopodobieństw (niżej = lepiej), a baseline accuracy pokazuje wynik prostego przewidywania najczęstszej klasy. To nadal nie jest symulacja strategii po kosztach ani dowód przewagi rynkowej.")
     else:
         st.info("Uruchom trening, aby wygenerować sygnały dla wybranych rynków.")
 
