@@ -124,5 +124,32 @@ class SignalEngineTests(unittest.TestCase):
                          > trades["exit_date"].iloc[:-1].reset_index(drop=True)).all())
 
 
+    def test_portfolio_backtest_enforces_cash_and_concurrent_position_limit(self):
+        from signal_engine import simulate_portfolio_backtest
+
+        trades = pd.DataFrame([
+            {"Ticker": "AAA", "entry_date": "2026-01-02", "exit_date": "2026-01-06", "net_return_pct": 10.0},
+            {"Ticker": "BBB", "entry_date": "2026-01-02", "exit_date": "2026-01-07", "net_return_pct": -20.0},
+        ])
+        result = simulate_portfolio_backtest(trades, starting_cash=2200, max_positions=1, max_allocation_pct=50)
+        self.assertEqual(result["executed"], 1)
+        self.assertEqual(result["rejected"], 1)
+        self.assertAlmostEqual(result["ending_equity"], 2310.0)
+        self.assertAlmostEqual(result["total_return_pct"], 5.0)
+        self.assertAlmostEqual(result["trades"].iloc[0]["allocated_capital"], 1100.0)
+
+    def test_portfolio_backtest_releases_cash_after_exit_for_later_trade(self):
+        from signal_engine import simulate_portfolio_backtest
+
+        trades = pd.DataFrame([
+            {"Ticker": "AAA", "entry_date": "2026-01-02", "exit_date": "2026-01-05", "net_return_pct": 10.0},
+            {"Ticker": "BBB", "entry_date": "2026-01-06", "exit_date": "2026-01-09", "net_return_pct": 0.0},
+        ])
+        result = simulate_portfolio_backtest(trades, starting_cash=1000, max_positions=1, max_allocation_pct=100)
+        self.assertEqual(result["executed"], 2)
+        self.assertEqual(result["rejected"], 0)
+        self.assertAlmostEqual(result["ending_equity"], 1100.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
