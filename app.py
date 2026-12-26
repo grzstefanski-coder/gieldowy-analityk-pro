@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -727,11 +727,12 @@ with tab_backtest:
             try:
                 benchmark_history = load_history(benchmark_ticker, "5y")
                 benchmark = benchmark_buy_hold_return(benchmark_history, start_date, end_date)
-                strategy_avg = pd.to_numeric(market_trades["net_return_pct"], errors="coerce").mean()
+                strategy_result = equal_weight_strategy_return(market_trades)
+                strategy_return = strategy_result["return_pct"]
                 benchmark_rows.append({
                     "Rynek": market, "Indeks": benchmark_name,
                     "Waluta indeksu": currency,
-                    "Średni zwrot netto strategii / transakcja (%)": strategy_avg,
+                    "Zwrot strategii (równo ważone tickery, %)": strategy_return,
                     "Zwrot indeksu w oknie (%)": benchmark["return_pct"],
                     "Okres indeksu": (f"{pd.Timestamp(benchmark['start_date']).date()} – {pd.Timestamp(benchmark['end_date']).date()}"
                                       if benchmark["return_pct"] is not None else benchmark["reason"]),
@@ -739,7 +740,7 @@ with tab_backtest:
             except Exception as exc:
                 benchmark_rows.append({
                     "Rynek": market, "Indeks": benchmark_name, "Waluta indeksu": currency,
-                    "Średni zwrot netto strategii / transakcja (%)": pd.to_numeric(market_trades["net_return_pct"], errors="coerce").mean(),
+                    "Zwrot strategii (równo ważone tickery, %)": equal_weight_strategy_return(market_trades)["return_pct"],
                     "Zwrot indeksu w oknie (%)": None, "Okres indeksu": f"Błąd pobrania: {type(exc).__name__}",
                 })
         if benchmark_rows:
