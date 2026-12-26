@@ -78,7 +78,7 @@ def holdings_from_trades(trades):
     return {k: v for k, v in holdings.items() if v > 1e-8}
 
 st.title("📈 Giełdowy Analityk PRO")
-st.caption("Wersja 0.4 • skaner rynku, test historyczny i portfel testowy • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
+st.caption("Wersja 0.5 • skaner rynku, test historyczny i kopia portfela • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
 
 portfolio = load_portfolio()
 tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny"])
@@ -123,6 +123,21 @@ with tab_analysis:
 with tab_portfolio:
     st.subheader("💼 Portfel testowy")
     st.info("Kapitał początkowy: 2 200,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
+    st.warning("Ważne: bez zewnętrznej bazy danych pliki na Streamlit Cloud mogą nie przetrwać restartu aplikacji. Regularnie pobieraj kopię portfela i zachowuj ją u siebie.")
+    st.download_button("Pobierz kopię zapasową portfela", data=json.dumps(portfolio, ensure_ascii=False, indent=2), file_name="portfel_testowy_backup.json", mime="application/json")
+    backup_file = st.file_uploader("Przywróć portfel z kopii JSON", type=["json"], key="portfolio_backup_upload")
+    if backup_file is not None and st.button("Przywróć kopię portfela"):
+        try:
+            restored = json.loads(backup_file.getvalue().decode("utf-8"))
+            if not isinstance(restored, dict) or not isinstance(restored.get("trades"), list) or "cash" not in restored:
+                raise ValueError("Nieprawidłowy format kopii.")
+            restored["starting_cash"] = float(restored.get("starting_cash", STARTING_CASH))
+            restored["cash"] = float(restored["cash"])
+            save_portfolio(restored)
+            st.success("Portfel przywrócony.")
+            st.rerun()
+        except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
+            st.error("Nie udało się przywrócić kopii. Wybierz prawidłowy plik JSON wyeksportowany z aplikacji.")
     holdings = holdings_from_trades(portfolio["trades"])
     cash = float(portfolio["cash"])
     invested_cost = sum(float(t["quantity"]) * float(t["price_pln"]) * (1 if t["side"] == "BUY" else -1) for t in portfolio["trades"])
