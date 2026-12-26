@@ -117,3 +117,6 @@ Symulacja portfela pozwala także ustawić maksymalną ekspozycję na pojedynczy
 
 
 Wyłącznik obsunięcia portfela pozwala ustawić próg 5–40% (domyślnie 15%). Po osiągnięciu maksymalnego obsunięcia mierzonego od szczytu kapitału symulacja blokuje nowe wejścia do końca testu i raportuje datę blokady oraz liczbę pominiętych sygnałów. Nie zamyka automatycznie już otwartych pozycji.
+
+
+Sygnały ML przechodzą bramkę jakości na podstawie purged expanding-window OOS: balanced accuracy musi wynosić co najmniej 0,52, a Brier score musi być niższy niż 0,25. Jeśli którykolwiek warunek nie jest spełniony, agent pokazuje „OMIŃ / NISKA JAKOŚĆ” zamiast KUP/SPRZEDAJ. Prognoza nadal trafia do dziennika do późniejszej oceny, ale nie jest traktowana jako sygnał transakcyjny. Progi są konserwatywnym filtrem operacyjnym, nie gwarancją przewagi ani zysku.
