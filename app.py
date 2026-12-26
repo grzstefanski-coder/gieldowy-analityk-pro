@@ -721,6 +721,29 @@ with tab_backtest:
         st.caption(("Kapitał portfela jest wyceniany codziennie po kursach zamknięcia; obsunięcie obejmuje także niezrealizowane straty. Nowe pozycje podlegają limitowi ekspozycji na pojedynczy rynek." if portfolio_result.get("mark_to_market") else "Brak kompletnych notowań dziennych dla wyceny; obsunięcie może obejmować tylko zrealizowane wyniki.") + " Symulacja nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik pozostaje przybliżeniem.")
         if not portfolio_result["trades"].empty:
             st.dataframe(portfolio_result["trades"].round(3), use_container_width=True, hide_index=True)
+
+        # Osobna symulacja kapitału wyłącznie na późniejszym, niewidzianym fragmencie transakcji.
+        oos_trades = split_result["out_of_sample"]
+        st.markdown("#### Portfel poza próbą — test na późniejszym okresie")
+        if not oos_trades.empty:
+            oos_portfolio = simulate_portfolio_backtest(
+                oos_trades, float(portfolio_start), int(portfolio_slots),
+                float(portfolio_allocation), st.session_state.get("backtest_market_data", {}),
+                float(portfolio_market_cap), float(portfolio_drawdown_stop)
+            )
+            q1, q2, q3, q4 = st.columns(4)
+            q1.metric("Kapitał końcowy OOS", f"{oos_portfolio['ending_equity']:.2f} zł")
+            q2.metric("Zwrot portfela OOS", f"{oos_portfolio['total_return_pct']:+.2f}%")
+            q3.metric("Obsunięcie OOS", f"{oos_portfolio['max_drawdown_pct']:.2f}%")
+            q4.metric("Wykonane / pominięte OOS", f"{oos_portfolio['executed']} / {oos_portfolio['rejected']}")
+            st.caption(
+                "To osobna symulacja z kapitałem startowym odtworzonym od początku okresu OOS, "
+                "z tymi samymi limitami pozycji, alokacji, ekspozycji rynkowej i wyłącznikiem obsunięcia. "
+                "Nie jest to wynik live ani dowód przewagi; walidacja nadal korzysta ze stałych reguł strategii."
+            )
+        else:
+            st.info("Za mało późniejszych transakcji, aby przeprowadzić osobną symulację portfela OOS.")
+
         summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
         summary.columns = ["Rynek", "Ticker", "Transakcje", "Średni zwrot netto (%)", "Mediana netto (%)", "Zyskowne netto (%)"]
         summary = summary.sort_values(["Średni zwrot netto (%)", "Zyskowne netto (%)"], ascending=False)
