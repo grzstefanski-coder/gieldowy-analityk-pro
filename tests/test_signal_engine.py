@@ -151,5 +151,26 @@ class SignalEngineTests(unittest.TestCase):
         self.assertAlmostEqual(result["ending_equity"], 1100.0)
 
 
+    def test_chronological_backtest_split_keeps_later_trades_out_of_sample(self):
+        from signal_engine import chronological_backtest_split
+
+        trades = pd.DataFrame({
+            "signal_date": pd.date_range("2026-01-01", periods=10, freq="D"),
+            "net_return_pct": np.arange(10, dtype=float),
+        })
+        result = chronological_backtest_split(trades, 0.7)
+        self.assertEqual(len(result["in_sample"]), 7)
+        self.assertEqual(len(result["out_of_sample"]), 3)
+        self.assertLess(result["in_sample"]["signal_date"].max(),
+                        result["out_of_sample"]["signal_date"].min())
+
+    def test_chronological_backtest_split_rejects_invalid_fraction(self):
+        from signal_engine import chronological_backtest_split
+
+        result = chronological_backtest_split(pd.DataFrame({"signal_date": pd.date_range("2026-01-01", periods=5)}), 0.2)
+        self.assertTrue(result["out_of_sample"].empty)
+        self.assertIn("50–90%", result["reason"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
