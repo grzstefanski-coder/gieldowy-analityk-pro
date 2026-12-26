@@ -1,4 +1,4 @@
-"""Tests for the walk-forward ML signal engine."""
+"""Tests for the purged expanding-window ML signal engine."""
 import unittest
 import numpy as np
 import pandas as pd
@@ -6,7 +6,7 @@ import pandas as pd
 from signal_engine import build_features, train_and_signal
 
 
-def sample_prices(rows=520, seed=7):
+def sample_prices(rows=620, seed=7):
     rng = np.random.default_rng(seed)
     returns = rng.normal(0.0007, 0.015, rows)
     close = 100 * np.cumprod(1 + returns)
@@ -30,15 +30,25 @@ class SignalEngineTests(unittest.TestCase):
         self.assertEqual(result["signal"], "BRAK DANYCH")
         self.assertIsNone(result["probability_up"])
 
-    def test_trained_model_returns_bounded_probability_and_oos_metrics(self):
+    def test_trained_model_returns_bounded_probability_and_purged_oos_metrics(self):
         result = train_and_signal(sample_prices())
         self.assertIn(result["signal"], {"KUP", "TRZYMAJ / CZEKAJ", "SPRZEDAJ / UNIKAJ"})
         self.assertGreaterEqual(result["probability_up"], 0.0)
         self.assertLessEqual(result["probability_up"], 1.0)
         self.assertGreater(result["training_rows"], 0)
         self.assertGreater(result["validation_rows"], 0)
-        self.assertGreaterEqual(result["validation_accuracy"], 0.0)
-        self.assertLessEqual(result["validation_accuracy"], 1.0)
+        self.assertEqual(result["validation_folds"], 3)
+        self.assertEqual(result["validation_method"], "3-fold expanding window; purged gap = forecast horizon")
+        for metric in ("validation_accuracy", "validation_balanced_accuracy",
+                       "validation_precision", "validation_brier", "baseline_accuracy"):
+            self.assertGreaterEqual(result[metric], 0.0)
+            self.assertLessEqual(result[metric], 1.0)
+
+    def test_missing_volume_is_supported(self):
+        data = sample_prices()
+        data = data.drop(columns=["Volume"])
+        result = train_and_signal(data)
+        self.assertNotEqual(result["signal"], "BRAK DANYCH")
 
 
 if __name__ == "__main__":
