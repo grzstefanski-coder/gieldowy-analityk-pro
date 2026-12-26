@@ -323,6 +323,38 @@ class SignalEngineTests(unittest.TestCase):
         self.assertIsNone(result["return_pct"])
 
 
+    def test_market_regime_labels_are_point_in_time_and_cover_three_regimes(self):
+        from signal_engine import label_trades_by_market_regime
+
+        dates = pd.date_range("2020-01-01", periods=500, freq="D")
+        close = np.concatenate([
+            np.full(220, 100.0),
+            np.linspace(100.0, 200.0, 100),
+            np.full(80, 200.0),
+            np.linspace(200.0, 100.0, 80),
+            np.full(20, 100.0),
+        ])
+        benchmark = pd.DataFrame({"Date": dates, "Close": close})
+        trades = pd.DataFrame({
+            "signal_date": [dates[210], dates[300], dates[460], dates[10]],
+            "net_return_pct": [1.0, 2.0, -2.0, 0.5],
+        })
+        result = label_trades_by_market_regime(trades, benchmark)
+        self.assertEqual(result["Reżim rynku"].tolist(),
+                         ["Boczny", "Hossa", "Bessa", "Brak klasyfikacji"])
+
+        changed_future = benchmark.copy()
+        changed_future.loc[changed_future["Date"] > dates[300], "Close"] *= 0.5
+        revised = label_trades_by_market_regime(trades.iloc[[1]], changed_future)
+        self.assertEqual(revised.iloc[0]["Reżim rynku"], "Hossa")
+
+    def test_market_regime_handles_missing_benchmark_data(self):
+        from signal_engine import label_trades_by_market_regime
+
+        trades = pd.DataFrame({"signal_date": ["2026-01-01"], "net_return_pct": [1.0]})
+        result = label_trades_by_market_regime(trades, pd.DataFrame())
+        self.assertEqual(result.iloc[0]["Reżim rynku"], "Brak klasyfikacji")
+
     def test_fixed_allocation_buy_hold_benchmark_uses_same_capital_and_cost(self):
         from signal_engine import simulate_buy_hold_benchmark
 
