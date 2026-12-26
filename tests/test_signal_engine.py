@@ -151,6 +151,25 @@ class SignalEngineTests(unittest.TestCase):
         self.assertAlmostEqual(result["ending_equity"], 1100.0)
 
 
+    def test_portfolio_backtest_enforces_market_exposure_cap(self):
+        from signal_engine import simulate_portfolio_backtest
+
+        trades = pd.DataFrame([
+            {"Ticker": "AAA", "Rynek": "USA", "entry_date": "2026-01-02", "exit_date": "2026-01-06",
+             "entry_price": 100.0, "exit_price": 110.0, "net_return_pct": 10.0},
+            {"Ticker": "BBB", "Rynek": "USA", "entry_date": "2026-01-02", "exit_date": "2026-01-07",
+             "entry_price": 100.0, "exit_price": 110.0, "net_return_pct": 10.0},
+            {"Ticker": "CCC", "Rynek": "GPW", "entry_date": "2026-01-02", "exit_date": "2026-01-08",
+             "entry_price": 100.0, "exit_price": 110.0, "net_return_pct": 10.0},
+        ])
+        result = simulate_portfolio_backtest(
+            trades, starting_cash=1000, max_positions=5, max_allocation_pct=40,
+            max_market_exposure_pct=40,
+        )
+        self.assertEqual(result["executed"], 2)
+        self.assertEqual(result["rejected"], 1)
+        self.assertEqual(set(result["trades"]["Ticker"]), {"AAA", "CCC"})
+
     def test_portfolio_backtest_marks_open_positions_to_daily_market_prices(self):
         from signal_engine import simulate_portfolio_backtest
 
