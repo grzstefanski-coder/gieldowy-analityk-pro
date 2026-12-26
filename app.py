@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -743,6 +743,53 @@ with tab_backtest:
             )
         else:
             st.info("Za mało późniejszych transakcji, aby przeprowadzić osobną symulację portfela OOS.")
+
+        st.markdown("#### Porównanie OOS: strategia kontra indeks przy tym samym kapitale")
+        oos_benchmark_rows = []
+        benchmark_map_oos = {
+            "GPW": ("WIG20.WA", "WIG20", "PLN"),
+            "USA": ("^GSPC", "S&P 500", "USD"),
+            "Europa": ("^STOXX50E", "EURO STOXX 50", "EUR"),
+            "Japonia": ("^N225", "Nikkei 225", "JPY"),
+        }
+        for market, (benchmark_ticker, benchmark_name, currency) in benchmark_map_oos.items():
+            market_oos = oos_trades[oos_trades["Rynek"] == market] if "Rynek" in oos_trades else pd.DataFrame()
+            if market_oos.empty:
+                continue
+            start_oos = pd.to_datetime(market_oos["entry_date"], errors="coerce").min()
+            end_oos = pd.to_datetime(market_oos["exit_date"], errors="coerce").max()
+            try:
+                market_strategy = simulate_portfolio_backtest(
+                    market_oos, float(portfolio_start), int(portfolio_slots),
+                    float(portfolio_allocation), st.session_state.get("backtest_market_data", {}),
+                    float(portfolio_market_cap), float(portfolio_drawdown_stop)
+                )
+                index_history = load_history(benchmark_ticker, "5y")
+                benchmark_oos = simulate_buy_hold_benchmark(
+                    index_history, start_oos, end_oos, float(portfolio_start),
+                    float(portfolio_allocation), float(st.session_state.get("backtest_cost", round_trip_cost))
+                )
+                oos_benchmark_rows.append({
+                    "Rynek": market, "Benchmark": benchmark_name, "Waluta notowań": currency,
+                    "Kapitał startowy (jednostki)": float(portfolio_start),
+                    "Strategia — kapitał końcowy": market_strategy["ending_equity"],
+                    "Strategia — zwrot (%)": market_strategy["total_return_pct"],
+                    "Strategia — max DD (%)": market_strategy["max_drawdown_pct"],
+                    "Indeks — kapitał końcowy": benchmark_oos["ending_equity"],
+                    "Indeks — zwrot (%)": benchmark_oos["return_pct"],
+                    "Indeks — max DD (%)": benchmark_oos["max_drawdown_pct"],
+                    "Okres": (f"{pd.Timestamp(benchmark_oos['start_date']).date()} – {pd.Timestamp(benchmark_oos['end_date']).date()}"
+                              if benchmark_oos["return_pct"] is not None else benchmark_oos["reason"]),
+                })
+            except Exception as exc:
+                oos_benchmark_rows.append({"Rynek": market, "Benchmark": benchmark_name,
+                                           "Waluta notowań": currency,
+                                           "Błąd": f"{type(exc).__name__}: {str(exc)[:150]}"})
+        if oos_benchmark_rows:
+            st.dataframe(pd.DataFrame(oos_benchmark_rows).round(2), use_container_width=True, hide_index=True)
+            st.caption("Każdy rynek liczony osobno w jednostkach kapitału startowego; strategia i indeks mają ten sam kapitał, okno dat, początkową alokację i modelowy koszt rundy. Pozostały kapitał benchmarku pozostaje w gotówce. Wyniki różnych rynków nie są sumowane, a waluty lokalne nie są przeliczane na PLN.")
+        else:
+            st.info("Brak wystarczających transakcji OOS do porównania z benchmarkiem.")
 
         summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
         summary.columns = ["Rynek", "Ticker", "Transakcje", "Średni zwrot netto (%)", "Mediana netto (%)", "Zyskowne netto (%)"]
