@@ -123,3 +123,6 @@ Sygnały ML przechodzą bramkę jakości na podstawie purged expanding-window OO
 
 
 Skaner ML szereguje wyniki według grupy sygnału (KUP, TRZYMAJ, SPRZEDAJ, OMIŃ, BRAK DANYCH), a następnie według diagnostycznego wyniku jakości modelu: 60% balanced accuracy i 40% (1 − Brier score). Ranking nie jest prognozą stopy zwrotu i nie zastępuje oceny ryzyka ani płynności.
+
+
+Test historyczny pokazuje teraz również oddzielną symulację portfela dla późniejszego fragmentu OOS. Symulacja zaczyna ten fragment od nowego kapitału początkowego i ponownie stosuje limity liczby pozycji, alokacji, ekspozycji rynkowej oraz wyłącznik obsunięcia. Pozwala to odróżnić wynik całej historii od wyniku na późniejszych danych, których nie użyto w części wcześniejszej. Nadal jest to test historyczny stałych reguł, a nie gwarancja skuteczności w przyszłości.
