@@ -625,8 +625,12 @@ with tab_backtest:
                     trades["Rynek"] = market
                     trades["Ticker"] = symbol
                     all_returns.append(trades)
-            except Exception:
-                pass
+            except Exception as exc:
+                rejected_data += 1
+                data_quality_issues.append({
+                    "Ticker": symbol,
+                    "Problemy": f"Błąd pobierania lub obliczeń: {type(exc).__name__}: {str(exc)[:180]}"
+                })
             progress.progress((index + 1) / len(bt_tickers), text=f"Testuję {symbol} ({index + 1}/{len(bt_tickers)})")
         progress.empty()
         st.session_state["backtest_data_quality"] = data_quality_issues
@@ -647,12 +651,12 @@ with tab_backtest:
         st.caption(f"Ostatni test: {st.session_state.get('backtest_time', '—')} • horyzont: {h} sesji • koszt rundy: {st.session_state.get('backtest_cost', round_trip_cost):.2f}%")
         rejected_quality = st.session_state.get("backtest_rejected_data", 0)
         if rejected_quality:
-            st.warning(f"Pominięto {rejected_quality} instrumentów z nieprawidłowymi danymi OHLC. Szczegóły poniżej.")
+            st.warning(f"Pominięto {rejected_quality} instrumentów z powodu błędów jakości danych lub pobierania. Szczegóły poniżej.")
             quality_rows = st.session_state.get("backtest_data_quality", [])
             if quality_rows:
                 st.dataframe(pd.DataFrame(quality_rows), use_container_width=True, hide_index=True)
         else:
-            st.success("Kontrola jakości danych OHLC: brak wykrytych błędów krytycznych w analizowanych instrumentach.")
+            st.success("Kontrola danych: brak wykrytych błędów krytycznych i błędów pobierania dla analizowanych instrumentów.")
         net = pd.to_numeric(bt["net_return_pct"], errors="coerce")
         gross = pd.to_numeric(bt["gross_return_pct"], errors="coerce")
         count = len(bt)
