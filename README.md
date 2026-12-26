@@ -85,7 +85,7 @@ Aplikacja zapisuje wspólny rekord stanu (portfel + prognozy). Jest to wariant d
 
 ## Automatyczne testy
 
-Przed backtestem aplikacja sprawdza spójność cen OHLC, dat i ujemnego wolumenu; instrumenty z krytycznymi błędami OHLC są pomijane, a przyczyny wyświetlane w raporcie jakości danych.
+Przed backtestem aplikacja sprawdza spójność cen OHLC, dat i ujemnego wolumenu; instrumenty z krytycznymi błędami OHLC są pomijane, a przyczyny wyświetlane w raporcie jakości danych. Błędy pobierania lub obliczeń nie są ukrywane — pojawiają się przy tickerze jako powód pominięcia.
 
 Każdy push do gałęzi `main` oraz każdy pull request uruchamia GitHub Actions:
 
