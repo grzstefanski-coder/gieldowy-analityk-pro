@@ -79,6 +79,20 @@ def _model() -> Pipeline:
     ])
 
 
+def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
+                              min_balanced_accuracy: float = 0.52,
+                              max_brier_score: float = 0.25) -> bool:
+    """Require useful out-of-sample discrimination and better-than-random probability error."""
+    try:
+        balanced, brier = float(balanced_accuracy), float(brier_score)
+        minimum, maximum = float(min_balanced_accuracy), float(max_brier_score)
+    except (TypeError, ValueError):
+        return False
+    if not all(np.isfinite(v) for v in (balanced, brier, minimum, maximum)):
+        return False
+    return 0 <= balanced <= 1 and 0 <= brier <= 1 and balanced >= minimum and brier < maximum
+
+
 def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dict:
     """Return a current signal and purged expanding-window out-of-sample metrics."""
     empty = {
@@ -149,7 +163,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     ])
     balanced_score = mean("balanced")
     brier_score = mean("brier")
-    quality_gate_passed = balanced_score >= 0.52 and brier_score < 0.25
+    quality_gate_passed = passes_signal_quality_gate(balanced_score, brier_score)
     if not quality_gate_passed:
         signal = "OMIŃ / NISKA JAKOŚĆ"
         reason = (
