@@ -147,18 +147,29 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     probability = float(final_model.predict_proba(latest[FEATURES])[0][
         list(final_model.classes_).index(1)
     ])
-    if probability >= 0.62:
-        signal, reason = "KUP", "Model ocenia prawdopodobieństwo dodatniego ruchu jako podwyższone."
+    balanced_score = mean("balanced")
+    brier_score = mean("brier")
+    quality_gate_passed = balanced_score >= 0.52 and brier_score < 0.25
+    if not quality_gate_passed:
+        signal = "OMIŃ / NISKA JAKOŚĆ"
+        reason = (
+            f"Blokada jakości: balanced accuracy {balanced_score:.3f} "
+            f"(wymagane ≥0.520) lub Brier {brier_score:.3f} (wymagane <0.250)."
+        )
+    elif probability >= 0.62:
+        signal, reason = "KUP", "Model ocenia prawdopodobieństwo dodatniego ruchu jako podwyższone; walidacja przeszła bramkę jakości."
     elif probability <= 0.38:
-        signal, reason = "SPRZEDAJ / UNIKAJ", "Model ocenia prawdopodobieństwo dodatniego ruchu jako niskie."
+        signal, reason = "SPRZEDAJ / UNIKAJ", "Model ocenia prawdopodobieństwo dodatniego ruchu jako niskie; walidacja przeszła bramkę jakości."
     else:
         signal, reason = "TRZYMAJ / CZEKAJ", "Brak wystarczającej przewagi statystycznej dla nowego wejścia."
     return {
         "signal": signal, "probability_up": probability,
+        "quality_gate_passed": quality_gate_passed,
+        "quality_min_balanced_accuracy": 0.52, "quality_max_brier": 0.25,
         "validation_accuracy": mean("accuracy"),
-        "validation_balanced_accuracy": mean("balanced"),
+        "validation_balanced_accuracy": balanced_score,
         "validation_precision": mean("precision"),
-        "validation_brier": mean("brier"),
+        "validation_brier": brier_score,
         "baseline_accuracy": mean("baseline"),
         "training_rows": len(labelled), "validation_rows": validation_count,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
