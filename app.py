@@ -993,7 +993,9 @@ with tab_ml:
                 probability = calibration["probability"]
                 signal = result["signal"]
                 if probability is not None:
-                    if probability >= 0.62:
+                    if not result.get("quality_gate_passed", False):
+                        signal = "OMIŃ / NISKA JAKOŚĆ"
+                    elif probability >= 0.62:
                         signal = "KUP"
                     elif probability <= 0.38:
                         signal = "SPRZEDAJ / UNIKAJ"
@@ -1029,6 +1031,8 @@ with tab_ml:
                     "Kalibracja aktywna": "Tak" if calibration.get("applied") else "Nie",
                     "Próbki uczenia": calibration.get("samples", 0),
                     "Brier score": round(result["validation_brier"], 3) if result["validation_brier"] is not None else None,
+                    "Bramka jakości": "ZALICZONA" if result.get("quality_gate_passed") else "ODRZUCONA",
+                    "Balanced accuracy (%)": round(result["validation_balanced_accuracy"] * 100, 1) if result["validation_balanced_accuracy"] is not None else None,
                     "Baseline accuracy (%)": round(result["baseline_accuracy"] * 100, 1) if result["baseline_accuracy"] is not None else None,
                     "Foldy walidacji": result["validation_folds"],
                     "Próba treningowa": result["training_rows"], "Próba testowa": result["validation_rows"],
