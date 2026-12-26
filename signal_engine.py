@@ -312,12 +312,12 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
 
 def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 2200.0,
                                 max_positions: int = 5,
-                                max_allocation_pct: float = 20.0) -> dict:
-    """Simulate concurrent long positions with cash and per-position allocation limits.
+                                max_allocation_pct: float = 20.0,
+                                market_data: dict | None = None) -> dict:
+    """Simulate concurrent long positions with daily close-to-market equity.
 
-    Returns are applied to capital committed at entry. Exits are processed
-    before entries on the same date. Open positions are not marked to market
-    between entry and exit, so drawdown is based on realized portfolio equity.
+    market_data maps ticker symbols to frames containing Date and Close.
+    Without it, drawdown falls back to realized-only equity.
     """
     try:
         cash0, allocation, slots = float(starting_cash), float(max_allocation_pct), int(max_positions)
@@ -329,21 +329,46 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
              "total_return_pct": 0.0, "max_drawdown_pct": 0.0, "executed": 0, "rejected": 0}
     if not np.isfinite(cash0) or cash0 <= 0 or not 1 <= slots <= 100 or not 0 < allocation <= 100:
         return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, alokacja 0–100%."}
-    required = {"entry_date", "exit_date", "net_return_pct"}
+    required = {"entry_date", "exit_date", "entry_price", "exit_price", "net_return_pct"}
     if trades is None or trades.empty or not required.issubset(trades.columns):
         return {**empty, "reason": "Brak transakcji lub wymaganych kolumn."}
     d = trades.copy()
     d["_entry"] = pd.to_datetime(d["entry_date"], errors="coerce", utc=True)
     d["_exit"] = pd.to_datetime(d["exit_date"], errors="coerce", utc=True)
     d["_return"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
-    d = d.dropna(subset=["_entry", "_exit", "_return"])
-    d = d[d["_exit"] >= d["_entry"]].sort_values(["_entry", "_exit"], kind="stable")
+    d["_entry_price"] = pd.to_numeric(d["entry_price"], errors="coerce")
+    d["_exit_price"] = pd.to_numeric(d["exit_price"], errors="coerce")
+    d = d.dropna(subset=["_entry", "_exit", "_return", "_entry_price", "_exit_price"])
+    d = d[(d["_exit"] >= d["_entry"]) & (d["_entry_price"] > 0) & (d["_exit_price"] > 0)]
+    d = d.sort_values(["_entry", "_exit"], kind="stable")
+    prices = {}
+    if isinstance(market_data, dict):
+        for ticker, frame in market_data.items():
+            if frame is None or frame.empty or not {"Date", "Close"}.issubset(frame.columns):
+                continue
+            q = frame[["Date", "Close"]].copy()
+            q["Date"] = pd.to_datetime(q["Date"], errors="coerce", utc=True).dt.normalize()
+            q["Close"] = pd.to_numeric(q["Close"], errors="coerce")
+            q = q.dropna().drop_duplicates("Date").sort_values("Date")
+            prices[str(ticker)] = {row.Date: float(row.Close) for row in q.itertuples(index=False) if row.Close > 0}
+    rows = [row for _, row in d.iterrows()]
+    events = sorted(set(d["_entry"].dt.normalize()).union(set(d["_exit"].dt.normalize())))
+    if prices:
+        for series in prices.values():
+            events.extend(series.keys())
+        events = sorted(set(events))
     cash, active, results, curve, rejected = cash0, [], [], [cash0], 0
-    for _, trade in d.iterrows():
-        entry_date = trade["_entry"]
+    use_mtm = bool(prices) and "Ticker" in d.columns
+    last_prices = {}
+    for day in events:
+        # Update last known closes before measuring daily equity.
+        for ticker, series in prices.items():
+            if day in series:
+                last_prices[ticker] = series[day]
+        # Close positions at the day's close before admitting new entries.
         remaining = []
         for pos in active:
-            if pos["exit"] <= entry_date:
+            if pos["exit"].normalize() <= day:
                 proceeds = pos["capital"] * (1 + pos["return_pct"] / 100)
                 cash += proceeds
                 results.append({**pos["row"], "allocated_capital": pos["capital"],
@@ -351,34 +376,46 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             else:
                 remaining.append(pos)
         active = remaining
-        curve.append(cash + sum(p["capital"] for p in active))
-        equity = cash + sum(p["capital"] for p in active)
-        if len(active) >= slots or cash <= 0:
-            rejected += 1
-            continue
-        capital = min(cash, equity * allocation / 100)
-        if capital <= 0:
-            rejected += 1
-            continue
-        row = trade.drop(labels=["_entry", "_exit", "_return"]).to_dict()
-        active.append({"exit": trade["_exit"], "capital": capital,
-                       "return_pct": float(trade["_return"]), "row": row})
-        cash -= capital
-    remaining_positions = sorted(active, key=lambda p: p["exit"])
-    while remaining_positions:
-        pos = remaining_positions.pop(0)
+        for trade in rows:
+            if trade["_entry"].normalize() != day:
+                continue
+            equity_now = cash + sum(
+                p["capital"] * (last_prices.get(p["ticker"], p["entry_price"]) / p["entry_price"])
+                for p in active
+            )
+            if len(active) >= slots or cash <= 0:
+                rejected += 1
+                continue
+            capital = min(cash, equity_now * allocation / 100)
+            if capital <= 0:
+                rejected += 1
+                continue
+            row = trade.drop(labels=["_entry", "_exit", "_return", "_entry_price", "_exit_price"]).to_dict()
+            ticker = str(row.get("Ticker", ""))
+            active.append({"exit": trade["_exit"], "capital": capital,
+                           "return_pct": float(trade["_return"]), "entry_price": float(trade["_entry_price"]),
+                           "ticker": ticker, "row": row})
+            cash -= capital
+        equity = cash
+        for pos in active:
+            mark = last_prices.get(pos["ticker"], pos["entry_price"]) if use_mtm else pos["entry_price"]
+            equity += pos["capital"] * (mark / pos["entry_price"])
+        curve.append(equity)
+    # Any malformed/undated residue is settled conservatively at the modeled exit return.
+    for pos in sorted(active, key=lambda p: p["exit"]):
         proceeds = pos["capital"] * (1 + pos["return_pct"] / 100)
         cash += proceeds
         results.append({**pos["row"], "allocated_capital": pos["capital"],
                         "pnl": proceeds - pos["capital"], "status": "Zamknięta"})
-        curve.append(cash + sum(p["capital"] for p in remaining_positions))
+        curve.append(cash)
     ending = float(cash)
     values = pd.Series(curve, dtype=float)
     drawdown = float(((values / values.cummax()) - 1).min() * 100) if len(values) else 0.0
     return {"trades": pd.DataFrame(results), "starting_cash": cash0, "ending_equity": ending,
             "total_return_pct": (ending / cash0 - 1) * 100, "max_drawdown_pct": drawdown,
             "executed": len(results), "rejected": rejected,
-            "reason": "Symulacja kapitału z limitem liczby i wielkości pozycji."}
+            "mark_to_market": use_mtm,
+            "reason": "Codzienna wycena po cenach zamknięcia." if use_mtm else "Brak pełnych notowań dziennych — obsunięcie tylko zrealizowane."}
 
 
 def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0.70) -> dict:
