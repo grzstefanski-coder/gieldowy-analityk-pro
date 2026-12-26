@@ -7,6 +7,9 @@ Bezpłatny prototyp lokalnego dashboardu do analizy technicznej akcji i ETF-ów.
 - wykres kursu i średnich SMA20/SMA50,
 - RSI(14) i szacowana zmienność,
 - jawna, prosta punktacja techniczna (0–3),
+- skaner rynku GPW, USA, Europy i Japonii z rankingiem TOP 10,
+- test historyczny zachowania kursów po sygnale technicznym (5/10/20 sesji),
+- eksport i przywracanie kopii zapasowej portfela testowego,
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
 
 ## Uruchomienie w Windows
@@ -32,3 +35,11 @@ Bezpłatny prototyp lokalnego dashboardu do analizy technicznej akcji i ETF-ów.
 5. Dopiero później moduł uczenia na wynikach oraz ewentualne integracje.
 
 > To narzędzie edukacyjne, nie porada inwestycyjna. Dane mogą być opóźnione lub niedostępne. Punktacja nie jest rekomendacją kupna ani sprzedaży.
+
+
+## Wdrożenie i ograniczenia
+- Aplikacja jest wdrożona w Streamlit Community Cloud z repozytorium GitHub.
+- Zmiany w `main` są wdrażane automatycznie przez Streamlit Cloud.
+- Plikowy zapis portfela w środowisku chmurowym nie jest trwałą bazą danych. Regularnie pobieraj kopię JSON z zakładki „Portfel testowy”.
+- Skaner i test historyczny korzystają z Yahoo Finance; dostępność i opóźnienie danych zależą od dostawcy.
+- Ranking i test historyczny są narzędziami edukacyjnymi, nie rekomendacjami ani gwarancją przyszłych wyników.
