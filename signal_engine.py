@@ -461,3 +461,28 @@ def validate_market_data(data: pd.DataFrame) -> dict:
             issues.append(f"Ujemny wolumen w {int(bad_volume.sum())} wierszach.")
     return {"valid": invalid_rows == 0, "rows": len(d), "issues": issues,
             "invalid_ohlc_rows": invalid_rows}
+
+
+def benchmark_buy_hold_return(data: pd.DataFrame, start_date, end_date) -> dict:
+    """Calculate adjusted-close buy-and-hold return over a requested date window."""
+    empty = {"return_pct": None, "start_date": None, "end_date": None, "reason": "Brak danych benchmarku."}
+    if data is None or data.empty or not {"Date", "Close"}.issubset(data.columns):
+        return empty
+    d = data[["Date", "Close"]].copy()
+    d["Date"] = pd.to_datetime(d["Date"], errors="coerce", utc=True)
+    d["Close"] = pd.to_numeric(d["Close"], errors="coerce")
+    d = d.dropna().sort_values("Date")
+    d = d[(d["Close"] > 0)]
+    start = pd.to_datetime(start_date, errors="coerce", utc=True)
+    end = pd.to_datetime(end_date, errors="coerce", utc=True)
+    if pd.isna(start) or pd.isna(end) or end <= start or d.empty:
+        return {**empty, "reason": "Nieprawidłowy zakres dat benchmarku."}
+    window = d[(d["Date"] >= start) & (d["Date"] <= end)]
+    if len(window) < 2:
+        return {**empty, "reason": "Za mało notowań benchmarku w porównywanym okresie."}
+    first, last = float(window.iloc[0]["Close"]), float(window.iloc[-1]["Close"])
+    if first <= 0:
+        return {**empty, "reason": "Nieprawidłowa cena początkowa benchmarku."}
+    return {"return_pct": (last / first - 1) * 100,
+            "start_date": window.iloc[0]["Date"], "end_date": window.iloc[-1]["Date"],
+            "reason": "Zwrot buy-and-hold z cen Close skorygowanych przez źródło danych."}
