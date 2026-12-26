@@ -89,7 +89,7 @@ Każdy push do gałęzi `main` oraz każdy pull request uruchamia GitHub Actions
 
 - instalacja zależności z `requirements.txt`,
 - kontrola składni pliku aplikacji i testów,
-- testy jednostkowe obliczeń technicznych, ATR, portfela i profilu adaptacyjnego,
+- testy jednostkowe obliczeń technicznych, ATR, portfela, cech ML i walidacji walk-forward z purgingiem,
 - test uruchomienia interfejsu Streamlit z wyłączonym pobieraniem danych rynkowych i bez sekretów.
 
 Wyniki są dostępne w zakładce **Actions** repozytorium: https://github.com/grzstefanski-coder/gieldowy-analityk-pro/actions
@@ -99,9 +99,9 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 ## Ograniczenia analizy
 
 - Model Random Forest jest ponownie trenowany na historycznych danych cenowych przy uruchomieniu skanera ML. To automatyczne dopasowywanie do danych historycznych, nie ciągłe uczenie w tle ani samodzielna optymalizacja strategii na rzeczywistych transakcjach.
-- Prawdopodobieństwa modelu nie są jeszcze kalibrowane na niezależnym, wieloletnim zbiorze rynków; progi sygnałów są eksperymentalne i wymagają dalszego walk-forward backtestu.
+- Walidacja ML wykorzystuje trzy chronologiczne foldy expanding-window z przerwą (purge) równą horyzontowi prognozy. Raportuje accuracy, balanced accuracy, precision, Brier score oraz baseline accuracy. Nie oznacza to jeszcze kalibracji prawdopodobieństw ani potwierdzonej przewagi strategii.
 - Dziennik prognoz dostarcza statystyk wyników, ale nie jest jeszcze używany do automatycznego ponownego trenowania modelu ML.
 - Fundamenty zależą od zakresu i jakości danych udostępnianych przez Yahoo Finance.
 - Model ATR jest orientacyjny; nie uwzględnia przewalutowania, poślizgu ani gwarancji realizacji zlecenia stop.
-- Test historyczny nie jest pełnym backtestem portfela i nie uwzględnia wszystkich kosztów transakcyjnych.
+- Test historyczny sygnałów technicznych nie jest pełnym backtestem portfela. Nie uwzględnia prowizji, spreadu, poślizgu cenowego, podatków ani przewalutowania; sygnały mogą się nakładać.
 - Raport jest generowany na żądanie. Skaner w aplikacji uruchamia się po kliknięciu; osobna automatyzacja ChatGPT może przygotowywać cykliczne analizy, ale nie uruchamia aplikacji Streamlit w tle.
