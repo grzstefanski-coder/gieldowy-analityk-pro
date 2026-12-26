@@ -166,3 +166,54 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "model": "RandomForestClassifier", "threshold": 0.62,
         "validation_method": "3-fold expanding window; purged gap = forecast horizon",
     }
+
+
+def calibrate_probability(raw_probability: float, forecasts: list, min_samples: int = 40) -> dict:
+    """Learn a Platt-style probability calibrator from matured prior ML forecasts.
+
+    Uses only previously evaluated ML predictions. The calibrator is deployed only
+    when it beats the uncalibrated probabilities on a chronological holdout.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    try:
+        raw = float(raw_probability)
+    except (TypeError, ValueError):
+        return {"probability": None, "applied": False, "samples": 0, "reason": "Brak prawidłowego prawdopodobieństwa."}
+    raw = min(max(raw, 1e-5), 1 - 1e-5)
+    history = [
+        item for item in (forecasts or [])
+        if item.get("source") == "ML Agent"
+        and item.get("status") in ("Trafna", "Nietrafna")
+        and item.get("ml_target") in (0, 1)
+        and item.get("raw_probability") is not None
+    ]
+    if len(history) < min_samples:
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": f"Potrzeba co najmniej {min_samples} zamkniętych prognoz ML."}
+    history = sorted(history, key=lambda x: str(x.get("created", "")))
+    x = np.array([float(x["raw_probability"]) for x in history], dtype=float)
+    y = np.array([int(x["ml_target"]) for x in history], dtype=int)
+    if min(np.sum(y == 0), np.sum(y == 1)) < 10:
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Za mało przykładów jednej z klas (minimum 10 na klasę)."}
+    logits = np.log(np.clip(x, 1e-5, 1 - 1e-5) / (1 - np.clip(x, 1e-5, 1 - 1e-5))).reshape(-1, 1)
+    split = max(10, int(len(y) * 0.8))
+    if len(y) - split < 10 or len(np.unique(y[:split])) < 2:
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Za mało danych do niezależnego sprawdzenia kalibracji."}
+    candidate = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
+    candidate.fit(logits[:split], y[:split])
+    holdout = candidate.predict_proba(logits[split:])[:, 1]
+    baseline_brier = float(np.mean((x[split:] - y[split:]) ** 2))
+    candidate_brier = float(np.mean((holdout - y[split:]) ** 2))
+    if candidate_brier >= baseline_brier - 0.002:
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Kalibracja nie poprawia wyniku na niezależnym fragmencie; zachowano model bazowy.",
+                "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
+    final = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
+    final.fit(logits, y)
+    calibrated = float(final.predict_proba([[np.log(raw / (1 - raw))]])[0, 1])
+    return {"probability": calibrated, "applied": True, "samples": len(history),
+            "reason": "Kalibracja zaakceptowana po poprawie Brier score na chronologicznym holdoucie.",
+            "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
