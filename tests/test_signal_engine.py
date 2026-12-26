@@ -254,5 +254,24 @@ class SignalEngineTests(unittest.TestCase):
         self.assertIsNone(result["return_pct"])
 
 
+    def test_equal_weight_strategy_return_compounds_ticker_trades(self):
+        from signal_engine import equal_weight_strategy_return
+
+        trades = pd.DataFrame({
+            "Ticker": ["AAA", "AAA", "BBB"],
+            "net_return_pct": [10.0, 10.0, -10.0],
+        })
+        result = equal_weight_strategy_return(trades)
+        expected = (((1.1 * 1.1 - 1) * 100) + (-10.0)) / 2
+        self.assertAlmostEqual(result["return_pct"], expected)
+        self.assertEqual(result["tickers"], 2)
+
+    def test_equal_weight_strategy_return_rejects_loss_below_100_percent(self):
+        from signal_engine import equal_weight_strategy_return
+
+        trades = pd.DataFrame({"Ticker": ["AAA"], "net_return_pct": [-101.0]})
+        self.assertIsNone(equal_weight_strategy_return(trades)["return_pct"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
