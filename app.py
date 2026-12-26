@@ -9,7 +9,7 @@ import yfinance as yf
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
 PORTFOLIO_FILE = DATA_DIR / "paper_portfolio.json"
-STARTING_CASH = 2000.0
+STARTING_CASH = 2200.0
 WATCHLIST = ["PKN.WA", "KGH.WA", "ALE.WA", "AAPL", "MSFT", "8031.T", "SXR8.DE"]
 
 @st.cache_data(ttl=900, show_spinner=False)
@@ -116,7 +116,7 @@ with tab_analysis:
 
 with tab_portfolio:
     st.subheader("💼 Portfel testowy")
-    st.info("Kapitał początkowy: 2 000,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
+    st.info("Kapitał początkowy: 2 200,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
     holdings = holdings_from_trades(portfolio["trades"])
     cash = float(portfolio["cash"])
     invested_cost = sum(float(t["quantity"]) * float(t["price_pln"]) * (1 if t["side"] == "BUY" else -1) for t in portfolio["trades"])
@@ -158,7 +158,7 @@ with tab_portfolio:
         history = pd.DataFrame(portfolio["trades"])
         history = history.rename(columns={"side":"Typ", "ticker":"Ticker", "quantity":"Jednostki", "price_pln":"Cena PLN", "date":"Data"})
         st.dataframe(history.sort_values("Data", ascending=False), use_container_width=True, hide_index=True)
-    if st.button("Resetuj portfel do 2 000 zł", type="secondary"):
+    if st.button("Resetuj portfel do 2 200 zł", type="secondary"):
         save_portfolio({"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []})
         st.rerun()
 
