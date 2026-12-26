@@ -111,3 +111,6 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 
 
 Symulacja portfela wycenia otwarte pozycje codziennie po kursach zamknięcia, jeśli dostępne są notowania dzienne. Obsunięcie obejmuje wówczas również niezrealizowane straty. Bez kompletnych notowań używana jest metryka zrealizowana, oznaczona w interfejsie.
+
+
+Symulacja portfela pozwala także ustawić maksymalną ekspozycję na pojedynczy rynek (domyślnie 40% kapitału), aby ograniczać koncentrację geograficzną. Limit działa, gdy transakcje mają przypisaną etykietę rynku.
