@@ -120,3 +120,6 @@ Wyłącznik obsunięcia portfela pozwala ustawić próg 5–40% (domyślnie 15%)
 
 
 Sygnały ML przechodzą bramkę jakości na podstawie purged expanding-window OOS: balanced accuracy musi wynosić co najmniej 0,52, a Brier score musi być niższy niż 0,25. Jeśli którykolwiek warunek nie jest spełniony, agent pokazuje „OMIŃ / NISKA JAKOŚĆ” zamiast KUP/SPRZEDAJ. Prognoza nadal trafia do dziennika do późniejszej oceny, ale nie jest traktowana jako sygnał transakcyjny. Progi są konserwatywnym filtrem operacyjnym, nie gwarancją przewagi ani zysku.
+
+
+Skaner ML szereguje wyniki według grupy sygnału (KUP, TRZYMAJ, SPRZEDAJ, OMIŃ, BRAK DANYCH), a następnie według diagnostycznego wyniku jakości modelu: 60% balanced accuracy i 40% (1 − Brier score). Ranking nie jest prognozą stopy zwrotu i nie zastępuje oceny ryzyka ani płynności.
