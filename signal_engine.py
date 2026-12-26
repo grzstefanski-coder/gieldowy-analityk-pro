@@ -314,7 +314,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
                                 max_positions: int = 5,
                                 max_allocation_pct: float = 20.0,
                                 market_data: dict | None = None,
-                                max_market_exposure_pct: float = 40.0) -> dict:
+                                max_market_exposure_pct: float = 40.0,
+                                max_drawdown_stop_pct: float = 15.0) -> dict:
     """Simulate concurrent long positions with daily close-to-market equity.
 
     market_data maps ticker symbols to frames containing Date and Close.
@@ -323,6 +324,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
     try:
         cash0, allocation, slots = float(starting_cash), float(max_allocation_pct), int(max_positions)
         market_cap = float(max_market_exposure_pct)
+        drawdown_stop = float(max_drawdown_stop_pct)
     except (TypeError, ValueError):
         return {"trades": pd.DataFrame(), "starting_cash": 0.0, "ending_equity": 0.0,
                 "total_return_pct": 0.0, "max_drawdown_pct": 0.0, "executed": 0,
@@ -331,7 +333,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
              "total_return_pct": 0.0, "max_drawdown_pct": 0.0, "executed": 0, "rejected": 0}
     if (not np.isfinite(cash0) or cash0 <= 0 or not 1 <= slots <= 100
             or not 0 < allocation <= 100 or not np.isfinite(market_cap)
-            or not 0 < market_cap <= 100):
+            or not 0 < market_cap <= 100 or not np.isfinite(drawdown_stop)
+            or not 0 < drawdown_stop <= 100):
         return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, limity alokacji 0–100%."}
     required = {"entry_date", "exit_date", "net_return_pct"}
     if trades is None or trades.empty or not required.issubset(trades.columns):
@@ -369,6 +372,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             events.extend(series.keys())
         events = sorted(set(events))
     cash, active, results, curve, rejected = cash0, [], [], [cash0], 0
+    peak_equity, halted, halt_date, stopped_entries = cash0, False, None, 0
     use_mtm = bool(prices) and "Ticker" in d.columns
     last_prices = {}
     for day in events:
@@ -387,8 +391,20 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             else:
                 remaining.append(pos)
         active = remaining
+        equity_before_entries = cash + sum(
+            p["capital"] * (last_prices.get(p["ticker"], p["entry_price"]) / p["entry_price"])
+            for p in active
+        )
+        peak_equity = max(peak_equity, equity_before_entries)
+        current_drawdown = (equity_before_entries / peak_equity - 1) * 100 if peak_equity else 0.0
+        if not halted and current_drawdown <= -drawdown_stop:
+            halted, halt_date = True, day
         for trade in rows:
             if trade["_entry"].normalize() != day:
+                continue
+            if halted:
+                rejected += 1
+                stopped_entries += 1
                 continue
             equity_now = cash + sum(
                 p["capital"] * (last_prices.get(p["ticker"], p["entry_price"]) / p["entry_price"])
@@ -429,6 +445,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             "total_return_pct": (ending / cash0 - 1) * 100, "max_drawdown_pct": drawdown,
             "executed": len(results), "rejected": rejected,
             "mark_to_market": use_mtm, "max_market_exposure_pct": effective_market_cap,
+            "max_drawdown_stop_pct": drawdown_stop, "entries_halted": halted,
+            "halt_date": halt_date, "stopped_entries": stopped_entries,
             "reason": "Codzienna wycena po cenach zamknięcia." if use_mtm else "Brak pełnych notowań dziennych — obsunięcie tylko zrealizowane."}
 
 
