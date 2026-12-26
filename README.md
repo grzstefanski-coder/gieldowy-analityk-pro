@@ -132,3 +132,6 @@ Porównanie OOS z benchmarkiem liczy każdy rynek oddzielnie. Strategia i indeks
 
 
 Analiza odporności reżimowej przypisuje transakcjom stan rynku na dzień sygnału, używając wyłącznie danych benchmarku dostępnych do tej daty. Hossa oznacza kurs powyżej SMA200 oraz momentum 63 sesji co najmniej +5%; bessa oznacza kurs poniżej SMA200 i momentum najwyżej −5%; pozostałe obserwacje to rynek boczny. Okres bez pełnej historii wskaźników pozostaje nieklasyfikowany. Raport pokazuje wyniki całej historii i osobno OOS, w tym liczbę transakcji, odsetek zyskownych, średni i medianowy zwrot netto oraz Profit Factor. Zestawienia łączą rynki i waluty, więc nie są jednym wynikiem portfela PLN.
+
+
+Kontrola odporności backtestu raportuje liczbę transakcji i tickerów, udział największego tickera w liczbie transakcji i dodatnich zwrotach, a także porównuje średni zwrot pierwszej i drugiej połowy chronologicznej próby (według daty wyjścia). Domyślne progi ostrzegawcze to co najmniej 30 transakcji, 5 tickerów, maksymalnie 40% udziału jednego tickera w liczbie transakcji i 60% udziału w sumie dodatnich zwrotów. Pogorszenie średniego zwrotu o ponad 1 p.p. w drugiej połowie jest oznaczane jako ostrzeżenie. To heurystyki diagnostyczne, nie formalny test statystyczny ani gwarancja przewagi; małe próby i zmiana składu instrumentów mogą wpływać na wynik.
