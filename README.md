@@ -129,3 +129,6 @@ Test historyczny pokazuje teraz również oddzielną symulację portfela dla pó
 
 
 Porównanie OOS z benchmarkiem liczy każdy rynek oddzielnie. Strategia i indeks startują z identycznym kapitałem, tym samym oknem dat, tą samą początkową alokacją oraz tym samym modelowym kosztem rundy; niewykorzystana część kapitału benchmarku pozostaje w gotówce. Pokazywane są kapitał końcowy, zwrot i maksymalne obsunięcie. Wyniki pozostają w walutach lokalnych i nie są sumowane między rynkami; brak przewalutowania oznacza, że nie wolno interpretować ich jako jednego portfela PLN.
+
+
+Analiza odporności reżimowej przypisuje transakcjom stan rynku na dzień sygnału, używając wyłącznie danych benchmarku dostępnych do tej daty. Hossa oznacza kurs powyżej SMA200 oraz momentum 63 sesji co najmniej +5%; bessa oznacza kurs poniżej SMA200 i momentum najwyżej −5%; pozostałe obserwacje to rynek boczny. Okres bez pełnej historii wskaźników pozostaje nieklasyfikowany. Raport pokazuje wyniki całej historii i osobno OOS, w tym liczbę transakcji, odsetek zyskownych, średni i medianowy zwrot netto oraz Profit Factor. Zestawienia łączą rynki i waluty, więc nie są jednym wynikiem portfela PLN.
