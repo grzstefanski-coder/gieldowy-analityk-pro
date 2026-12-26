@@ -12,7 +12,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
 - analiza podstawowych danych fundamentalnych z Yahoo Finance (jeśli są dostępne),
-- orientacyjna ocena ryzyka na podstawie ATR(14),
+- orientacyjna ocena ryzyka na podstawie ATR(14) oraz kalkulator wielkości pozycji ograniczający ryzyko na transakcję i maksymalną alokację gotówki,
 - adaptacyjna korekta punktacji na podstawie co najmniej trzech zamkniętych prognoz danego instrumentu,
 - model ML Random Forest trenowany na cechach technicznych i historycznych zmianach cen, z chronologiczną walidacją poza próbą,
 - sygnały modelu: KUP / TRZYMAJ-CZEKAJ / SPRZEDAJ-UNIKAJ / BRAK DANYCH, wraz z prawdopodobieństwem wzrostu i metrykami walidacji,
@@ -39,7 +39,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 1. Stabilne pobieranie i walidacja danych.
 2. Watchlista rynków USA, Europy, Japonii i GPW.
 3. Portfel testowy (paper trading) i dziennik decyzji.
-4. Rozszerzenie testów historycznych o zarządzanie wielkością pozycji, limity ryzyka, benchmark i obsługę walut.
+4. Rozszerzenie backtestu o pełną alokację portfela, limity ryzyka łącznego, benchmark i obsługę walut.
 5. Dalsza walidacja kalibracji oraz monitoring jakości prognoz po zebraniu rzeczywistych wyników.
 
 > To narzędzie edukacyjne, nie porada inwestycyjna. Dane mogą być opóźnione lub niedostępne. Punktacja nie jest rekomendacją kupna ani sprzedaży.
