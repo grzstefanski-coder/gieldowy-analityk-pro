@@ -188,5 +188,31 @@ class SignalEngineTests(unittest.TestCase):
             self.assertTrue((prior_exits < first_oos_entry).all())
 
 
+    def test_market_data_validator_accepts_consistent_ohlc_and_flags_bad_ranges(self):
+        from signal_engine import validate_market_data
+
+        good = pd.DataFrame({
+            "Date": pd.date_range("2026-01-01", periods=3),
+            "Open": [10.0, 11.0, 12.0],
+            "High": [11.0, 12.0, 13.0],
+            "Low": [9.0, 10.0, 11.0],
+            "Close": [10.5, 11.5, 12.5],
+            "Volume": [100, 200, 300],
+        })
+        self.assertTrue(validate_market_data(good)["valid"])
+        bad = good.copy()
+        bad.loc[1, "High"] = 8.0
+        result = validate_market_data(bad)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["invalid_ohlc_rows"], 1)
+
+    def test_market_data_validator_rejects_missing_ohlc_columns(self):
+        from signal_engine import validate_market_data
+
+        result = validate_market_data(pd.DataFrame({"Close": [10.0]}))
+        self.assertFalse(result["valid"])
+        self.assertIn("Brak kolumn OHLC", result["issues"][0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
