@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -613,7 +613,21 @@ with tab_backtest:
         m6.metric("Średnia na transakcję", f"{expectancy:+.2f}%")
         m7.metric("Obsunięcie indeksu transakcji", f"{max_drawdown:.2f}%")
         st.caption(f"Średni zwrot brutto: {gross.mean():+.2f}% • suma kosztów modelowych: {st.session_state.get('backtest_cost', round_trip_cost):.2f}% na transakcję.")
-        st.caption("Obsunięcie jest liczone na chronologicznie ułożonym indeksie kolejnych transakcji o równym udziale, a nie na rzeczywistym portfelu z nakładającymi się pozycjami. Nie traktuj go jako maksymalnego obsunięcia portfela.")
+        st.caption("Powyższe wskaźniki opisują pojedyncze transakcje. Poniżej znajduje się osobna symulacja portfela z jednoczesnymi pozycjami i ograniczeniem gotówki.")
+        st.markdown("#### Symulacja portfela z pozycjami równoległymi")
+        pc1, pc2, pc3 = st.columns(3)
+        portfolio_start = pc1.number_input("Kapitał startowy (PLN)", min_value=100.0, max_value=1000000.0, value=2200.0, step=100.0, key="bt_portfolio_cash")
+        portfolio_slots = pc2.number_input("Maks. jednoczesnych pozycji", min_value=1, max_value=20, value=5, step=1, key="bt_portfolio_slots")
+        portfolio_allocation = pc3.number_input("Maks. alokacja na pozycję (%)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="bt_portfolio_allocation")
+        portfolio_result = simulate_portfolio_backtest(bt, portfolio_start, int(portfolio_slots), portfolio_allocation)
+        p1, p2, p3, p4 = st.columns(4)
+        p1.metric("Kapitał końcowy", f"{portfolio_result['ending_equity']:.2f} zł")
+        p2.metric("Łączna stopa zwrotu", f"{portfolio_result['total_return_pct']:+.2f}%")
+        p3.metric("Obsunięcie zrealizowane", f"{portfolio_result['max_drawdown_pct']:.2f}%")
+        p4.metric("Wykonane / pominięte", f"{portfolio_result['executed']} / {portfolio_result['rejected']}")
+        st.caption("Symulacja zakłada stały limit alokacji na pozycję, rozlicza kapitał po zamknięciu transakcji i nie wycenia otwartych pozycji po drodze. Nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik jest przybliżeniem, nie pełnym backtestem egzekucji.")
+        if not portfolio_result["trades"].empty:
+            st.dataframe(portfolio_result["trades"].round(3), use_container_width=True, hide_index=True)
         summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
         summary.columns = ["Rynek", "Ticker", "Transakcje", "Średni zwrot netto (%)", "Mediana netto (%)", "Zyskowne netto (%)"]
         summary = summary.sort_values(["Średni zwrot netto (%)", "Zyskowne netto (%)"], ascending=False)
