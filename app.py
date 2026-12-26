@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -379,6 +379,34 @@ with tab_portfolio:
     m1.metric("Gotówka", f"{cash:,.2f} zł")
     m2.metric("Liczba pozycji", str(len(holdings)))
     m3.metric("Transakcje", str(len(portfolio["trades"])))
+    st.markdown("#### Kalkulator wielkości pozycji i ryzyka")
+    st.caption("Szacuje liczbę jednostek na podstawie ATR(14), budżetu ryzyka i limitu alokacji. Wynik jest orientacyjny; nie wysyła zleceń.")
+    rc1, rc2, rc3, rc4 = st.columns(4)
+    risk_ticker = rc1.text_input("Ticker do kalkulatora", value="PKN.WA", key="risk_ticker").strip().upper()
+    risk_pct = rc2.number_input("Ryzyko kapitału (%)", min_value=0.1, max_value=3.0, value=1.0, step=0.1, key="risk_pct")
+    allocation_pct = rc3.number_input("Maks. alokacja (%)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="allocation_pct")
+    stop_multiple = rc4.number_input("Stop-loss (x ATR)", min_value=0.5, max_value=5.0, value=2.0, step=0.5, key="stop_multiple")
+    if st.button("Oblicz bezpieczną wielkość pozycji", key="calc_position_size"):
+        try:
+            risk_history = load_history(risk_ticker, "1y")
+            if risk_history.empty:
+                st.warning("Brak danych cenowych dla wybranego tickera.")
+            else:
+                latest_price = float(risk_history.iloc[-1]["Close"])
+                risk_data = risk_snapshot(risk_history, latest_price)
+                if not risk_data or not risk_data.get("ATR"):
+                    st.warning("Za mało danych OHLC do obliczenia ATR.")
+                else:
+                    sizing = calculate_position_size(latest_price, risk_data["ATR"], cash, risk_pct, stop_multiple, allocation_pct)
+                    q1, q2, q3, q4 = st.columns(4)
+                    q1.metric("Cena odniesienia", f"{latest_price:.2f}")
+                    q2.metric("Sugerowana liczba jednostek", f"{sizing['quantity']:.4f}")
+                    q3.metric("Wartość pozycji", f"{sizing['position_value']:.2f} zł")
+                    q4.metric("Stop-loss orientacyjny", f"{sizing['stop_price']:.2f}")
+                    st.caption(f"Budżet ryzyka: {sizing['risk_budget']:.2f} zł • ryzyko przy stopie: {sizing['risk_amount']:.2f} zł • alokacja: {sizing.get('allocation_pct', 0):.1f}% gotówki. Obliczenie zakłada cenę w PLN; dla zagranicznych tickerów przelicz walutę przed użyciem.")
+        except Exception as exc:
+            st.error(f"Nie udało się obliczyć wielkości pozycji: {type(exc).__name__}")
+
     st.markdown("#### Zapisz transakcję testową")
     with st.form("paper_trade_form"):
         side = st.selectbox("Rodzaj", ["BUY", "SELL"], format_func=lambda x: "Kupno" if x == "BUY" else "Sprzedaż")
