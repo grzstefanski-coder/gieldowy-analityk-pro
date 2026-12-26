@@ -126,3 +126,6 @@ Skaner ML szereguje wyniki według grupy sygnału (KUP, TRZYMAJ, SPRZEDAJ, OMIŃ
 
 
 Test historyczny pokazuje teraz również oddzielną symulację portfela dla późniejszego fragmentu OOS. Symulacja zaczyna ten fragment od nowego kapitału początkowego i ponownie stosuje limity liczby pozycji, alokacji, ekspozycji rynkowej oraz wyłącznik obsunięcia. Pozwala to odróżnić wynik całej historii od wyniku na późniejszych danych, których nie użyto w części wcześniejszej. Nadal jest to test historyczny stałych reguł, a nie gwarancja skuteczności w przyszłości.
+
+
+Porównanie OOS z benchmarkiem liczy każdy rynek oddzielnie. Strategia i indeks startują z identycznym kapitałem, tym samym oknem dat, tą samą początkową alokacją oraz tym samym modelowym kosztem rundy; niewykorzystana część kapitału benchmarku pozostaje w gotówce. Pokazywane są kapitał końcowy, zwrot i maksymalne obsunięcie. Wyniki pozostają w walutach lokalnych i nie są sumowane między rynkami; brak przewalutowania oznacza, że nie wolno interpretować ich jako jednego portfela PLN.
