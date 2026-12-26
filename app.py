@@ -1,12 +1,16 @@
-import streamlit as st
-import yfinance as yf
+import json
+from pathlib import Path
+
 import pandas as pd
 import plotly.graph_objects as go
-from datetime import date
+import streamlit as st
+import yfinance as yf
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
-
-DEFAULT_TICKERS = ["PKN.WA", "AAPL", "MSFT", "8031.T", "SXR8.DE", "EXSA.DE"]
+DATA_DIR = Path("data")
+PORTFOLIO_FILE = DATA_DIR / "paper_portfolio.json"
+STARTING_CASH = 2000.0
+WATCHLIST = ["PKN.WA", "KGH.WA", "ALE.WA", "AAPL", "MSFT", "8031.T", "SXR8.DE"]
 
 @st.cache_data(ttl=900, show_spinner=False)
 def load_history(ticker: str, period: str = "2y") -> pd.DataFrame:
@@ -25,80 +29,143 @@ def load_history(ticker: str, period: str = "2y") -> pd.DataFrame:
     data["RSI14"] = 100 - (100 / (1 + rs))
     data["Return"] = data["Close"].pct_change()
     data["Volatility20"] = data["Return"].rolling(20).std() * (252 ** 0.5) * 100
-    data["High52w"] = data["Close"].rolling(252, min_periods=30).max()
     return data.dropna(subset=["Close"])
 
-def assess(data: pd.DataFrame):
+def assess(data):
     if data.empty or len(data) < 55:
         return "Brak danych", 0, "Za mało danych do oceny."
     last = data.iloc[-1]
-    score = 0
-    notes = []
+    score, notes = 0, []
     if last["Close"] > last["SMA20"]:
         score += 1; notes.append("Kurs powyżej SMA20")
-    else:
-        notes.append("Kurs poniżej SMA20")
+    else: notes.append("Kurs poniżej SMA20")
     if last["SMA20"] > last["SMA50"]:
         score += 1; notes.append("SMA20 powyżej SMA50")
-    else:
-        notes.append("SMA20 poniżej SMA50")
+    else: notes.append("SMA20 poniżej SMA50")
     if pd.notna(last["RSI14"]) and 50 <= last["RSI14"] <= 70:
-        score += 1; notes.append("RSI wskazuje dodatnie momentum bez skrajnego wykupienia")
+        score += 1; notes.append("RSI potwierdza dodatnie momentum")
     elif pd.notna(last["RSI14"]) and last["RSI14"] > 70:
         notes.append("RSI wskazuje możliwe wykupienie")
-    else:
-        notes.append("RSI nie potwierdza silnego momentum")
+    else: notes.append("RSI nie potwierdza silnego momentum")
     label = "Pozytywny układ techniczny" if score == 3 else ("Mieszany układ" if score == 2 else "Słaby układ techniczny")
     return label, score, " • ".join(notes)
 
+def load_portfolio():
+    DATA_DIR.mkdir(exist_ok=True)
+    if not PORTFOLIO_FILE.exists():
+        return {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []}
+    try:
+        return json.loads(PORTFOLIO_FILE.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        st.error("Nie można odczytać pliku portfela. Nie zapisuj nowych transakcji; sprawdź plik data/paper_portfolio.json.")
+        return {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []}
+
+def save_portfolio(portfolio):
+    DATA_DIR.mkdir(exist_ok=True)
+    PORTFOLIO_FILE.write_text(json.dumps(portfolio, ensure_ascii=False, indent=2), encoding="utf-8")
+
+def holdings_from_trades(trades):
+    holdings = {}
+    for trade in trades:
+        ticker = trade["ticker"]
+        holdings[ticker] = holdings.get(ticker, 0.0) + (1 if trade["side"] == "BUY" else -1) * float(trade["quantity"])
+    return {k: v for k, v in holdings.items() if v > 1e-8}
+
 st.title("📈 Giełdowy Analityk PRO")
-st.caption("Wersja 0.1 • bezpłatny prototyp analityczny • dane rynkowe przez Yahoo Finance")
+st.caption("Wersja 0.2 • lokalny prototyp • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
 
-with st.sidebar:
-    st.header("Ustawienia analizy")
-    ticker = st.text_input("Ticker", value="PKN.WA").strip().upper()
-    period = st.selectbox("Historia", ["6mo", "1y", "2y", "5y"], index=2)
-    st.caption("Przykłady: PKN.WA (GPW), AAPL (USA), 8031.T (Japonia), SXR8.DE (ETF).")
-    if st.button("Odśwież dane"):
-        st.cache_data.clear()
+portfolio = load_portfolio()
+tab_analysis, tab_portfolio, tab_watchlist = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista"])
 
-if not ticker:
-    st.info("Wpisz ticker w panelu po lewej.")
-    st.stop()
+with tab_analysis:
+    with st.sidebar:
+        st.header("Ustawienia analizy")
+        ticker = st.text_input("Ticker", value="PKN.WA").strip().upper()
+        period = st.selectbox("Historia", ["6mo", "1y", "2y", "5y"], index=2)
+        st.caption("GPW: PKN.WA, KGH.WA • USA: AAPL, MSFT • Japonia: 8031.T • ETF: SXR8.DE")
+        if st.button("Odśwież dane"):
+            st.cache_data.clear()
+    if ticker:
+        with st.spinner(f"Pobieram dane dla {ticker}..."):
+            df = load_history(ticker, period)
+        if df.empty:
+            st.error("Nie udało się pobrać danych. Sprawdź ticker lub spróbuj później.")
+        else:
+            last = df.iloc[-1]
+            previous = df.iloc[-2] if len(df) > 1 else last
+            change = (float(last["Close"]) / float(previous["Close"]) - 1) * 100 if float(previous["Close"]) else 0
+            label, score, explanation = assess(df)
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Ostatni kurs", f"{last['Close']:.2f}", f"{change:+.2f}%")
+            c2.metric("RSI (14)", f"{last['RSI14']:.1f}" if pd.notna(last["RSI14"]) else "n/d")
+            c3.metric("SMA 20", f"{last['SMA20']:.2f}" if pd.notna(last["SMA20"]) else "n/d")
+            c4.metric("Zmienność roczna", f"{last['Volatility20']:.1f}%" if pd.notna(last["Volatility20"]) else "n/d")
+            st.subheader("Wykres i średnie kroczące")
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=df["Date"], y=df["Close"], name="Kurs"))
+            fig.add_trace(go.Scatter(x=df["Date"], y=df["SMA20"], name="SMA20"))
+            fig.add_trace(go.Scatter(x=df["Date"], y=df["SMA50"], name="SMA50"))
+            fig.update_layout(height=460, hovermode="x unified", yaxis_title="Cena")
+            st.plotly_chart(fig, use_container_width=True)
+            st.subheader("Ocena techniczna – reguły prototypu")
+            st.write(f"**{label}** — {score}/3 punktów")
+            st.write(explanation)
+            st.caption("Jawna punktacja wskaźników, nie wytrenowany model AI ani sygnał transakcyjny.")
+            with st.expander("Dane historyczne"):
+                st.dataframe(df.tail(30).sort_values("Date", ascending=False), use_container_width=True)
 
-with st.spinner(f"Pobieram dane dla {ticker}..."):
-    df = load_history(ticker, period)
+with tab_portfolio:
+    st.subheader("💼 Portfel testowy")
+    st.info("Kapitał początkowy: 2 000,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
+    holdings = holdings_from_trades(portfolio["trades"])
+    cash = float(portfolio["cash"])
+    invested_cost = sum(float(t["quantity"]) * float(t["price_pln"]) * (1 if t["side"] == "BUY" else -1) for t in portfolio["trades"])
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Gotówka", f"{cash:,.2f} zł")
+    m2.metric("Liczba pozycji", str(len(holdings)))
+    m3.metric("Transakcje", str(len(portfolio["trades"])))
+    st.markdown("#### Zapisz transakcję testową")
+    with st.form("paper_trade_form"):
+        side = st.selectbox("Rodzaj", ["BUY", "SELL"], format_func=lambda x: "Kupno" if x == "BUY" else "Sprzedaż")
+        trade_ticker = st.text_input("Ticker", value="PKN.WA").strip().upper()
+        quantity = st.number_input("Liczba jednostek", min_value=0.0001, value=1.0, step=1.0, format="%.4f")
+        price_pln = st.number_input("Cena jednej jednostki w PLN", min_value=0.01, value=100.0, step=1.0)
+        submitted = st.form_submit_button("Zapisz transakcję")
+    if submitted:
+        if not trade_ticker:
+            st.error("Wpisz ticker.")
+        else:
+            value = float(quantity) * float(price_pln)
+            current_qty = holdings.get(trade_ticker, 0.0)
+            if side == "BUY" and value > cash:
+                st.error(f"Za mało gotówki. Dostępne: {cash:.2f} zł.")
+            elif side == "SELL" and float(quantity) > current_qty + 1e-8:
+                st.error(f"Nie masz tylu jednostek. Dostępne: {current_qty:.4f}.")
+            else:
+                portfolio["cash"] = cash - value if side == "BUY" else cash + value
+                portfolio["trades"].append({"side": side, "ticker": trade_ticker, "quantity": float(quantity), "price_pln": float(price_pln), "date": pd.Timestamp.now().isoformat(timespec="seconds")})
+                save_portfolio(portfolio)
+                st.success("Transakcja testowa zapisana lokalnie.")
+                st.rerun()
+    if holdings:
+        st.markdown("#### Aktualne pozycje")
+        rows = [{"Ticker": k, "Jednostki": round(v, 4)} for k, v in holdings.items()]
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    else:
+        st.write("Portfel jest pusty. Możesz dodać pierwszą symulowaną transakcję.")
+    if portfolio["trades"]:
+        st.markdown("#### Dziennik transakcji")
+        history = pd.DataFrame(portfolio["trades"])
+        history = history.rename(columns={"side":"Typ", "ticker":"Ticker", "quantity":"Jednostki", "price_pln":"Cena PLN", "date":"Data"})
+        st.dataframe(history.sort_values("Data", ascending=False), use_container_width=True, hide_index=True)
+    if st.button("Resetuj portfel do 2 000 zł", type="secondary"):
+        save_portfolio({"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []})
+        st.rerun()
 
-if df.empty:
-    st.error("Nie udało się pobrać danych. Sprawdź ticker lub spróbuj później.")
-    st.stop()
-
-last = df.iloc[-1]
-previous = df.iloc[-2] if len(df) > 1 else last
-change = (float(last["Close"]) / float(previous["Close"]) - 1) * 100 if float(previous["Close"]) else 0
-label, score, explanation = assess(df)
-
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Ostatni kurs", f"{last['Close']:.2f}", f"{change:+.2f}%")
-c2.metric("RSI (14)", f"{last['RSI14']:.1f}" if pd.notna(last["RSI14"]) else "n/d")
-c3.metric("SMA 20", f"{last['SMA20']:.2f}" if pd.notna(last["SMA20"]) else "n/d")
-c4.metric("Zmienność roczna (20 sesji)", f"{last['Volatility20']:.1f}%" if pd.notna(last["Volatility20"]) else "n/d")
-
-st.subheader("Wykres i średnie kroczące")
-fig = go.Figure()
-fig.add_trace(go.Scatter(x=df["Date"], y=df["Close"], name="Kurs", line=dict(width=2)))
-fig.add_trace(go.Scatter(x=df["Date"], y=df["SMA20"], name="SMA20", line=dict(width=1)))
-fig.add_trace(go.Scatter(x=df["Date"], y=df["SMA50"], name="SMA50", line=dict(width=1)))
-fig.update_layout(height=480, hovermode="x unified", margin=dict(l=10, r=10, t=25, b=10), yaxis_title="Cena")
-st.plotly_chart(fig, use_container_width=True)
-
-st.subheader("Ocena techniczna – reguły prototypu")
-st.write(f"**{label}** — {score}/3 punktów")
-st.write(explanation)
-st.caption("To prosta, jawna punktacja wskaźników, a nie wytrenowany model AI ani sygnał transakcyjny.")
-
-with st.expander("Dane historyczne"):
-    st.dataframe(df.tail(30).sort_values("Date", ascending=False), use_container_width=True)
+with tab_watchlist:
+    st.subheader("Watchlista – szybki podgląd")
+    st.caption("Lista obserwacyjna. Dane pobierane są po wybraniu symbolu w zakładce Analiza spółki.")
+    st.dataframe(pd.DataFrame({"Ticker": WATCHLIST}), use_container_width=True, hide_index=True)
 
 st.divider()
-st.caption("Uwaga: narzędzie edukacyjne. Dane Yahoo Finance mogą być opóźnione, niepełne lub niedostępne. Nie składa zleceń i nie zarządza prawdziwym portfelem. Wyniki historyczne nie gwarantują przyszłych wyników.")
+st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
