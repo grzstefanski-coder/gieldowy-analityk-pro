@@ -19,6 +19,7 @@ class StreamlitSmokeTests(unittest.TestCase):
         self.assertIn("Portfel testowy", tab_labels)
         self.assertIn("Skaner rynku", tab_labels)
         self.assertIn("Dziennik prognoz", tab_labels)
+        self.assertIn("Sygnały ML", tab_labels)
 
 
 if __name__ == "__main__":
