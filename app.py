@@ -629,16 +629,18 @@ with tab_backtest:
                 pass
             progress.progress((index + 1) / len(bt_tickers), text=f"Testuję {symbol} ({index + 1}/{len(bt_tickers)})")
         progress.empty()
+        st.session_state["backtest_data_quality"] = data_quality_issues
+        st.session_state["backtest_rejected_data"] = rejected_data
         if all_returns:
             bt = pd.concat(all_returns, ignore_index=True)
             st.session_state["backtest_results"] = bt
             st.session_state["backtest_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
             st.session_state["backtest_horizon"] = int(horizon)
             st.session_state["backtest_cost"] = float(round_trip_cost)
-            st.session_state["backtest_data_quality"] = data_quality_issues
-            st.session_state["backtest_rejected_data"] = rejected_data
         else:
             st.warning("Nie znaleziono wystarczających danych lub transakcji dla wybranych instrumentów.")
+            if data_quality_issues:
+                st.dataframe(pd.DataFrame(data_quality_issues), use_container_width=True, hide_index=True)
     if "backtest_results" in st.session_state:
         bt = st.session_state["backtest_results"]
         h = st.session_state.get("backtest_horizon", horizon)
