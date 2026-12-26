@@ -100,8 +100,8 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 
 - Model Random Forest jest ponownie trenowany na historycznych danych cenowych przy uruchomieniu skanera ML. To automatyczne dopasowywanie do danych historycznych, nie ciągłe uczenie w tle ani samodzielna optymalizacja strategii na rzeczywistych transakcjach.
 - Walidacja ML wykorzystuje trzy chronologiczne foldy expanding-window z przerwą (purge) równą horyzontowi prognozy. Raportuje accuracy, balanced accuracy, precision, Brier score oraz baseline accuracy. Nie oznacza to jeszcze kalibracji prawdopodobieństw ani potwierdzonej przewagi strategii.
-- Dziennik prognoz dostarcza statystyk wyników, ale nie jest jeszcze używany do automatycznego ponownego trenowania modelu ML.
+- Agent automatycznie zapisuje własne prognozy ML, ocenia je po 10 sesjach przy kolejnym skanowaniu ML i wykorzystuje wyłącznie zamknięte prognozy ML do kalibracji prawdopodobieństw. Kalibracja wymaga minimum 40 obserwacji (co najmniej 10 na klasę) i jest wdrażana tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. To adaptacja kalibracji, a nie ciągłe trenowanie Random Forest na danych online.
 - Fundamenty zależą od zakresu i jakości danych udostępnianych przez Yahoo Finance.
 - Model ATR jest orientacyjny; nie uwzględnia przewalutowania, poślizgu ani gwarancji realizacji zlecenia stop.
 - Test historyczny sygnałów technicznych nie jest pełnym backtestem portfela. Nie uwzględnia prowizji, spreadu, poślizgu cenowego, podatków ani przewalutowania; sygnały mogą się nakładać.
-- Raport jest generowany na żądanie. Skaner w aplikacji uruchamia się po kliknięciu; osobna automatyzacja ChatGPT może przygotowywać cykliczne analizy, ale nie uruchamia aplikacji Streamlit w tle.
+- Rozliczanie prognoz i kalibracja wykonują się przy kolejnym ręcznym uruchomieniu skanera ML. Aplikacja Streamlit nie skanuje rynku w tle 24/7. Raport jest generowany na żądanie; osobna automatyzacja ChatGPT nie uruchamia aplikacji Streamlit.
