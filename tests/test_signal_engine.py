@@ -214,5 +214,21 @@ class SignalEngineTests(unittest.TestCase):
         self.assertIn("Brak kolumn OHLC", result["issues"][0])
 
 
+    def test_market_data_validator_flags_duplicate_dates_and_negative_volume(self):
+        from signal_engine import validate_market_data
+
+        data = pd.DataFrame({
+            "Date": pd.to_datetime(["2026-01-02", "2026-01-02", "2026-01-03"]),
+            "Open": [10.0, 11.0, 12.0],
+            "High": [11.0, 12.0, 13.0],
+            "Low": [9.0, 10.0, 11.0],
+            "Close": [10.5, 11.5, 12.5],
+            "Volume": [100, -1, 300],
+        })
+        result = validate_market_data(data)
+        self.assertTrue(any("Powielone daty" in issue for issue in result["issues"]))
+        self.assertTrue(any("Ujemny wolumen" in issue for issue in result["issues"]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
