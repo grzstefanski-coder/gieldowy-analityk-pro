@@ -114,3 +114,6 @@ Symulacja portfela wycenia otwarte pozycje codziennie po kursach zamknięcia, je
 
 
 Symulacja portfela pozwala także ustawić maksymalną ekspozycję na pojedynczy rynek (domyślnie 40% kapitału), aby ograniczać koncentrację geograficzną. Limit działa, gdy transakcje mają przypisaną etykietę rynku.
+
+
+Wyłącznik obsunięcia portfela pozwala ustawić próg 5–40% (domyślnie 15%). Po osiągnięciu maksymalnego obsunięcia mierzonego od szczytu kapitału symulacja blokuje nowe wejścia do końca testu i raportuje datę blokady oraz liczbę pominiętych sygnałów. Nie zamyka automatycznie już otwartych pozycji.
