@@ -32,8 +32,14 @@ def load_history(ticker: str, period: str = "2y") -> pd.DataFrame:
     delta = data["Close"].diff()
     gain = delta.clip(lower=0).rolling(14).mean()
     loss = -delta.clip(upper=0).rolling(14).mean()
-    rs = gain / loss.replace(0, pd.NA)
-    data["RSI14"] = 100 - (100 / (1 + rs))
+    # RSI: obsłuż również serie bez spadkowych sesji (RSI = 100),
+    # zamiast pozostawiać w takim przypadku pustą wartość.
+    rs = gain / loss.replace(0, float("nan"))
+    rsi = 100 - (100 / (1 + rs))
+    rsi = rsi.mask((loss == 0) & (gain > 0), 100)
+    rsi = rsi.mask((gain == 0) & (loss > 0), 0)
+    rsi = rsi.mask((gain == 0) & (loss == 0), 50)
+    data["RSI14"] = rsi
     data["Return"] = data["Close"].pct_change()
     data["Volatility20"] = data["Return"].rolling(20).std() * (252 ** 0.5) * 100
     return data.dropna(subset=["Close"])
@@ -248,7 +254,9 @@ with tab_scanner:
             forecasts = load_forecasts()
             today = pd.Timestamp.now().date().isoformat()
             added, skipped, errors = 0, 0, 0
-            candidates = ranking.head(10)
+            # Nie zapisuj prognoz wzrostowych dla słabych lub neutralnych układów.
+            candidates = ranking[ranking["Punkty"] >= 2].head(10)
+            weak_count = min(10, len(ranking)) - len(candidates)
             progress = st.progress(0, text="Tworzę prognozy na podstawie skanera...")
             for index, row in enumerate(candidates.itertuples(index=False)):
                 symbol = str(getattr(row, "Ticker", ""))
@@ -291,7 +299,9 @@ with tab_scanner:
             progress.empty()
             if added:
                 save_forecasts(forecasts)
-            st.success(f"Dodano: {added} • pominięto duplikaty: {skipped} • błędy danych: {errors}.")
+            st.success(f"Dodano: {added} • pominięto duplikaty: {skipped} • odrzucono słabe sygnały: {weak_count} • błędy danych: {errors}.")
+            if len(candidates) == 0:
+                st.info("W TOP 10 nie ma obecnie sygnałów z oceną co najmniej 2/3. Nie utworzono prognoz.")
             st.rerun()
     else:
         st.info("Kliknij „Uruchom skanowanie rynku”, aby utworzyć pierwszy ranking.")
