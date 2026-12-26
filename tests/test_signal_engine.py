@@ -82,6 +82,26 @@ class SignalEngineTests(unittest.TestCase):
         data = data.drop(columns=["Volume"])
         result = train_and_signal(data)
         self.assertNotEqual(result["signal"], "BRAK DANYCH")
+    def test_backtest_enters_next_open_and_applies_costs_without_overlap(self):
+        from signal_engine import backtest_long_signals
+
+        rows = 320
+        close = [100.0]
+        for i in range(1, rows):
+            close.append(close[-1] * (1.01 if i % 2 else 0.995))
+        data = pd.DataFrame({
+            "Date": pd.bdate_range("2025-01-01", periods=rows),
+            "Close": close,
+            "Open": [close[0]] + close[:-1],
+            "High": np.array(close) * 1.01,
+            "Low": np.array(close) * 0.99,
+        })
+        trades = backtest_long_signals(data, horizon=10, round_trip_cost_pct=0.25)
+        self.assertGreater(len(trades), 0)
+        self.assertTrue((trades["entry_date"] > trades["signal_date"]).all())
+        np.testing.assert_allclose(trades["net_return_pct"], trades["gross_return_pct"] - 0.25)
+        self.assertTrue((trades["entry_date"].iloc[1:].reset_index(drop=True)
+                         > trades["exit_date"].iloc[:-1].reset_index(drop=True)).all())
 
 
 if __name__ == "__main__":
