@@ -90,9 +90,15 @@ def risk_snapshot(data: pd.DataFrame, entry: float, risk_pct: float = 1.0) -> di
     if data.empty or len(data) < 25 or entry <= 0:
         return {}
     d = data.copy()
-    high = pd.to_numeric(d.get("High"), errors="coerce")
-    low = pd.to_numeric(d.get("Low"), errors="coerce")
+    # Niektóre źródła lub instrumenty mogą nie zwracać High/Low.
+    # W takim przypadku nie wyliczaj ATR z niekompletnych danych.
+    if not {"High", "Low", "Close"}.issubset(d.columns):
+        return {}
+    high = pd.to_numeric(d["High"], errors="coerce")
+    low = pd.to_numeric(d["Low"], errors="coerce")
     close = pd.to_numeric(d["Close"], errors="coerce")
+    if high.isna().all() or low.isna().all() or close.isna().all():
+        return {}
     prev = close.shift(1)
     tr = pd.concat([(high-low), (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
     atr = float(tr.rolling(14).mean().iloc[-1])
