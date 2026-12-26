@@ -419,10 +419,16 @@ with tab_forecasts:
         done = [x for x in forecasts if x.get("status") in ["Trafna", "Nietrafna"]]
         if done:
             accuracy = sum(1 for x in done if x["status"] == "Trafna") / len(done) * 100
-            a, b, d = st.columns(3)
+            returns = [float(x.get("result_pct", 0) or 0) for x in done]
+            gains = sum(x for x in returns if x > 0)
+            losses = abs(sum(x for x in returns if x < 0))
+            profit_factor = gains / losses if losses > 0 else None
+            a, b, d, e = st.columns(4)
             a.metric("Ocenione prognozy", len(done))
             b.metric("Trafność kierunku", f"{accuracy:.1f}%")
-            d.metric("Średni zwrot kursu", f"{sum(x.get('result_pct', 0) for x in done)/len(done):+.2f}%")
+            d.metric("Średni zwrot kursu", f"{sum(returns)/len(returns):+.2f}%")
+            e.metric("Profit factor", f"{profit_factor:.2f}" if profit_factor is not None else "n/d")
+            st.caption("Profit factor = suma dodatnich zmian kursu / bezwzględna suma ujemnych zmian. To statystyka obserwacji, nie wynik portfela po kosztach.")
         st.download_button("Pobierz dziennik prognoz CSV", data=pd.DataFrame(rows).to_csv(index=False).encode("utf-8-sig"), file_name="dziennik_prognoz.csv", mime="text/csv")
         st.download_button("Pobierz kopię dziennika JSON", data=json.dumps(forecasts, ensure_ascii=False, indent=2), file_name="dziennik_prognoz_backup.json", mime="application/json")
     else:
