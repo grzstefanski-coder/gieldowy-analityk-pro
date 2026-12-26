@@ -702,16 +702,17 @@ with tab_backtest:
         portfolio_start = pc1.number_input("Kapitał startowy (PLN)", min_value=100.0, max_value=1000000.0, value=2200.0, step=100.0, key="bt_portfolio_cash")
         portfolio_slots = pc2.number_input("Maks. jednoczesnych pozycji", min_value=1, max_value=20, value=5, step=1, key="bt_portfolio_slots")
         portfolio_allocation = pc3.number_input("Maks. alokacja na pozycję (%)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="bt_portfolio_allocation")
+        portfolio_market_cap = st.slider("Maks. ekspozycja na jeden rynek (%)", min_value=10, max_value=100, value=40, step=5, key="bt_portfolio_market_cap")
         portfolio_result = simulate_portfolio_backtest(
             bt, portfolio_start, int(portfolio_slots), portfolio_allocation,
-            st.session_state.get("backtest_market_data", {})
+            st.session_state.get("backtest_market_data", {}), float(portfolio_market_cap)
         )
         p1, p2, p3, p4 = st.columns(4)
         p1.metric("Kapitał końcowy", f"{portfolio_result['ending_equity']:.2f} zł")
         p2.metric("Łączna stopa zwrotu", f"{portfolio_result['total_return_pct']:+.2f}%")
         p3.metric("Maks. obsunięcie", f"{portfolio_result['max_drawdown_pct']:.2f}%")
         p4.metric("Wykonane / pominięte", f"{portfolio_result['executed']} / {portfolio_result['rejected']}")
-        st.caption(("Kapitał portfela jest wyceniany codziennie po kursach zamknięcia; obsunięcie obejmuje także niezrealizowane straty." if portfolio_result.get("mark_to_market") else "Brak kompletnych notowań dziennych dla wyceny; obsunięcie może obejmować tylko zrealizowane wyniki.") + " Symulacja nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik pozostaje przybliżeniem.")
+        st.caption(("Kapitał portfela jest wyceniany codziennie po kursach zamknięcia; obsunięcie obejmuje także niezrealizowane straty. Nowe pozycje podlegają limitowi ekspozycji na pojedynczy rynek." if portfolio_result.get("mark_to_market") else "Brak kompletnych notowań dziennych dla wyceny; obsunięcie może obejmować tylko zrealizowane wyniki.") + " Symulacja nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik pozostaje przybliżeniem.")
         if not portfolio_result["trades"].empty:
             st.dataframe(portfolio_result["trades"].round(3), use_container_width=True, hide_index=True)
         summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
