@@ -379,3 +379,29 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
             "total_return_pct": (ending / cash0 - 1) * 100, "max_drawdown_pct": drawdown,
             "executed": len(results), "rejected": rejected,
             "reason": "Symulacja kapitału z limitem liczby i wielkości pozycji."}
+
+
+def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0.70) -> dict:
+    """Split completed backtest trades chronologically into exploratory and OOS sets."""
+    empty = {"in_sample": pd.DataFrame(), "out_of_sample": pd.DataFrame(),
+             "cutoff": None, "reason": "Brak transakcji do podziału."}
+    try:
+        fraction = float(train_fraction)
+    except (TypeError, ValueError):
+        return {**empty, "reason": "Udział części historycznej musi być liczbą."}
+    if not np.isfinite(fraction) or not 0.5 <= fraction <= 0.9:
+        return {**empty, "reason": "Udział części historycznej musi mieścić się w zakresie 50–90%."}
+    if trades is None or trades.empty or "signal_date" not in trades:
+        return empty
+    d = trades.copy()
+    d["_date"] = pd.to_datetime(d["signal_date"], errors="coerce", utc=True)
+    d = d.dropna(subset=["_date"]).sort_values("_date", kind="stable")
+    if len(d) < 4:
+        return {**empty, "reason": "Potrzeba co najmniej czterech poprawnych transakcji."}
+    split_at = int(np.floor(len(d) * fraction))
+    split_at = min(max(split_at, 2), len(d) - 2)
+    cutoff = d.iloc[split_at]["_date"]
+    first = d.iloc[:split_at].drop(columns=["_date"])
+    later = d.iloc[split_at:].drop(columns=["_date"])
+    return {"in_sample": first, "out_of_sample": later, "cutoff": cutoff,
+            "reason": "Podział chronologiczny; późniejsza część nie uczestniczyła w wyborze reguł."}
