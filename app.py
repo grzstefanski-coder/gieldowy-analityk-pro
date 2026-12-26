@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -709,6 +709,43 @@ with tab_backtest:
         summary = summary.sort_values(["Średni zwrot netto (%)", "Zyskowne netto (%)"], ascending=False)
         st.markdown("#### Wyniki według instrumentu")
         st.dataframe(summary.round(2), use_container_width=True, hide_index=True)
+        st.markdown("#### Porównanie z indeksami rynkowymi")
+        st.caption("Porównanie diagnostyczne: średni zwrot netto pojedynczej transakcji strategii zestawiamy ze skumulowanym zwrotem indeksu w tym samym oknie dat. To nie jest porównanie identycznych portfeli ani kapitału; bez przeliczenia FX, podatków i dywidend.")
+        benchmark_map = {
+            "GPW": ("WIG20.WA", "WIG20", "PLN"),
+            "USA": ("^GSPC", "S&P 500", "USD"),
+            "Europa": ("^STOXX50E", "EURO STOXX 50", "EUR"),
+            "Japonia": ("^N225", "Nikkei 225", "JPY"),
+        }
+        benchmark_rows = []
+        for market, (benchmark_ticker, benchmark_name, currency) in benchmark_map.items():
+            market_trades = bt[bt["Rynek"] == market]
+            if market_trades.empty:
+                continue
+            start_date = pd.to_datetime(market_trades["entry_date"], errors="coerce").min()
+            end_date = pd.to_datetime(market_trades["exit_date"], errors="coerce").max()
+            try:
+                benchmark_history = load_history(benchmark_ticker, "5y")
+                benchmark = benchmark_buy_hold_return(benchmark_history, start_date, end_date)
+                strategy_avg = pd.to_numeric(market_trades["net_return_pct"], errors="coerce").mean()
+                benchmark_rows.append({
+                    "Rynek": market, "Indeks": benchmark_name,
+                    "Waluta indeksu": currency,
+                    "Średni zwrot netto strategii / transakcja (%)": strategy_avg,
+                    "Zwrot indeksu w oknie (%)": benchmark["return_pct"],
+                    "Okres indeksu": (f"{pd.Timestamp(benchmark['start_date']).date()} – {pd.Timestamp(benchmark['end_date']).date()}"
+                                      if benchmark["return_pct"] is not None else benchmark["reason"]),
+                })
+            except Exception as exc:
+                benchmark_rows.append({
+                    "Rynek": market, "Indeks": benchmark_name, "Waluta indeksu": currency,
+                    "Średni zwrot netto strategii / transakcja (%)": pd.to_numeric(market_trades["net_return_pct"], errors="coerce").mean(),
+                    "Zwrot indeksu w oknie (%)": None, "Okres indeksu": f"Błąd pobrania: {type(exc).__name__}",
+                })
+        if benchmark_rows:
+            st.dataframe(pd.DataFrame(benchmark_rows).round(2), use_container_width=True, hide_index=True)
+        else:
+            st.info("Brak transakcji dla rynków z przypisanymi benchmarkami.")
         st.markdown("#### Dziennik transakcji testowych")
         st.dataframe(bt[["Rynek", "Ticker", "signal_date", "entry_date", "exit_date", "entry_price", "exit_price", "gross_return_pct", "net_return_pct"]].round(3), use_container_width=True, hide_index=True)
         st.download_button("Pobierz wyniki testu CSV", data=bt.to_csv(index=False).encode("utf-8-sig"), file_name="giełdowy_analityk_test_strategii.csv", mime="text/csv")
