@@ -459,7 +459,7 @@ def validate_market_data(data: pd.DataFrame) -> dict:
         bad_volume = volume.notna() & (volume < 0)
         if bad_volume.any():
             issues.append(f"Ujemny wolumen w {int(bad_volume.sum())} wierszach.")
-    return {"valid": invalid_rows == 0, "rows": len(d), "issues": issues,
+    return {"valid": len(issues) == 0, "rows": len(d), "issues": issues,
             "invalid_ohlc_rows": invalid_rows}
 
 
