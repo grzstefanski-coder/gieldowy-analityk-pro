@@ -595,12 +595,25 @@ with tab_backtest:
         win_rate = (net > 0).mean() * 100
         avg_return = net.mean()
         median_return = net.median()
+        positive_sum = float(net[net > 0].sum())
+        negative_sum = float(-net[net < 0].sum())
+        profit_factor = positive_sum / negative_sum if negative_sum > 0 else (float("inf") if positive_sum > 0 else 0.0)
+        ordered = bt.sort_values("exit_date")
+        trade_curve = (1 + pd.to_numeric(ordered["net_return_pct"], errors="coerce").fillna(0) / 100).cumprod()
+        running_peak = trade_curve.cummax()
+        max_drawdown = float(((trade_curve / running_peak) - 1).min() * 100) if len(trade_curve) else 0.0
+        expectancy = float(net.mean()) if count else 0.0
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Liczba transakcji", f"{count}")
         m2.metric("Zyskowne netto", f"{win_rate:.1f}%")
         m3.metric("Średni zwrot netto", f"{avg_return:+.2f}%")
         m4.metric("Mediana netto", f"{median_return:+.2f}%")
+        m5, m6, m7 = st.columns(3)
+        m5.metric("Profit Factor", f"{profit_factor:.2f}" if np.isfinite(profit_factor) else "∞")
+        m6.metric("Średnia na transakcję", f"{expectancy:+.2f}%")
+        m7.metric("Obsunięcie indeksu transakcji", f"{max_drawdown:.2f}%")
         st.caption(f"Średni zwrot brutto: {gross.mean():+.2f}% • suma kosztów modelowych: {st.session_state.get('backtest_cost', round_trip_cost):.2f}% na transakcję.")
+        st.caption("Obsunięcie jest liczone na chronologicznie ułożonym indeksie kolejnych transakcji o równym udziale, a nie na rzeczywistym portfelu z nakładającymi się pozycjami. Nie traktuj go jako maksymalnego obsunięcia portfela.")
         summary = bt.groupby(["Rynek", "Ticker"])["net_return_pct"].agg(["count", "mean", "median", lambda x: (x > 0).mean() * 100]).reset_index()
         summary.columns = ["Rynek", "Ticker", "Transakcje", "Średni zwrot netto (%)", "Mediana netto (%)", "Zyskowne netto (%)"]
         summary = summary.sort_values(["Średni zwrot netto (%)", "Zyskowne netto (%)"], ascending=False)
