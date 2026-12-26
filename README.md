@@ -56,18 +56,18 @@ Aplikacja obsługuje trwały zapis portfela testowego i dziennika prognoz w Supa
 2. W projekcie otwórz **SQL Editor**, wklej całą zawartość pliku `supabase_setup.sql` z tego repozytorium i uruchom zapytanie.
 3. W Supabase przejdź do **Project Settings → API** i skopiuj:
    - **Project URL**,
-   - **service_role key** (tajny klucz serwerowy; nie używaj klucza `anon`).
+   - **Secret key** zaczynający się od `sb_secret_` (zalecany); starszy `service_role` JWT też jest obsługiwany. Nie używaj klucza `anon` / publishable do tego połączenia.
 4. W Streamlit Community Cloud otwórz aplikację → **Settings → Secrets** i wklej, uzupełniając własne wartości:
 
 ```toml
 SUPABASE_URL = "https://TWOJ-PROJEKT.supabase.co"
-SUPABASE_SERVICE_ROLE_KEY = "TU_TAJNY_KLUCZ_SERVICE_ROLE"
+SUPABASE_SECRET_KEY = "TU_TAJNY_KLUCZ_SB_SECRET"
 APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
 ```
 
 5. Zapisz Secrets i zrestartuj aplikację. Od tej chwili aplikacja poprosi o hasło, a portfel i prognozy będzie odczytywać oraz zapisywać w Supabase.
 
-**Bezpieczeństwo:** repozytorium nie zawiera kluczy ani haseł. Klucz `service_role` ma szerokie uprawnienia i omija RLS — przechowuj go wyłącznie w Streamlit Secrets, nigdy w kodzie, GitHubie ani czacie. Dostęp do aplikacji chroni ustawione przez Ciebie `APP_PASSWORD`. Nie udostępniaj go innym osobom.
+**Bezpieczeństwo:** repozytorium nie zawiera kluczy ani haseł. Klucz `sb_secret_` (lub starszy `service_role`) ma szerokie uprawnienia i omija RLS — przechowuj go wyłącznie w Streamlit Secrets, nigdy w kodzie, GitHubie ani czacie. Dostęp do aplikacji chroni ustawione przez Ciebie `APP_PASSWORD`. Nie udostępniaj go innym osobom.
 
 ### Migracja i kopie
 
