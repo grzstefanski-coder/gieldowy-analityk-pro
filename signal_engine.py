@@ -364,11 +364,14 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 220
         active.append({"exit": trade["_exit"], "capital": capital,
                        "return_pct": float(trade["_return"]), "row": row})
         cash -= capital
-    for pos in sorted(active, key=lambda p: p["exit"]):
-        cash += pos["capital"] * (1 + pos["return_pct"] / 100)
+    remaining_positions = sorted(active, key=lambda p: p["exit"])
+    while remaining_positions:
+        pos = remaining_positions.pop(0)
+        proceeds = pos["capital"] * (1 + pos["return_pct"] / 100)
+        cash += proceeds
         results.append({**pos["row"], "allocated_capital": pos["capital"],
-                        "pnl": pos["capital"] * pos["return_pct"] / 100, "status": "Zamknięta"})
-        curve.append(cash + sum(p["capital"] for p in active if p["exit"] > pos["exit"]))
+                        "pnl": proceeds - pos["capital"], "status": "Zamknięta"})
+        curve.append(cash + sum(p["capital"] for p in remaining_positions))
     ending = float(cash)
     values = pd.Series(curve, dtype=float)
     drawdown = float(((values / values.cummax()) - 1).min() * 100) if len(values) else 0.0
