@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from signal_engine import build_features, train_and_signal
+from signal_engine import build_features, train_and_signal, calibrate_probability
 
 
 def sample_prices(rows=620, seed=7):
@@ -43,6 +43,18 @@ class SignalEngineTests(unittest.TestCase):
                        "validation_precision", "validation_brier", "baseline_accuracy"):
             self.assertGreaterEqual(result[metric], 0.0)
             self.assertLessEqual(result[metric], 1.0)
+
+    def test_calibration_waits_for_enough_closed_ml_forecasts(self):
+        result = calibrate_probability(0.7, [])
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["probability"], 0.7)
+        self.assertEqual(result["samples"], 0)
+
+    def test_calibration_ignores_manual_forecasts(self):
+        manual = [{"source": "Ręczna", "status": "Trafna", "ml_target": 1, "raw_probability": 0.9, "created": "2026-01-01"} for _ in range(60)]
+        result = calibrate_probability(0.7, manual)
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["samples"], 0)
 
     def test_missing_volume_is_supported(self):
         data = sample_prices()
