@@ -486,3 +486,21 @@ def benchmark_buy_hold_return(data: pd.DataFrame, start_date, end_date) -> dict:
     return {"return_pct": (last / first - 1) * 100,
             "start_date": window.iloc[0]["Date"], "end_date": window.iloc[-1]["Date"],
             "reason": "Zwrot buy-and-hold z cen Close skorygowanych przez źródło danych."}
+
+
+def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
+    """Compound each ticker's sequential net trades, then equal-weight ticker returns."""
+    empty = {"return_pct": None, "tickers": 0, "reason": "Brak transakcji strategii."}
+    if trades is None or trades.empty or not {"Ticker", "net_return_pct"}.issubset(trades.columns):
+        return empty
+    d = trades[["Ticker", "net_return_pct"]].copy()
+    d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
+    d = d.dropna(subset=["Ticker", "net_return_pct"])
+    if d.empty or (d["net_return_pct"] < -100).any():
+        return {**empty, "reason": "Nieprawidłowe zwroty transakcji."}
+    ticker_returns = (d.groupby("Ticker")["net_return_pct"]
+                      .apply(lambda values: float(((1 + values / 100).prod() - 1) * 100)))
+    if ticker_returns.empty:
+        return empty
+    return {"return_pct": float(ticker_returns.mean()), "tickers": int(len(ticker_returns)),
+            "reason": "Średnia równo ważona skumulowanych zwrotów tickerów; transakcje każdego tickera są sekwencyjne."}
