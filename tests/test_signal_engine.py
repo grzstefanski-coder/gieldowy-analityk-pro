@@ -172,5 +172,21 @@ class SignalEngineTests(unittest.TestCase):
         self.assertIn("50–90%", result["reason"])
 
 
+    def test_chronological_backtest_split_purges_trades_crossing_oos_boundary(self):
+        from signal_engine import chronological_backtest_split
+
+        trades = pd.DataFrame({
+            "signal_date": pd.date_range("2026-01-01", periods=10, freq="D"),
+            "entry_date": pd.date_range("2026-01-02", periods=10, freq="D"),
+            "exit_date": pd.date_range("2026-01-04", periods=10, freq="D"),
+            "net_return_pct": np.arange(10, dtype=float),
+        })
+        result = chronological_backtest_split(trades, 0.7)
+        if not result["out_of_sample"].empty:
+            first_oos_entry = pd.to_datetime(result["out_of_sample"]["entry_date"], utc=True).min()
+            prior_exits = pd.to_datetime(result["in_sample"]["exit_date"], utc=True)
+            self.assertTrue((prior_exits < first_oos_entry).all())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
