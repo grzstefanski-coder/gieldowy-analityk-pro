@@ -151,6 +151,25 @@ class SignalEngineTests(unittest.TestCase):
         self.assertAlmostEqual(result["ending_equity"], 1100.0)
 
 
+    def test_portfolio_backtest_marks_open_positions_to_daily_market_prices(self):
+        from signal_engine import simulate_portfolio_backtest
+
+        trades = pd.DataFrame([{
+            "Ticker": "AAA", "entry_date": "2026-01-02", "exit_date": "2026-01-04",
+            "entry_price": 100.0, "exit_price": 90.0, "net_return_pct": -10.0,
+        }])
+        prices = {"AAA": pd.DataFrame({
+            "Date": pd.to_datetime(["2026-01-02", "2026-01-03", "2026-01-04"]),
+            "Close": [100.0, 80.0, 90.0],
+        })}
+        result = simulate_portfolio_backtest(
+            trades, starting_cash=1000, max_positions=1,
+            max_allocation_pct=100, market_data=prices,
+        )
+        self.assertTrue(result["mark_to_market"])
+        self.assertAlmostEqual(result["ending_equity"], 900.0)
+        self.assertAlmostEqual(result["max_drawdown_pct"], -20.0)
+
     def test_chronological_backtest_split_keeps_later_trades_out_of_sample(self):
         from signal_engine import chronological_backtest_split
 
