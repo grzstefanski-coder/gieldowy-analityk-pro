@@ -9,6 +9,7 @@ import yfinance as yf
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
 PORTFOLIO_FILE = DATA_DIR / "paper_portfolio.json"
+FORECAST_FILE = DATA_DIR / "forecast_log.json"
 STARTING_CASH = 2200.0
 WATCHLIST = ["PKN.WA", "KGH.WA", "ALE.WA", "AAPL", "MSFT", "8031.T", "SXR8.DE"]
 MARKET_UNIVERSE = {
@@ -70,6 +71,22 @@ def save_portfolio(portfolio):
     DATA_DIR.mkdir(exist_ok=True)
     PORTFOLIO_FILE.write_text(json.dumps(portfolio, ensure_ascii=False, indent=2), encoding="utf-8")
 
+
+def load_forecasts():
+    DATA_DIR.mkdir(exist_ok=True)
+    if not FORECAST_FILE.exists():
+        return []
+    try:
+        data = json.loads(FORECAST_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (json.JSONDecodeError, OSError):
+        st.error("Nie można odczytać dziennika prognoz.")
+        return []
+
+def save_forecasts(forecasts):
+    DATA_DIR.mkdir(exist_ok=True)
+    FORECAST_FILE.write_text(json.dumps(forecasts, ensure_ascii=False, indent=2), encoding="utf-8")
+
 def holdings_from_trades(trades):
     holdings = {}
     for trade in trades:
@@ -78,10 +95,10 @@ def holdings_from_trades(trades):
     return {k: v for k, v in holdings.items() if v > 1e-8}
 
 st.title("📈 Giełdowy Analityk PRO")
-st.caption("Wersja 0.5 • skaner rynku, test historyczny i kopia portfela • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
+st.caption("Wersja 0.6 • dziennik prognoz, skaner rynku i test historyczny • notowania przez Yahoo Finance • portfel wyłącznie symulowany")
 
 portfolio = load_portfolio()
-tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny"])
+tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz"])
 
 with tab_analysis:
     with st.sidebar:
@@ -284,6 +301,72 @@ with tab_backtest:
         st.caption("Ograniczenia: test nie uwzględnia prowizji, spreadu, poślizgu cenowego, podatków ani przewalutowania. Sygnały mogą się nakładać. Wyniki historyczne nie gwarantują przyszłych rezultatów; nie traktuj ich jako rekomendacji.")
     else:
         st.info("Uruchom test, aby sprawdzić historyczne zachowanie kursów po sygnałach.")
+
+
+with tab_forecasts:
+    st.subheader("🧠 Dziennik prognoz agenta")
+    st.write("Tutaj zapisujemy prognozy z ceną wejścia i horyzontem. Po upływie wybranego czasu możesz sprawdzić wynik na podstawie dostępnych notowań.")
+    forecasts = load_forecasts()
+    with st.form("new_forecast_form"):
+        fc_ticker = st.text_input("Ticker do obserwacji", value="PKN.WA").strip().upper()
+        fc_direction = st.selectbox("Prognozowany kierunek", ["Wzrost", "Spadek"])
+        fc_horizon = st.selectbox("Horyzont", [5, 10, 20], index=1, format_func=lambda x: f"{x} sesji")
+        fc_note = st.text_input("Uzasadnienie / sygnał", value="Sygnał techniczny – do weryfikacji")
+        fc_submit = st.form_submit_button("Zapisz prognozę")
+    if fc_submit:
+        price_data = load_history(fc_ticker, "6mo")
+        if price_data.empty:
+            st.error("Nie udało się pobrać ceny. Sprawdź ticker.")
+        else:
+            entry = float(price_data.iloc[-1]["Close"])
+            forecasts.append({"id": pd.Timestamp.now().strftime("%Y%m%d%H%M%S%f"), "ticker": fc_ticker, "direction": fc_direction, "horizon": int(fc_horizon), "note": fc_note, "created": pd.Timestamp.now().isoformat(timespec="seconds"), "entry_price": entry, "status": "Oczekuje"})
+            save_forecasts(forecasts)
+            st.success(f"Zapisano prognozę {fc_ticker} po cenie {entry:.2f}.")
+            st.rerun()
+    if forecasts:
+        st.markdown("#### Zapisane prognozy")
+        rows = []
+        for item in forecasts:
+            rows.append({"Data": item.get("created", ""), "Ticker": item.get("ticker", ""), "Kierunek": item.get("direction", ""), "Horyzont": item.get("horizon", ""), "Cena startowa": item.get("entry_price", None), "Status": item.get("status", "Oczekuje"), "Wynik (%)": item.get("result_pct", None), "Uzasadnienie": item.get("note", "")})
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        if st.button("Sprawdź dojrzałe prognozy"):
+            changed = 0
+            for item in forecasts:
+                if item.get("status") != "Oczekuje":
+                    continue
+                try:
+                    start = pd.Timestamp(item["created"])
+                    hist = load_history(item["ticker"], "1y")
+                    if hist.empty:
+                        continue
+                    eligible = hist[hist["Date"] > start]
+                    if len(eligible) < int(item["horizon"]):
+                        continue
+                    exit_price = float(eligible.iloc[int(item["horizon"]) - 1]["Close"])
+                    pct = (exit_price / float(item["entry_price"]) - 1) * 100
+                    correct = (pct > 0 and item["direction"] == "Wzrost") or (pct < 0 and item["direction"] == "Spadek")
+                    item["status"] = "Trafna" if correct else "Nietrafna"
+                    item["result_pct"] = round(pct, 2)
+                    item["exit_price"] = exit_price
+                    item["evaluated"] = pd.Timestamp.now().isoformat(timespec="seconds")
+                    changed += 1
+                except Exception:
+                    continue
+            save_forecasts(forecasts)
+            st.success(f"Sprawdzono {changed} prognoz. Pozostałe nie mają jeszcze pełnej liczby sesji.")
+            st.rerun()
+        done = [x for x in forecasts if x.get("status") in ["Trafna", "Nietrafna"]]
+        if done:
+            accuracy = sum(1 for x in done if x["status"] == "Trafna") / len(done) * 100
+            a, b, d = st.columns(3)
+            a.metric("Ocenione prognozy", len(done))
+            b.metric("Trafność kierunku", f"{accuracy:.1f}%")
+            d.metric("Średni zwrot kursu", f"{sum(x.get('result_pct', 0) for x in done)/len(done):+.2f}%")
+        st.download_button("Pobierz dziennik prognoz CSV", data=pd.DataFrame(rows).to_csv(index=False).encode("utf-8-sig"), file_name="dziennik_prognoz.csv", mime="text/csv")
+        st.download_button("Pobierz kopię dziennika JSON", data=json.dumps(forecasts, ensure_ascii=False, indent=2), file_name="dziennik_prognoz_backup.json", mime="application/json")
+    else:
+        st.info("Nie ma jeszcze prognoz. Zapisz pierwszą, aby rozpocząć mierzenie trafności.")
+    st.warning("Ważne: pliki na Streamlit Cloud nie są trwałą bazą danych. Pobieraj kopię JSON, aby zachować dziennik między restartami aplikacji.")
 
 st.divider()
 st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
