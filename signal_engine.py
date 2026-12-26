@@ -217,3 +217,57 @@ def calibrate_probability(raw_probability: float, forecasts: list, min_samples: 
     return {"probability": calibrated, "applied": True, "samples": len(history),
             "reason": "Kalibracja zaakceptowana po poprawie Brier score na chronologicznym holdoucie.",
             "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
+
+
+
+def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
+                          round_trip_cost_pct: float = 0.20) -> pd.DataFrame:
+    """Non-overlapping long-only technical signals, entered next session at Open.
+
+    Cost is a user-supplied round-trip percentage covering estimated fees,
+    spread and slippage. No look-ahead: signal is formed at close, entry is
+    next session, and exit is at the close after the requested holding period.
+    """
+    columns = ["signal_date", "entry_date", "exit_date", "entry_price",
+               "exit_price", "gross_return_pct", "net_return_pct"]
+    if data is None or data.empty or horizon < 1 or round_trip_cost_pct < 0:
+        return pd.DataFrame(columns=columns)
+    required = {"Close", "Open"}
+    if not required.issubset(data.columns):
+        return pd.DataFrame(columns=columns)
+    d = data.reset_index(drop=True).copy()
+    close = pd.to_numeric(d["Close"], errors="coerce")
+    open_price = pd.to_numeric(d["Open"], errors="coerce")
+    sma20 = close.rolling(20).mean()
+    sma50 = close.rolling(50).mean()
+    delta = close.diff()
+    gain = delta.clip(lower=0).rolling(14).mean()
+    loss = -delta.clip(upper=0).rolling(14).mean()
+    rs = gain / loss.replace(0, np.nan)
+    rsi = 100 - 100 / (1 + rs)
+    rsi = rsi.mask((loss == 0) & (gain > 0), 100)
+    rsi = rsi.mask((gain == 0) & (loss > 0), 0)
+    signal = (close > sma20) & (sma20 > sma50) & rsi.between(50, 70)
+    date_values = pd.to_datetime(d["Date"], errors="coerce") if "Date" in d else pd.Series(d.index)
+    trades = []
+    last_exit = -1
+    for i in np.flatnonzero(signal.fillna(False).to_numpy()):
+        entry_i, exit_i = int(i) + 1, int(i) + int(horizon)
+        if entry_i <= last_exit or exit_i >= len(d):
+            continue
+        entry = float(open_price.iloc[entry_i]) if pd.notna(open_price.iloc[entry_i]) else np.nan
+        exit_price = float(close.iloc[exit_i]) if pd.notna(close.iloc[exit_i]) else np.nan
+        if not np.isfinite(entry) or not np.isfinite(exit_price) or entry <= 0:
+            continue
+        gross = (exit_price / entry - 1) * 100
+        trades.append({
+            "signal_date": date_values.iloc[i],
+            "entry_date": date_values.iloc[entry_i],
+            "exit_date": date_values.iloc[exit_i],
+            "entry_price": entry,
+            "exit_price": exit_price,
+            "gross_return_pct": gross,
+            "net_return_pct": gross - float(round_trip_cost_pct),
+        })
+        last_exit = exit_i
+    return pd.DataFrame(trades, columns=columns)
