@@ -384,6 +384,46 @@ class SignalEngineTests(unittest.TestCase):
         )
         self.assertIsNone(result["return_pct"])
 
+    def test_backtest_robustness_flags_small_sample_concentration_and_decay(self):
+        from signal_engine import assess_backtest_robustness
+
+        trades = pd.DataFrame({
+            "Ticker": ["AAA"] * 8 + ["BBB", "CCC"],
+            "net_return_pct": [3.0, 2.0, 1.0, 1.0, -1.0, -2.0, -1.0, -1.0, 0.5, -0.5],
+            "exit_date": pd.date_range("2025-01-01", periods=10, freq="D"),
+        })
+        result = assess_backtest_robustness(trades, min_trades=12, min_tickers=4)
+        self.assertEqual(result["trade_count"], 10)
+        self.assertEqual(result["ticker_count"], 3)
+        self.assertFalse(result["sample_ok"])
+        self.assertFalse(result["breadth_ok"])
+        self.assertFalse(result["concentration_ok"])
+        self.assertTrue(result["degradation_warning"])
+        self.assertEqual(result["top_ticker"], "AAA")
+        self.assertGreater(result["top_ticker_trade_share_pct"], 70)
+
+    def test_backtest_robustness_reports_clean_broad_sample(self):
+        from signal_engine import assess_backtest_robustness
+
+        tickers = ["A", "B", "C", "D", "E"] * 8
+        trades = pd.DataFrame({
+            "Ticker": tickers,
+            "net_return_pct": [1.0] * 40,
+            "exit_date": pd.date_range("2025-01-01", periods=40, freq="D"),
+        })
+        result = assess_backtest_robustness(trades)
+        self.assertTrue(result["sample_ok"])
+        self.assertTrue(result["breadth_ok"])
+        self.assertTrue(result["concentration_ok"])
+        self.assertFalse(result["degradation_warning"])
+
+    def test_backtest_robustness_handles_empty_and_invalid_data(self):
+        from signal_engine import assess_backtest_robustness
+
+        self.assertEqual(assess_backtest_robustness(pd.DataFrame())["trade_count"], 0)
+        invalid = pd.DataFrame({"Ticker": ["A"], "net_return_pct": [-101.0]})
+        self.assertEqual(assess_backtest_robustness(invalid)["trade_count"], 0)
+
     def test_equal_weight_strategy_return_compounds_ticker_trades(self):
         from signal_engine import equal_weight_strategy_return
 
