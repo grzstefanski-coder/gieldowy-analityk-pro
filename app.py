@@ -1045,9 +1045,24 @@ with tab_ml:
         if forecasts_changed:
             save_forecasts(forecasts)
         ml_result = pd.DataFrame(ml_rows)
-        order = {"KUP": 0, "TRZYMAJ / CZEKAJ": 1, "SPRZEDAJ / UNIKAJ": 2, "BRAK DANYCH": 3}
-        ml_result["_sort"] = ml_result["Sygnał"].map(order).fillna(4)
-        ml_result = ml_result.sort_values(["_sort", "Prawdopodobieństwo wzrostu (%)"], ascending=[True, False], na_position="last").drop(columns="_sort")
+        # Ranking łączy siłę sygnału z jakością walidacji poza próbą.
+        ml_result["Jakość modelu (0-100)"] = (
+            100 * (
+                0.60 * pd.to_numeric(ml_result["Balanced accuracy (%)"], errors="coerce").div(100)
+                + 0.40 * (1 - pd.to_numeric(ml_result["Brier score"], errors="coerce"))
+            )
+        ).round(1)
+        signal_order = {
+            "KUP": 0, "TRZYMAJ / CZEKAJ": 1,
+            "SPRZEDAJ / UNIKAJ": 2, "OMIŃ / NISKA JAKOŚĆ": 3,
+            "BRAK DANYCH": 4,
+        }
+        ml_result["_sort"] = ml_result["Sygnał"].map(signal_order).fillna(5)
+        ml_result = ml_result.sort_values(
+            ["_sort", "Jakość modelu (0-100)", "Prawdopodobieństwo wzrostu (%)"],
+            ascending=[True, False, False], na_position="last"
+        ).drop(columns="_sort")
+        ml_result.insert(0, "Ranking", range(1, len(ml_result) + 1))
         st.session_state["ml_signal_results"] = ml_result
         st.session_state["ml_signal_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
     if "ml_signal_results" in st.session_state:
@@ -1055,10 +1070,13 @@ with tab_ml:
         st.caption(f"Ostatni trening i skan: {st.session_state.get('ml_signal_time', '—')}")
         st.dataframe(ml_result, use_container_width=True, hide_index=True)
         st.download_button("Pobierz sygnały ML CSV", data=ml_result.to_csv(index=False).encode("utf-8-sig"), file_name="sygnaly_ml_gieldowy_analityk.csv", mime="text/csv")
+        st.markdown("#### Ranking okazji")
+        st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. W obrębie grupy decyduje jakość modelu: 60% balanced accuracy i 40% (1 − Brier score). To ranking diagnostyczny, nie prognoza zysku.")
         st.markdown("#### Jak czytać sygnały")
         st.write("- **KUP**: prawdopodobieństwo dodatniego ruchu przekracza 62%.")
         st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")
         st.write("- **SPRZEDAJ / UNIKAJ**: prawdopodobieństwo dodatniego ruchu wynosi 38% lub mniej.")
+        st.write("- **OMIŃ / NISKA JAKOŚĆ**: walidacja poza próbą nie spełnia minimalnych progów jakości.")
         st.write("- **BRAK DANYCH**: za mało historii albo model nie może się wiarygodnie wytrenować.")
         st.caption("Agent prowadzi dziennik własnych prognoz. Po 10 sesjach automatycznie ocenia wynik; po zebraniu co najmniej 40 zamkniętych prognoz (min. 10 wzrostowych i 10 spadkowych) próbuje kalibracji Platta. Kalibrację wdraża tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. Trening i ocena odbywają się przy uruchomieniu skanera ML, nie w tle 24/7.")
     else:
