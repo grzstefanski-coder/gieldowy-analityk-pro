@@ -7,7 +7,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime
+from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -900,6 +900,43 @@ with tab_backtest:
             st.caption("Zestawienia łączą transakcje z różnych rynków i walut, więc służą do porównania zachowania strategii w reżimach, a nie do wyliczenia jednego portfela PLN. Małe próby transakcji mogą dawać niestabilne wyniki.")
         else:
             st.info("Brak danych benchmarków do analizy reżimów.")
+
+        st.markdown("#### Kontrola odporności strategii")
+        st.caption("Diagnostyka sprawdza wielkość próby, liczbę tickerów, koncentrację transakcji i zysków oraz zmianę średniego zwrotu między pierwszą i drugą połową chronologicznej próby. To ostrzeżenia, nie dowód przewagi statystycznej.")
+        robustness = assess_backtest_robustness(bt)
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("Transakcje", robustness["trade_count"], "OK" if robustness["sample_ok"] else "Za mało")
+        q2.metric("Liczba tickerów", robustness["ticker_count"], "OK" if robustness["breadth_ok"] else "Za mało")
+        q3.metric("Udział lidera w transakcjach",
+                  f'{robustness["top_ticker_trade_share_pct"]:.1f}%' if robustness["top_ticker_trade_share_pct"] is not None else "n/d")
+        q4.metric("Udział lidera w zyskach",
+                  f'{robustness["top_ticker_profit_share_pct"]:.1f}%' if robustness["top_ticker_profit_share_pct"] is not None else "n/d")
+        for warning in robustness["warnings"]:
+            if warning.startswith("Nie wykryto"):
+                st.success(warning)
+            else:
+                st.warning(warning)
+        if robustness["mean_change_pp"] is not None:
+            st.write(
+                f'Średni zwrot: pierwsza połowa **{robustness["first_half_mean_pct"]:+.2f}%**, '
+                f'druga połowa **{robustness["second_half_mean_pct"]:+.2f}%** '
+                f'({robustness["mean_change_pp"]:+.2f} p.p.).'
+            )
+        if not robustness["by_ticker"].empty:
+            st.markdown("**Wyniki według instrumentu**")
+            st.dataframe(robustness["by_ticker"].round(2), use_container_width=True, hide_index=True)
+
+        oos_robustness = assess_backtest_robustness(oos_trades)
+        st.markdown("**Kontrola późniejszego okresu OOS**")
+        o1, o2, o3 = st.columns(3)
+        o1.metric("Transakcje OOS", oos_robustness["trade_count"],
+                  "OK" if oos_robustness["sample_ok"] else "Za mało")
+        o2.metric("Tickery OOS", oos_robustness["ticker_count"],
+                  "OK" if oos_robustness["breadth_ok"] else "Za mało")
+        o3.metric("Koncentracja OOS",
+                  f'{oos_robustness["top_ticker_trade_share_pct"]:.1f}%' if oos_robustness["top_ticker_trade_share_pct"] is not None else "n/d")
+        for warning in oos_robustness["warnings"]:
+            st.warning("OOS: " + warning)
 
         st.markdown("#### Dziennik transakcji testowych")
         st.dataframe(bt[["Rynek", "Ticker", "signal_date", "entry_date", "exit_date", "entry_price", "exit_price", "gross_return_pct", "net_return_pct"]].round(3), use_container_width=True, hide_index=True)
