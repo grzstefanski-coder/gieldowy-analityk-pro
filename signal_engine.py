@@ -528,6 +528,48 @@ def analyze_trend_momentum(data: pd.DataFrame) -> dict:
     }
 
 
+
+def assess_breakout_risk_reward(breakout: dict, min_reward_risk: float = 1.5,
+                                max_stop_distance_pct: float = 8.0) -> dict:
+    """Validate reference entry/stop/target levels and calculate reward-to-risk."""
+    empty = {
+        "reward_risk_ratio": None, "stop_distance_pct": None,
+        "risk_reward_passed": False, "risk_reward_label": "BRAK POZIOMÓW",
+        "risk_reward_reason": "Brak kompletnych poziomów wejścia, stop loss lub celu.",
+    }
+    if not isinstance(breakout, dict):
+        return empty
+    try:
+        entry = float(breakout.get("entry_reference"))
+        stop = float(breakout.get("stop_reference"))
+        target = float(breakout.get("target_reference"))
+        minimum = float(min_reward_risk)
+        max_stop = float(max_stop_distance_pct)
+        if not all(np.isfinite(v) for v in (entry, stop, target, minimum, max_stop)):
+            raise ValueError
+        if entry <= 0 or stop <= 0 or target <= entry or stop >= entry or minimum <= 0 or max_stop <= 0:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return empty
+    risk = entry - stop
+    reward = target - entry
+    ratio = reward / risk
+    stop_pct = risk / entry * 100.0
+    passed = ratio >= minimum and stop_pct <= max_stop
+    if passed:
+        label, reason = "AKCEPTOWALNE R/R", "Potencjał celu spełnia minimalny stosunek zysku do ryzyka, a odległość stop loss mieści się w limicie."
+    elif ratio < minimum:
+        label, reason = "ODRZUĆ – ZA NISKIE R/R", f"R/R {ratio:.2f} jest poniżej wymaganego minimum {minimum:.2f}."
+    else:
+        label, reason = "ODRZUĆ – ZA SZEROKI STOP", f"Stop loss oddalony o {stop_pct:.2f}% przekracza limit {max_stop:.2f}%."
+    return {
+        "reward_risk_ratio": round(ratio, 3),
+        "stop_distance_pct": round(stop_pct, 3),
+        "risk_reward_passed": bool(passed),
+        "risk_reward_label": label, "risk_reward_reason": reason,
+    }
+
+
 def calibrate_probability(raw_probability: float, forecasts: list,
                           min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
     """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
