@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from notifications import (
     email_settings, send_email, reserve_instant_alert, reserve_daily_report,
@@ -35,7 +35,7 @@ class NotificationConfigurationTests(unittest.TestCase):
             "SMTP_USERNAME": "agent@example.com", "SMTP_PASSWORD": "secret",
             "REPORT_EMAIL": "owner@example.com",
         }
-        manager = Mock()
+        manager = MagicMock()
         server = manager.__enter__.return_value
         ok, reason = send_email("Subject", "Body", {})
         self.assertFalse(ok)
@@ -53,7 +53,7 @@ class NotificationConfigurationTests(unittest.TestCase):
             "SMTP_USERNAME": "agent@example.com", "SMTP_PASSWORD": "secret",
             "REPORT_EMAIL": "owner@example.com",
         }
-        manager = Mock()
+        manager = MagicMock()
         manager.__enter__.side_effect = OSError("network down")
         with patch("notifications.smtplib.SMTP", return_value=manager):
             ok, reason = send_email("Subject", "Body", env)
