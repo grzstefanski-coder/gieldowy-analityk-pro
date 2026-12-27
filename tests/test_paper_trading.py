@@ -1,0 +1,85 @@
+import unittest
+
+import pandas as pd
+
+from paper_trading import empty_paper_state, advance_paper_portfolio
+
+
+class ForwardPaperTradingTests(unittest.TestCase):
+    def _history(self, ticker="AAPL", sessions=20):
+        dates = pd.bdate_range("2026-01-05", periods=sessions, tz="UTC")
+        close = [100.0] * sessions
+        return pd.DataFrame({
+            "Date": dates, "Open": close, "High": [102.0] * sessions,
+            "Low": [98.0] * sessions, "Close": close,
+            "Volume": [10000] * sessions,
+        })
+
+    def _forecast(self, history, **updates):
+        item = {
+            "id": "forecast-1", "ticker": "AAPL", "market": "USA",
+            "source": "ML Agent", "status": "Oczekuje", "signal": "KUP",
+            "latest_signal": "KUP", "quality_gate_passed": True,
+            "probability_up": 0.75, "signal_date": history.iloc[14]["Date"].isoformat(),
+        }
+        item.update(updates)
+        return item
+
+    def test_opens_only_on_next_session_open_and_reserves_cash(self):
+        history = self._history()
+        state, events = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 1)
+        self.assertEqual(state["positions"][0]["entry_price"], 100.0)
+        self.assertEqual(state["positions"][0]["entry_date"], history.iloc[15]["Date"].isoformat())
+        self.assertLess(state["cash"], 2000.0)
+        self.assertTrue(any("otwarcie paper" in event for event in events))
+
+    def test_missing_fx_skips_instead_of_mixing_currencies(self):
+        history = self._history()
+        state, events = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {}, as_of=history.iloc[15]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        self.assertTrue(state["processed_forecast_ids"])
+        self.assertTrue(any("brak kursu" in event for event in events))
+
+    def test_stop_wins_when_stop_and_target_hit_same_daily_bar(self):
+        history = self._history()
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        # The next candle after entry touches both stop and target. Conservative rule: stop first.
+        history.loc[16, "Low"] = 90.0
+        history.loc[16, "High"] = 120.0
+        state, events = advance_paper_portfolio(
+            state, [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[16]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 0)
+        self.assertEqual(state["closed_trades"][-1]["exit_reason"], "STOP")
+
+    def test_rejects_bad_price_history(self):
+        history = self._history()
+        history.loc[5, "High"] = 50.0
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+
+    def test_never_opens_on_or_before_signal_session(self):
+        history = self._history()
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[14]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
