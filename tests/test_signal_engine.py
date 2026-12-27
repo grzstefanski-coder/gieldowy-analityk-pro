@@ -12,6 +12,7 @@ def sample_prices(rows=620, seed=7):
     close = 100 * np.cumprod(1 + returns)
     return pd.DataFrame({
         "Close": close,
+        "Open": np.r_[close[0], close[:-1]],
         "High": close * (1 + rng.uniform(0.002, 0.02, rows)),
         "Low": close * (1 - rng.uniform(0.002, 0.02, rows)),
         "Volume": rng.integers(100000, 500000, rows),
@@ -1199,4 +1200,121 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
         for value in (-1,101,float("nan"),"bad"):
             result = assess_backtest_robustness(trades,max_ticker_trade_share_pct=value)
             self.assertIn("Nieprawidłowe progi", result["warnings"][0])
+
+class CriticalHardeningRoundTwoTests(unittest.TestCase):
+    def test_quality_gate_rejects_out_of_range_thresholds(self):
+        self.assertFalse(passes_signal_quality_gate(0.8,0.1,0.2,min_balanced_accuracy=1.1))
+        self.assertFalse(passes_signal_quality_gate(0.8,0.1,0.2,max_brier_score=1.1))
+        self.assertFalse(passes_signal_quality_gate(0.8,0.1,0.2,max_brier_score=0))
+
+    def test_train_requires_valid_ohlc_but_allows_missing_volume(self):
+        data=sample_prices()
+        result=train_and_signal(data.drop(columns=["Volume"]))
+        self.assertNotEqual(result["reason"],"Model wymaga kompletnych danych OHLC; wolumen może być opcjonalny.")
+        bad=data.copy(); bad.loc[20,"High"]=bad.loc[20,"Close"]*0.5
+        self.assertIn("Nieprawidłowe dane OHLC",train_and_signal(bad)["reason"])
+
+    def test_train_rejects_close_only_history(self):
+        result=train_and_signal(pd.DataFrame({"Close":sample_prices()["Close"]}))
+        self.assertIn("kompletnych danych OHLC",result["reason"])
+
+    def test_calibration_handles_non_list_forecasts(self):
+        result=calibrate_probability(0.7,{"source":"ML Agent"})
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["samples"],0)
+
+    def test_breakout_risk_reward_rejects_boolean_levels(self):
+        from signal_engine import assess_breakout_risk_reward
+        result=assess_breakout_risk_reward({"entry_reference":True,"stop_reference":90,"target_reference":120})
+        self.assertFalse(result["risk_reward_passed"])
+
+    def test_liquidity_rejects_unknown_market(self):
+        from signal_engine import assess_liquidity_quality
+        data=pd.DataFrame({"High":[12.0]*20,"Low":[9.0]*20,"Close":[10.0]*20,"Volume":[1000]*20})
+        result=assess_liquidity_quality(data,market="UNKNOWN")
+        self.assertEqual(result["liquidity_label"],"BRAK DANYCH")
+
+    def test_liquidity_rejects_close_outside_daily_range(self):
+        from signal_engine import assess_liquidity_quality
+        data=pd.DataFrame({"High":[12.0]*20,"Low":[9.0]*20,"Close":[13.0]*20,"Volume":[1000]*20})
+        result=assess_liquidity_quality(data,market="USA")
+        self.assertIn("Niepoprawne",result["liquidity_reason"])
+
+    def test_backtest_rejects_non_dataframe(self):
+        from signal_engine import backtest_long_signals
+        self.assertTrue(backtest_long_signals({"Close":[1],"Open":[1]}).empty)
+
+    def test_backtest_rejects_invalid_ohlc_even_when_open_close_valid(self):
+        from signal_engine import backtest_long_signals
+        data=pd.DataFrame({"Open":[100.0]*60,"Close":[100.0]*60,"High":[90.0]*60,"Low":[95.0]*60})
+        self.assertTrue(backtest_long_signals(data).empty)
+
+    def test_portfolio_backtest_rejects_non_dataframe_trades(self):
+        from signal_engine import simulate_portfolio_backtest
+        result=simulate_portfolio_backtest([{"entry_date":"2026-01-01"}])
+        self.assertIn("Brak transakcji",result["reason"])
+
+    def test_portfolio_mtm_requires_price_history_for_every_ticker(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades=pd.DataFrame([
+            {"Ticker":"AAA","entry_date":"2026-01-02","exit_date":"2026-01-03","net_return_pct":1.0},
+            {"Ticker":"BBB","entry_date":"2026-01-02","exit_date":"2026-01-03","net_return_pct":2.0},
+        ])
+        prices={"AAA":pd.DataFrame({"Date":pd.to_datetime(["2026-01-02","2026-01-03"],utc=True),"Close":[10,11]})}
+        result=simulate_portfolio_backtest(trades,market_data=prices)
+        self.assertFalse(result["mark_to_market"])
+
+    def test_portfolio_ignores_price_series_with_duplicate_dates(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades=pd.DataFrame([{"Ticker":"AAA","entry_date":"2026-01-02","exit_date":"2026-01-03","net_return_pct":1.0}])
+        prices={"AAA":pd.DataFrame({"Date":pd.to_datetime(["2026-01-02","2026-01-02"],utc=True),"Close":[10,11]})}
+        result=simulate_portfolio_backtest(trades,market_data=prices)
+        self.assertFalse(result["mark_to_market"])
+
+    def test_portfolio_ignores_non_dataframe_price_series(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades=pd.DataFrame([{"Ticker":"AAA","entry_date":"2026-01-02","exit_date":"2026-01-03","net_return_pct":1.0}])
+        result=simulate_portfolio_backtest(trades,market_data={"AAA":{"Close":[10]}})
+        self.assertFalse(result["mark_to_market"])
+
+    def test_oos_split_rejects_signal_after_entry(self):
+        from signal_engine import chronological_backtest_split
+        dates=pd.date_range("2026-01-01",periods=6,freq="D")
+        trades=pd.DataFrame({"signal_date":dates+pd.Timedelta(days=2),
+                             "entry_date":dates+pd.Timedelta(days=1),
+                             "exit_date":dates+pd.Timedelta(days=3),"net_return_pct":[1.0]*6})
+        result=chronological_backtest_split(trades)
+        self.assertTrue(result["out_of_sample"].empty)
+        self.assertIn("daty sygnału",result["reason"])
+
+    def test_oos_split_requires_entry_and_exit_dates_together(self):
+        from signal_engine import chronological_backtest_split
+        trades=pd.DataFrame({"signal_date":pd.date_range("2026-01-01",periods=6,freq="D"),
+                             "entry_date":pd.date_range("2026-01-02",periods=6,freq="D"),
+                             "net_return_pct":[1.0]*6})
+        result=chronological_backtest_split(trades)
+        self.assertTrue(result["out_of_sample"].empty)
+        self.assertIn("występować razem",result["reason"])
+
+    def test_robustness_ignores_missing_tickers(self):
+        from signal_engine import assess_backtest_robustness
+        result=assess_backtest_robustness(pd.DataFrame({"Ticker":[None],"net_return_pct":[1.0]}))
+        self.assertEqual(result["ticker_count"],0)
+
+    def test_equal_weight_rejects_missing_ticker(self):
+        from signal_engine import equal_weight_strategy_return
+        result=equal_weight_strategy_return(pd.DataFrame({"Ticker":[None],"net_return_pct":[1.0]}))
+        self.assertIsNone(result["return_pct"])
+
+    def test_equal_weight_orders_sequential_trades_by_exit_date(self):
+        from signal_engine import equal_weight_strategy_return
+        trades=pd.DataFrame({"Ticker":["AAA","AAA"],"net_return_pct":[10.0,-10.0],
+                             "exit_date":pd.to_datetime(["2026-01-03","2026-01-02"])})
+        result=equal_weight_strategy_return(trades)
+        self.assertAlmostEqual(result["return_pct"],-1.0)
+
+    def test_validate_market_data_rejects_non_dataframe(self):
+        from signal_engine import validate_market_data
+        result=validate_market_data([{"Open":1}])
+        self.assertFalse(result["valid"])
 
