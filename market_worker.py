@@ -1,0 +1,219 @@
+"""Scheduled market scanner for Gieldowy Analityk PRO.
+
+Runs independently of Streamlit. Requires SUPABASE_URL and SUPABASE_SECRET_KEY
+in the process environment. It only records paper forecasts; it never places orders.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from datetime import datetime, time, timezone
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import requests
+import yfinance as yf
+
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability
+
+HORIZON = 10
+UNIVERSE = {
+    "GPW": {"tz": "Europe/Warsaw", "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"]},
+    "USA": {"tz": "America/New_York", "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA"]},
+    "Europa": {"tz": "Europe/Berlin", "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA"]},
+    "Japonia": {"tz": "Asia/Tokyo", "symbols": ["8031.T", "8058.T", "7203.T", "6758.T"]},
+}
+
+
+def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
+    """Approximate regular cash-session hours; exchange holidays are not yet calendar-aware."""
+    cfg = UNIVERSE[market]
+    local = (now_utc or datetime.now(timezone.utc)).astimezone(ZoneInfo(cfg["tz"]))
+    if local.weekday() >= 5:
+        return False
+    current = local.time().replace(tzinfo=None)
+    if market == "USA":
+        return time(9, 30) <= current < time(16, 0)
+    if market == "Japonia":
+        return time(9, 0) <= current < time(15, 0) and not (time(11, 30) <= current < time(12, 30))
+    return time(9, 0) <= current < time(17, 30)
+
+
+def supabase_config() -> tuple[str, str]:
+    url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    key = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
+    if not url or not key:
+        raise RuntimeError("Brak SUPABASE_URL lub SUPABASE_SECRET_KEY w GitHub Actions Secrets.")
+    for suffix in ("/rest/v1/app_state", "/rest/v1"):
+        if url.lower().endswith(suffix):
+            url = url[:-len(suffix)].rstrip("/")
+            break
+    return url, key
+
+
+def supabase_headers(key: str) -> dict:
+    return {"apikey": key, "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json", "Prefer": "return=minimal"}
+
+
+def load_forecasts(url: str, key: str) -> list[dict]:
+    response = requests.get(
+        f"{url}/rest/v1/app_state",
+        params={"id": "eq.1", "select": "forecasts"},
+        headers=supabase_headers(key), timeout=25,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    if not rows:
+        raise RuntimeError("Brak rekordu app_state w Supabase. Najpierw otwórz aplikację i sprawdź połączenie z bazą.")
+    forecasts = rows[0].get("forecasts") or []
+    if not isinstance(forecasts, list):
+        raise RuntimeError("Pole forecasts w Supabase nie jest listą.")
+    return forecasts
+
+
+def save_forecasts(url: str, key: str, forecasts: list[dict]) -> None:
+    # PATCH only the forecast column to avoid overwriting the paper portfolio.
+    response = requests.patch(
+        f"{url}/rest/v1/app_state",
+        params={"id": "eq.1"},
+        headers={**supabase_headers(key), "Prefer": "return=minimal"},
+        json={"forecasts": forecasts, "updated_at": datetime.now(timezone.utc).isoformat()},
+        timeout=25,
+    )
+    response.raise_for_status()
+
+
+def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+    data = raw
+    if isinstance(data.columns, pd.MultiIndex):
+        if symbol in data.columns.get_level_values(0):
+            data = data[symbol]
+        elif symbol in data.columns.get_level_values(-1):
+            data = data.xs(symbol, axis=1, level=-1)
+        else:
+            return pd.DataFrame()
+    data = data.copy()
+    data.columns = [str(c).title() for c in data.columns]
+    data = data.rename_axis("Date").reset_index()
+    if "Date" not in data:
+        return pd.DataFrame()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+    data = data.dropna(subset=["Date", "Close"]).sort_values("Date")
+    return data.reset_index(drop=True)
+
+
+def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> bool:
+    changed = False
+    if len(hist) < HORIZON + 1:
+        return changed
+    latest_date = pd.Timestamp(hist.iloc[-1]["Date"])
+    for item in forecasts:
+        if (item.get("source") != "ML Agent" or item.get("ticker") != symbol
+                or item.get("status", "Oczekuje") != "Oczekuje"):
+            continue
+        try:
+            created = pd.Timestamp(item["created"])
+            if created.tzinfo is None:
+                created = created.tz_localize("UTC")
+            if (latest_date - created).days < 8:
+                continue
+            entry = float(item["entry_price"])
+            created_day = created.date()
+            later = hist[pd.to_datetime(hist["Date"], utc=True).dt.date > created_day]
+            if len(later) < HORIZON:
+                continue
+            exit_price = float(later.iloc[HORIZON - 1]["Close"])
+            if entry <= 0 or exit_price <= 0:
+                continue
+            pct = (exit_price / entry - 1) * 100
+            item["result_pct"] = round(pct, 3)
+            item["exit_price"] = exit_price
+            item["ml_target"] = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
+            predicted = 1 if float(item.get("probability_up", 0.5)) >= 0.5 else 0
+            item["status"] = "Trafna" if item["ml_target"] == predicted else "Nietrafna"
+            item["evaluated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            changed = True
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+    return changed
+
+
+def run() -> int:
+    url, key = supabase_config()
+    active = [market for market in UNIVERSE if market_is_open(market)]
+    if not active:
+        print("Brak otwartej sesji w obsługiwanych rynkach; skan pominięty.")
+        return 0
+    forecasts = load_forecasts(url, key)
+    added = evaluated = errors = 0
+    today = datetime.now(timezone.utc).date().isoformat()
+    for market in active:
+        for symbol in UNIVERSE[market]["symbols"]:
+            try:
+                raw = yf.download(symbol, period="3y", interval="1d", auto_adjust=True,
+                                  progress=False, threads=False)
+                hist = normalize_history(raw, symbol)
+                if hist.empty:
+                    print(f"{market} {symbol}: brak danych")
+                    errors += 1
+                    continue
+                if evaluate_matured(forecasts, symbol, hist):
+                    evaluated += 1
+                duplicate = any(
+                    x.get("source") == "ML Agent" and x.get("ticker") == symbol
+                    and str(x.get("created", ""))[:10] == today
+                    and int(x.get("horizon", 0)) == HORIZON
+                    for x in forecasts
+                )
+                if duplicate:
+                    continue
+                result = train_and_signal(hist, horizon=HORIZON)
+                raw_probability = result.get("probability_up")
+                if raw_probability is None:
+                    print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
+                    continue
+                calibration = calibrate_probability(raw_probability, forecasts)
+                probability = calibration.get("probability")
+                if probability is None:
+                    probability = raw_probability
+                if not result.get("quality_gate_passed", False):
+                    signal = "OMIŃ / NISKA JAKOŚĆ"
+                elif probability >= 0.62:
+                    signal = "KUP"
+                elif probability <= 0.38:
+                    signal = "SPRZEDAJ / UNIKAJ"
+                else:
+                    signal = "TRZYMAJ / CZEKAJ"
+                forecasts.append({
+                    "id": datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f") + symbol,
+                    "ticker": symbol, "market": market, "source": "ML Agent",
+                    "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
+                    "horizon": HORIZON, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "entry_price": float(hist.iloc[-1]["Close"]),
+                    "raw_probability": float(raw_probability), "probability_up": float(probability),
+                    "ml_target": None, "signal": signal, "status": "Oczekuje",
+                    "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
+                    "validation_brier": result.get("validation_brier"),
+                    "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
+                    "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Dane dzienne Yahoo Finance.",
+                })
+                added += 1
+                print(f"{market} {symbol}: {signal} ({probability:.1%})")
+            except Exception as exc:
+                errors += 1
+                print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
+    if added or evaluated:
+        save_forecasts(url, key, forecasts)
+    print(f"Podsumowanie: nowe prognozy={added}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active)}")
+    return 1 if errors and not (added or evaluated) else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run())
+    except Exception as exc:
+        print(f"FATAL: {type(exc).__name__}: {exc}")
+        sys.exit(1)
