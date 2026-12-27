@@ -24,6 +24,50 @@ MARKET_UNIVERSE = {
     "Japonia": ["8031.T", "8058.T", "7203.T", "6758.T"],
 }
 
+@st.cache_data(ttl=300, show_spinner=False)
+def load_catalog_quotes(tickers: tuple[str, ...], period_sessions: int = 1) -> pd.DataFrame:
+    """Fetch batched daily prices and calculate latest price movement for catalog rows."""
+    symbols = [str(t).strip().upper() for t in tickers if str(t).strip()]
+    columns = ["Ticker", "Ostatni kurs", "Zmiana %", "Kierunek", "Data notowania"]
+    if not symbols:
+        return pd.DataFrame(columns=columns)
+    raw = yf.download(
+        tickers=symbols, period="3mo", interval="1d", auto_adjust=True,
+        group_by="ticker", progress=False, threads=True
+    )
+    rows = []
+    for symbol in symbols:
+        try:
+            if isinstance(raw.columns, pd.MultiIndex):
+                if symbol not in raw.columns.get_level_values(0):
+                    continue
+                prices = raw[symbol]
+            else:
+                prices = raw
+            if "Close" not in prices:
+                continue
+            close = pd.to_numeric(prices["Close"], errors="coerce").dropna()
+            if len(close) < 2:
+                continue
+            last_price = float(close.iloc[-1])
+            base_index = max(0, len(close) - 1 - int(period_sessions))
+            base_price = float(close.iloc[base_index])
+            if base_price <= 0:
+                continue
+            change_pct = (last_price / base_price - 1.0) * 100.0
+            direction = "🟢 WZROST" if change_pct > 0.0001 else ("🔴 SPADEK" if change_pct < -0.0001 else "⚪ BEZ ZMIAN")
+            rows.append({
+                "Ticker": symbol,
+                "Ostatni kurs": last_price,
+                "Zmiana %": change_pct,
+                "Kierunek": direction,
+                "Data notowania": str(close.index[-1].date()) if hasattr(close.index[-1], "date") else str(close.index[-1]),
+            })
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+    return pd.DataFrame(rows, columns=columns)
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def load_history(ticker: str, period: str = "2y") -> pd.DataFrame:
     data = yf.download(ticker, period=period, interval="1d", auto_adjust=True, progress=False)
@@ -1356,7 +1400,30 @@ with tab_catalog:
         if results.empty:
             st.warning("Brak wyników. Spróbuj krótszej nazwy, innej pisowni albo symbolu giełdowego.")
         else:
-            st.dataframe(results, width="stretch", hide_index=True)
+            period_label = st.selectbox(
+                "Pokaż zmianę kursu",
+                ["Dzisiaj / ostatnia sesja", "Ostatnie 5 sesji", "Ostatni miesiąc"],
+                key="catalog_change_period",
+            )
+            period_sessions = {
+                "Dzisiaj / ostatnia sesja": 1,
+                "Ostatnie 5 sesji": 5,
+                "Ostatni miesiąc": 21,
+            }[period_label]
+            if st.button("Odśwież notowania", key="refresh_catalog_quotes"):
+                load_catalog_quotes.clear()
+            tickers = tuple(results["Ticker"].astype(str).tolist())
+            with st.spinner("Pobieram najnowsze dostępne notowania..."):
+                quote_table = load_catalog_quotes(tickers, period_sessions)
+            if quote_table.empty:
+                st.warning("Nie udało się pobrać notowań dla znalezionych instrumentów. Spróbuj odświeżyć później.")
+            else:
+                display = results.merge(quote_table, on="Ticker", how="left")
+                display["Zmiana %"] = display["Zmiana %"].map(
+                    lambda value: f"{value:+.2f}%" if pd.notna(value) else "n/d"
+                )
+                st.dataframe(display, width="stretch", hide_index=True)
+                st.caption("Zielony/czerwony kierunek pokazuje zmianę względem poprzedniej sesji, 5 sesji lub ok. 21 sesji. Dane zależą od dostępności Yahoo Finance; nie są notowaniem giełdowym tick-by-tick.")
             selected_symbol = st.selectbox("Wybierz instrument", results["Ticker"].astype(str).tolist())
             left, right = st.columns(2)
             if left.button("Otwórz w analizie spółki"):
