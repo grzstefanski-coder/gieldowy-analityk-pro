@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog
-from market_worker import evaluate_matured
+from market_worker import evaluate_matured, has_forecast_for_session
 from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_oos_probabilities, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance, assess_strategy_deterioration
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
@@ -1360,12 +1360,9 @@ with tab_ml:
                         signal = "TRZYMAJ / CZEKAJ"
 
                     # Każda predykcja modelu trafia do trwałego dziennika; bez duplikatów dziennych.
-                    today = pd.Timestamp.now().date().isoformat()
-                    duplicate = any(
-                        x.get("source") == "ML Agent" and x.get("ticker") == symbol
-                        and str(x.get("created", ""))[:10] == today
-                        and int(x.get("horizon", 0)) == 10
-                        for x in forecasts
+                    latest_session = pd.Timestamp(hist.iloc[-1]["Date"]).date()
+                    duplicate = has_forecast_for_session(
+                        forecasts, symbol, latest_session, 10
                     )
                     if not duplicate:
                         forecasts.append({
