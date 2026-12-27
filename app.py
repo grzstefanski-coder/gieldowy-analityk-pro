@@ -1079,6 +1079,9 @@ with tab_forecasts:
                 "Wejście ref.": breakout.get("entry_reference"),
                 "Stop ref.": breakout.get("stop_reference"),
                 "Cel ref.": breakout.get("target_reference"),
+                "R/R": breakout.get("reward_risk_ratio"),
+                "Odległość stop (%)": breakout.get("stop_distance_pct"),
+                "Filtr R/R": breakout.get("risk_reward_label", ""),
                 "Ostatni skan": item.get("last_scanned", item.get("created", "")),
             })
         if breakout_rows:
