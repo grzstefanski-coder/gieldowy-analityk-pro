@@ -878,6 +878,10 @@ class TrendMomentumTests(unittest.TestCase):
             close = np.linspace(130.0, 50.0, rows) - np.sin(np.arange(rows) / 4.0) * 4.0
         else:
             close = 100.0 + np.sin(np.arange(rows) / 5.0)
+        if trend == "up":
+            # Keep the long-term bullish structure while avoiding an artificially
+            # overbought final 14-session run in the test fixture.
+            close[-14:] = close[-14:] + np.tile([2.0, -2.0], 7)
         return pd.DataFrame({
             "Close": close, "High": close * 1.01, "Low": close * 0.99,
         })
