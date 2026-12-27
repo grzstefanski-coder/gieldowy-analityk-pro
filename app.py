@@ -10,7 +10,7 @@ import streamlit as st
 import yfinance as yf
 from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog
 from market_worker import evaluate_matured
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance, assess_strategy_deterioration
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_oos_probabilities, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance, assess_strategy_deterioration
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -677,6 +677,7 @@ with tab_backtest:
         all_returns = []
         backtest_market_data = {}
         horizon_comparison_data = {}
+        ml_oos_returns = []
         data_quality_issues = []
         rejected_data = 0
         progress = st.progress(0, text="Przygotowuję test...")
@@ -691,6 +692,15 @@ with tab_backtest:
                     continue
                 horizon_comparison_data[symbol] = hist.copy()
                 backtest_market_data[symbol] = hist[["Date", "Close"]].copy() if "Date" in hist.columns else hist.reset_index()[["Date", "Close"]].copy()
+                ml_result = train_and_signal(hist, horizon=int(horizon))
+                ml_trades = backtest_oos_probabilities(
+                    hist, ml_result.get("oos_predictions", []), horizon=int(horizon),
+                    entry_threshold=0.62, round_trip_cost_pct=float(round_trip_cost)
+                )
+                if not ml_trades.empty:
+                    ml_trades["Rynek"] = market
+                    ml_trades["Ticker"] = symbol
+                    ml_oos_returns.append(ml_trades)
                 trades = backtest_long_signals(hist, horizon=int(horizon), round_trip_cost_pct=float(round_trip_cost))
                 if not trades.empty:
                     trades["Rynek"] = market
@@ -709,6 +719,9 @@ with tab_backtest:
         if all_returns:
             bt = pd.concat(all_returns, ignore_index=True)
             st.session_state["backtest_results"] = bt
+            st.session_state["backtest_ml_oos_results"] = (
+                pd.concat(ml_oos_returns, ignore_index=True) if ml_oos_returns else pd.DataFrame()
+            )
             st.session_state["backtest_market_data"] = backtest_market_data
             st.session_state["backtest_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
             st.session_state["backtest_horizon"] = int(horizon)
@@ -723,6 +736,23 @@ with tab_backtest:
         bt = st.session_state["backtest_results"]
         h = st.session_state.get("backtest_horizon", horizon)
         comparison_table = st.session_state.get("backtest_horizon_comparison", pd.DataFrame())
+        st.markdown("#### Odrębny backtest modelu ML — predykcje OOS")
+        ml_oos = st.session_state.get("backtest_ml_oos_results", pd.DataFrame())
+        if not ml_oos.empty:
+            ml_mean = float(ml_oos["net_return_pct"].mean())
+            ml_win = float((ml_oos["net_return_pct"] > 0).mean() * 100)
+            ml_losses = abs(float(ml_oos.loc[ml_oos["net_return_pct"] < 0, "net_return_pct"].sum()))
+            ml_gains = float(ml_oos.loc[ml_oos["net_return_pct"] > 0, "net_return_pct"].sum())
+            ml_pf = ml_gains / ml_losses if ml_losses > 0 else None
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Transakcje ML OOS", len(ml_oos))
+            m2.metric("Średni zwrot netto", f"{ml_mean:+.2f}%")
+            m3.metric("Zyskowne transakcje", f"{ml_win:.1f}%")
+            m4.metric("Profit factor", f"{ml_pf:.2f}" if ml_pf is not None else "n/d")
+            st.dataframe(ml_oos.round(3), width="stretch", hide_index=True)
+            st.caption("Model OOS: predykcje z purged expanding-window, wejście na następnym Open, wyjście po wybranym horyzoncie. Koszt rundy taki sam jak w teście technicznym. To oddzielny wynik od reguły SMA/RSI.")
+        else:
+            st.info("Brak sygnałów ML OOS spełniających próg 62% w dostępnej próbie.")
         st.markdown("#### Porównanie horyzontów: 5 / 10 / 20 sesji")
         if not comparison_table.empty:
             st.dataframe(comparison_table.round(2), width="stretch", hide_index=True)
