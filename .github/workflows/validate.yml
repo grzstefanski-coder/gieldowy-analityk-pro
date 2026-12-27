@@ -1,5 +1,9 @@
 name: Validate app
 
+# CI only installs dependencies and runs tests; it does not need write access.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
