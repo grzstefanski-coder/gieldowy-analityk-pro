@@ -534,6 +534,15 @@ def analyze_trend_momentum(data: pd.DataFrame) -> dict:
 
 
 
+def apply_trend_buy_filter(signal: str, trend: dict) -> str:
+    """Block fresh long entries unless the long-term trend filter is confirmed."""
+    if signal != "KUP":
+        return signal
+    if not isinstance(trend, dict) or not bool(trend.get("trend_buy_filter", False)):
+        return "OMIŃ / FILTR TRENDU"
+    return signal
+
+
 def assess_breakout_risk_reward(breakout: dict, min_reward_risk: float = 1.5,
                                 max_stop_distance_pct: float = 8.0) -> dict:
     """Validate reference entry/stop/target levels and calculate reward-to-risk."""
