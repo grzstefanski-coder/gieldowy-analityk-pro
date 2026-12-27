@@ -267,7 +267,9 @@ def backtest_oos_probabilities(data: pd.DataFrame, predictions,
     try:
         holding = int(horizon)
         threshold, cost = float(entry_threshold), float(round_trip_cost_pct)
-        if (isinstance(horizon, bool) or float(horizon) != holding or holding < 1
+        if (isinstance(horizon, bool) or isinstance(entry_threshold, bool)
+                or isinstance(round_trip_cost_pct, bool)
+                or float(horizon) != holding or holding < 1
                 or not np.isfinite(threshold) or not 0.5 < threshold <= 1
                 or not np.isfinite(cost) or not 0 <= cost < 100):
             raise ValueError
