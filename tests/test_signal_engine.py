@@ -1140,7 +1140,7 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
     def test_rejects_malformed_signal_entry_and_exit_dates(self):
         from signal_engine import chronological_backtest_split
         trades = pd.DataFrame({
-            "signal_date": pd.date_range("2026-01-01", periods=6, freq="D"),
+            "signal_date": pd.Series(pd.date_range("2026-01-01", periods=6, freq="D"), dtype="object"),
             "entry_date": pd.date_range("2026-01-02", periods=6, freq="D"),
             "exit_date": pd.date_range("2026-01-04", periods=6, freq="D"),
             "net_return_pct": [1.0] * 6,
