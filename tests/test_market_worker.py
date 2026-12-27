@@ -471,3 +471,30 @@ class SupabaseOptimisticConcurrencyTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 save_forecasts("https://example.supabase.co", "secret", [],
                                expected_updated_at="2026-12-27T10:00:00+00:00")
+
+
+class SupabaseStateRevisionValidationTests(unittest.TestCase):
+    def test_worker_refuses_to_save_without_expected_revision(self):
+        from market_worker import save_forecasts
+        with self.assertRaises(RuntimeError):
+            save_forecasts("https://example.supabase.co", "secret", [], None)
+
+    def test_worker_state_loader_rejects_non_list_response(self):
+        from unittest.mock import Mock, patch
+        from market_worker import load_forecast_state
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"forecasts": []}
+        with patch("market_worker.requests.get", return_value=response):
+            with self.assertRaises(RuntimeError):
+                load_forecast_state("https://example.supabase.co", "secret")
+
+    def test_worker_state_loader_requires_revision(self):
+        from unittest.mock import Mock, patch
+        from market_worker import load_forecast_state
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = [{"forecasts": []}]
+        with patch("market_worker.requests.get", return_value=response):
+            with self.assertRaises(RuntimeError):
+                load_forecast_state("https://example.supabase.co", "secret")
