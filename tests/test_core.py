@@ -40,6 +40,7 @@ risk_snapshot = load_pure_function("risk_snapshot")
 learning_profile = load_pure_function("learning_profile")
 wilson_lower_bound = load_pure_function("wilson_lower_bound")
 holdings_from_trades = load_pure_function("holdings_from_trades")
+quote_currency_for_ticker = load_pure_function("quote_currency_for_ticker")
 
 
 class TechnicalAnalysisTests(unittest.TestCase):
@@ -132,6 +133,28 @@ class PortfolioAndLearningTests(unittest.TestCase):
             + [{"ticker": "PKN.WA", "status": "Nietrafna"}] * 8
         )
         self.assertEqual(learning_profile(forecasts, "PKN.WA")["adjustment"], 0)
+
+
+class CurrencyMappingTests(unittest.TestCase):
+    def test_supported_market_tickers_map_to_expected_quote_currency(self):
+        cases = {
+            "PKN.WA": "PLN",
+            "AAPL": "USD",
+            "8031.T": "JPY",
+            "SAP.DE": "EUR",
+            "ASML.AS": "EUR",
+            "MC.PA": "EUR",
+            "HSBA.L": "GBP",
+            "NESN.SW": "CHF",
+        }
+        for ticker, expected in cases.items():
+            with self.subTest(ticker=ticker):
+                self.assertEqual(quote_currency_for_ticker(ticker), expected)
+
+    def test_unknown_or_empty_ticker_does_not_guess_currency(self):
+        for ticker in ("UNKNOWN.XY", "", None):
+            with self.subTest(ticker=ticker):
+                self.assertIsNone(quote_currency_for_ticker(ticker))
 
 
 class ApplicationStructureTests(unittest.TestCase):
