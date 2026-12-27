@@ -751,6 +751,19 @@ with tab_backtest:
             m4.metric("Profit factor", f"{ml_pf:.2f}" if ml_pf is not None else "n/d")
             st.dataframe(ml_oos.round(3), width="stretch", hide_index=True)
             st.caption("Model OOS: predykcje z purged expanding-window, wejście na następnym Open, wyjście po wybranym horyzoncie. Koszt rundy taki sam jak w teście technicznym. To oddzielny wynik od reguły SMA/RSI.")
+            ml_portfolio = simulate_portfolio_backtest(
+                ml_oos, starting_cash=2000.0, max_positions=5,
+                max_allocation_pct=20.0,
+                market_data=st.session_state.get("backtest_market_data", {}),
+                max_market_exposure_pct=40.0, max_drawdown_stop_pct=15.0,
+            )
+            st.markdown("##### Symulacja kapitału dla sygnałów ML OOS")
+            q1, q2, q3, q4 = st.columns(4)
+            q1.metric("Kapitał końcowy", f"{ml_portfolio['ending_equity']:.2f} zł")
+            q2.metric("Zwrot portfela", f"{ml_portfolio['total_return_pct']:+.2f}%")
+            q3.metric("Maks. obsunięcie", f"{ml_portfolio['max_drawdown_pct']:.2f}%")
+            q4.metric("Wykonane / odrzucone", f"{ml_portfolio['executed']} / {ml_portfolio['rejected']}")
+            st.caption("Modelowy kapitał 2 000 zł, maks. 5 pozycji po 20%, limit 40% na rynek i blokada nowych wejść po obsunięciu 15%. To symulacja historyczna, nie rachunek maklerski.")
         else:
             st.info("Brak sygnałów ML OOS spełniających próg 62% w dostępnej próbie.")
         st.markdown("#### Porównanie horyzontów: 5 / 10 / 20 sesji")
