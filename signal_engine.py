@@ -1151,7 +1151,7 @@ def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0
         if (d["_entry_check"].isna().any() or d["_exit_check"].isna().any()
                 or (d["_exit_check"] < d["_entry_check"]).any()
                 or (d["_date"] > d["_entry_check"]).any()):
-            return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty wejścia lub wyjścia albo sygnału."}
+            return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty wejścia lub wyjścia; daty sygnału muszą poprzedzać wejście."}
         d = d.drop(columns=["_entry_check", "_exit_check"])
     if "net_return_pct" in d.columns:
         returns = pd.to_numeric(d["net_return_pct"], errors="coerce")
