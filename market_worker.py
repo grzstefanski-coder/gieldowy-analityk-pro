@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate
 
 HORIZON = 10
 UNIVERSE = {
@@ -186,6 +186,12 @@ def run() -> int:
                     signal = "SPRZEDAJ / UNIKAJ"
                 else:
                     signal = "TRZYMAJ / CZEKAJ"
+                breakout_rank = score_breakout_candidate(
+                    breakout, probability,
+                    bool(result.get("quality_gate_passed", False)),
+                    result.get("validation_balanced_accuracy"),
+                )
+                breakout.update(breakout_rank)
                 if existing:
                     # Keep the first entry/probability for honest scoring; refresh the live signal separately.
                     existing["latest_probability_up"] = float(probability)
@@ -213,7 +219,7 @@ def run() -> int:
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
                     })
                     added += 1
-                print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
+                print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | ranking={breakout.get('breakout_rank_score', 0)} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
