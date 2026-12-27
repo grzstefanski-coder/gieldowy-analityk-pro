@@ -71,6 +71,32 @@ def has_current_session_bar(hist: pd.DataFrame, market: str,
         return False
 
 
+def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
+    """Return true only in the first hour after the regular daily close.
+
+    The scanner uses daily candles, so new signals are generated after the
+    exchange closes and the completed session bar is available.
+    """
+    cfg = UNIVERSE.get(market)
+    if cfg is None:
+        return False
+    instant = now_utc or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    local = instant.astimezone(ZoneInfo(cfg["tz"]))
+    if local.weekday() >= 5:
+        return False
+    current = local.time().replace(tzinfo=None)
+    close_times = {
+        "USA": (time(16, 0), time(17, 0)),
+        "Japonia": (time(15, 30), time(16, 30)),
+        "GPW": (time(17, 5), time(18, 5)),
+        "Europa": (time(17, 30), time(18, 30)),
+    }
+    window = close_times.get(market)
+    return bool(window and window[0] <= current < window[1])
+
+
 def supabase_config() -> tuple[str, str]:
     url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     key = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
@@ -384,7 +410,7 @@ def run() -> int:
     stored_state = load_forecast_state(url, key)
     forecasts = stored_state["forecasts"]
     expected_updated_at = stored_state.get("updated_at")
-    active = [market for market in UNIVERSE if market_is_open(market)]
+    active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New signals are generated only while the corresponding exchange is open.
