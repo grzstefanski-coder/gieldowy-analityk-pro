@@ -1164,3 +1164,39 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
         result = chronological_backtest_split(trades)
         self.assertTrue(result["out_of_sample"].empty)
         self.assertIn("zwroty netto", result["reason"])
+
+    def test_portfolio_backtest_rejects_boolean_numeric_limits(self):
+        from signal_engine import simulate_portfolio_backtest
+        result = simulate_portfolio_backtest(pd.DataFrame(), starting_cash=True)
+        self.assertIn("Nieprawidłowe parametry", result["reason"])
+
+    def test_portfolio_backtest_ignores_non_dataframe_market_data(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame([{"Ticker":"AAA","entry_date":"2026-01-02",
+                                "exit_date":"2026-01-03","net_return_pct":1.0}])
+        result = simulate_portfolio_backtest(trades, market_data={"AAA":{"Close":[1]}})
+        self.assertFalse(result["mark_to_market"])
+
+    def test_portfolio_backtest_rejects_missing_ticker_when_ticker_column_exists(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame([{"Ticker":None,"entry_date":"2026-01-02",
+                                "exit_date":"2026-01-03","net_return_pct":1.0}])
+        result = simulate_portfolio_backtest(trades)
+        self.assertEqual(result["executed"], 0)
+        self.assertEqual(result["rejected"], 1)
+
+    def test_robustness_rejects_invalid_minimum_sample_thresholds(self):
+        from signal_engine import assess_backtest_robustness
+        trades = pd.DataFrame({"Ticker":["AAA"],"net_return_pct":[1.0]})
+        for value in (0,-1,1.5,True,"bad"):
+            result = assess_backtest_robustness(trades,min_trades=value)
+            self.assertFalse(result["sample_ok"])
+            self.assertIn("Nieprawidłowe progi", result["warnings"][0])
+
+    def test_robustness_rejects_invalid_concentration_limits(self):
+        from signal_engine import assess_backtest_robustness
+        trades = pd.DataFrame({"Ticker":["AAA"],"net_return_pct":[1.0]})
+        for value in (-1,101,float("nan"),"bad"):
+            result = assess_backtest_robustness(trades,max_ticker_trade_share_pct=value)
+            self.assertIn("Nieprawidłowe progi", result["warnings"][0])
+
