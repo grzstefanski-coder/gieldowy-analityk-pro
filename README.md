@@ -163,3 +163,8 @@ Skaner analizuje także kontekst ostatnich sesji. Jeśli po wybiciu z wolumenem 
 ## Trend i momentum w rankingu wybić
 
 Skaner ocenia trend na podstawie relacji kursu do SMA200, układu SMA20/SMA50/SMA200 oraz nachylenia SMA50 w 20 sesjach. Momentum to zmiana kursu w 20 sesjach; RSI14 pomaga wykrywać krótkoterminowe przegrzanie. Kurs uznawany jest za rozciągnięty, gdy znajduje się ponad SMA20 o więcej niż 2,5 ATR lub RSI14 wynosi co najmniej 78. Ranking setupu jest mnożony przez 1,00 dla trendu wzrostowego, 0,90 dla mieszanego/bocznego i 0,75 dla spadkowego; rozciągnięcie dodatkowo mnoży wynik przez 0,70. To obniża priorytet, ale nie jest automatycznym zakazem ani prognozą zwrotu.
+
+
+## Filtr relacji zysku do ryzyka (R/R)
+
+Dla setupów z kompletnymi poziomami wejścia, stop loss i celu skaner oblicza R/R oraz odległość stop loss w procentach. Domyślne kryteria: R/R co najmniej 1,5 oraz stop nie dalej niż 8% od wejścia. Setup niespełniający kryteriów otrzymuje 50% redukcję punktacji i etykietę „ODRZUĆ – RYZYKO”; brak poprawnych poziomów nie jest uznawany za akceptowalny. Wartości są poziomami referencyjnymi w walucie notowania i nie uwzględniają automatycznie luk cenowych, poślizgu ani prowizji. Nie są zleceniami.
