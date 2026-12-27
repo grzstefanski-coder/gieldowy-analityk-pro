@@ -1061,7 +1061,7 @@ with tab_fundamentals:
                 b.metric("Poziom ochronny (2×ATR)", f"{risk['Stop']:.2f}", f"-{risk['Ryzyko %']:.1f}%")
                 d.metric("Cel orientacyjny (3×ATR)", f"{risk['Cel']:.2f}", f"+{risk['Potencjał %']:.1f}%")
                 e.metric("Jednostki przy ryzyku 1% kapitału", f"{risk['Wielkość pozycji']:.3f}")
-                st.caption("Model poglądowy: wielkość pozycji zakłada ryzyko 1% z 2 200 zł i przeliczenie w walucie notowania jest pominięte. ATR nie gwarantuje wykonania stop-loss.")
+                st.caption("Model poglądowy: wielkość pozycji zakłada ryzyko 1% z 2 000 zł i przeliczenie w walucie notowania jest pominięte. ATR nie gwarantuje wykonania stop-loss.")
     st.info("Wskaźniki fundamentalne zależą od dostępności danych Yahoo Finance; porównuj spółki z tego samego sektora i rynku.")
 
 with tab_report:
