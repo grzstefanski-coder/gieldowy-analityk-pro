@@ -10,6 +10,7 @@ import sys
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
