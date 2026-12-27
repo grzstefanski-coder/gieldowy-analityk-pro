@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance, assess_strategy_deterioration
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -1213,6 +1213,13 @@ with tab_report:
     completed = [x for x in forecasts_now if x.get("status") in ("Trafna", "Nietrafna")]
     pending = [x for x in forecasts_now if x.get("status") == "Oczekuje"]
     st.write(f"Prognozy ocenione: **{len(completed)}** • oczekujące: **{len(pending)}**")
+    deterioration = assess_strategy_deterioration(forecasts_now)
+    st.markdown("#### Wczesne ostrzeganie o pogorszeniu strategii")
+    if not deterioration.empty:
+        st.dataframe(deterioration.round(3), width="stretch", hide_index=True)
+        st.caption("Porównanie 10 najnowszych rozliczonych prognoz ML z poprzednimi 20 na każdym rynku. Alarm wymaga jednocześnie wzrostu Brier o co najmniej 0,05 i spadku trafności o co najmniej 10 p.p. To diagnostyka, nie automatyczna zmiana sygnałów; mała próba nie wywołuje alarmu.")
+    else:
+        st.info("Brak wystarczających danych do oceny pogorszenia strategii.")
     market_performance = summarize_forecast_performance(forecasts_now, min_samples=10)
     st.markdown("#### Skuteczność według rynku")
     if not market_performance.empty:
