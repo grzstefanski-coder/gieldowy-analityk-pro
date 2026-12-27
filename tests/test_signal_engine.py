@@ -275,6 +275,34 @@ class SignalEngineTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertEqual(result["invalid_ohlc_rows"], 1)
 
+    def test_market_data_validator_rejects_infinite_prices_and_non_numeric_volume(self):
+        from signal_engine import validate_market_data
+
+        data = pd.DataFrame({
+            "Open": [10.0, 11.0],
+            "High": [11.0, 12.0],
+            "Low": [9.0, 10.0],
+            "Close": [10.5, 11.5],
+            "Volume": [100, "bad"],
+        })
+        data.loc[0, "Close"] = np.inf
+        result = validate_market_data(data)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["invalid_ohlc_rows"], 1)
+        self.assertTrue(any("ceny" in issue for issue in result["issues"]))
+        self.assertTrue(any("wolumen" in issue for issue in result["issues"]))
+
+    def test_market_data_validator_rejects_infinite_volume(self):
+        from signal_engine import validate_market_data
+
+        data = pd.DataFrame({
+            "Open": [10.0], "High": [11.0], "Low": [9.0],
+            "Close": [10.5], "Volume": [np.inf],
+        })
+        result = validate_market_data(data)
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("wolumen" in issue for issue in result["issues"]))
+
     def test_market_data_validator_rejects_missing_ohlc_columns(self):
         from signal_engine import validate_market_data
 
