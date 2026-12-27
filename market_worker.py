@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, apply_trend_buy_filter
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, apply_trend_buy_filter, apply_volatility_buy_filter
 
 HORIZON = 10
 UNIVERSE = {
@@ -237,6 +237,7 @@ def run() -> int:
                 else:
                     signal = "TRZYMAJ / CZEKAJ"
                 signal = apply_trend_buy_filter(signal, trend)
+                signal = apply_volatility_buy_filter(signal, trend)
                 breakout_rank = score_breakout_candidate(
                     breakout, probability,
                     bool(result.get("quality_gate_passed", False)),
