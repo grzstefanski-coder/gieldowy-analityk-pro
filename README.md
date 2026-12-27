@@ -76,6 +76,22 @@ APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
 
 5. Zapisz Secrets i zrestartuj aplikację. Od tej chwili aplikacja poprosi o hasło, a portfel i prognozy będzie odczytywać oraz zapisywać w Supabase.
 
+
+### Forward paper trading (portfel testowy prowadzony przez skaner)
+
+Aby uruchomić osobny, trwały portfel testowy, wykonaj jednorazowo w Supabase SQL Editor plik `supabase_paper_trading_migration.sql`. Nie zmienia on tabeli `app_state` ani istniejącego portfela ręcznego. Skaner sam utworzy początkowy rachunek testowy o wartości 2 000 PLN.
+
+- Tylko sygnały ML `KUP` z zaliczoną bramką jakości i prawdopodobieństwem co najmniej 62%.
+- Wejście jest księgowane po pierwszym dziennym Open ściśle po dacie sygnału; nigdy po cenie z sesji, która wygenerowała sygnał.
+- Wielkość pozycji wynika z budżetu ryzyka 1% kapitału, stopu 2 ATR, limitu 20% kapitału na pozycję i 40% na rynek.
+- Maksymalnie 5 równoczesnych pozycji; bez dźwigni i bez krótkiej sprzedaży.
+- Cel modelowy wynosi 3 ATR. Gdy dzienna świeca dotknie jednocześnie stopu i celu, przyjmowane jest konserwatywnie, że stop zadziałał pierwszy.
+- Prowizja modelowa wynosi 0,1% przy wejściu i 0,1% przy wyjściu. Waluty obce są przeliczane na PLN po bieżącym kursie Yahoo Finance; jeśli kursu nie ma, nowe wejście jest pomijane.
+- Blokada nowych wejść następuje po obsunięciu kapitału o 15% od szczytu.
+- Portfel zapisuje otwarte pozycje, zamknięte transakcje, koszty, wynik, kurs wejścia/wyjścia i powód zamknięcia w osobnej tabeli Supabase z kontrolą wersji zapisu.
+- Jest to symulacja na dziennych świecach. Nie modeluje dokładnie spreadu, poślizgu, luk cenowych, podatków, dywidend ani rzeczywistych godzin realizacji. Wynik może różnić się od możliwej realizacji u brokera.
+- Moduł nie łączy się z XTB ani innym rachunkiem i nie składa prawdziwych zleceń.
+
 ### Raporty e-mail i alerty
 
 Skaner obsługuje opcjonalne powiadomienia SMTP. Aby je włączyć:
@@ -116,7 +132,7 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 
 ## Ograniczenia analizy
 
-- Skaner forward zapisuje i rozlicza prognozy, ale nie otwiera jeszcze autonomicznych pozycji w odrębnym, trwałym portfelu paper trading. Backtest OOS i symulacja historycznego kapitału nie są tym samym co bieżące prowadzenie pozycji; ten moduł wymaga osobnego dziennika pozycji i kontroli walut między rynkami.
+- Skaner forward prowadzi odrębny, trwały portfel paper trading w Supabase po uruchomieniu migracji `supabase_paper_trading_migration.sql`. Pozycje są otwierane na pierwszym dostępnym dziennym Open po sesji sygnałowej, mają stop ATR i cel 3 ATR, a wyjścia są sprawdzane na kolejnych świecach. Portfel jest rozliczany w PLN z użyciem bieżących kursów FX; brak kursu blokuje nowe wejście. To model edukacyjny, a nie symulacja dokładnego wykonania zleceń u brokera.
 - Model Random Forest jest ponownie trenowany na historycznych danych cenowych przy uruchomieniu skanera ML. To automatyczne dopasowywanie do danych historycznych, nie ciągłe uczenie w tle ani samodzielna optymalizacja strategii na rzeczywistych transakcjach.
 - Walidacja ML wykorzystuje trzy chronologiczne foldy expanding-window z przerwą (purge) równą horyzontowi prognozy. Raportuje accuracy, balanced accuracy, precision, Brier score oraz baseline oparty na klasie większościowej i częstości klasy w danych treningowych. Sygnał przechodzi bramkę jakości tylko wtedy, gdy balanced accuracy wynosi co najmniej 0,52, Brier score jest niższy niż 0,25 i jednocześnie pokonuje baseline Brier. Nie jest to dowód przewagi strategii.
 - Agent automatycznie zapisuje własne prognozy ML, ocenia je po 10 sesjach przy kolejnym skanowaniu ML i wykorzystuje wyłącznie zamknięte prognozy ML do kalibracji prawdopodobieństw. Kalibracja wymaga minimum 40 obserwacji (co najmniej 10 na klasę) i jest wdrażana tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. To adaptacja kalibracji, a nie ciągłe trenowanie Random Forest na danych online.
