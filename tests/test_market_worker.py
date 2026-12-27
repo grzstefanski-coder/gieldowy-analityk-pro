@@ -329,3 +329,24 @@ class MarketClosedEvaluationSchedulingTests(unittest.TestCase):
         self.assertIn("if evaluate_matured(forecasts, symbol, hist):", source)
         self.assertIn("if market not in active_set:", source)
         self.assertNotIn("if not active:\n", source)
+
+
+class ForecastSessionDeduplicationTests(unittest.TestCase):
+    def test_deduplicates_by_signal_session_not_utc_creation_day(self):
+        from market_worker import has_forecast_for_session
+        forecasts = [{
+            "source": "ML Agent", "ticker": "AAPL",
+            "created": "2026-12-28T00:30:00Z",
+            "signal_date": "2026-12-27T21:00:00Z",
+            "horizon": 10,
+        }]
+        self.assertTrue(has_forecast_for_session(forecasts, "AAPL", "2026-12-27", 10))
+        self.assertFalse(has_forecast_for_session(forecasts, "AAPL", "2026-12-28", 10))
+
+    def test_legacy_forecast_falls_back_to_creation_date(self):
+        from market_worker import has_forecast_for_session
+        forecasts = [{
+            "source": "ML Agent", "ticker": "AAPL",
+            "created": "2026-12-27T18:00:00Z", "horizon": 10,
+        }]
+        self.assertTrue(has_forecast_for_session(forecasts, "AAPL", "2026-12-27", 10))
