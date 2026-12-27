@@ -1033,6 +1033,7 @@ with tab_forecasts:
                 st.warning(f"Mała próba: {len(done)} ocenionych prognoz. Traktuj trafność jako wstępną obserwację, nie potwierdzoną przewagę.")
             else:
                 st.caption("Przedział Wilsona pokazuje niepewność oszacowania trafności; nawet duża próba nie gwarantuje powtarzalności wyników.")
+            st.caption("Uwaga statystyczna: prognozy tych samych spółek i zbliżonych dat mogą być ze sobą skorelowane. Przedział Wilsona traktuj orientacyjnie, a nie jako formalny dowód przewagi.")
             done_df = pd.DataFrame(done)
             st.markdown("#### Skuteczność według rynku, instrumentu i horyzontu")
             for dimension, title in [("market", "Rynek"), ("ticker", "Ticker"), ("horizon", "Horyzont sesji"), ("source", "Źródło prognozy")]:
