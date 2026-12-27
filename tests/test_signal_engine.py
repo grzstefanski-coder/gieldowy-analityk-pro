@@ -1389,3 +1389,28 @@ class BacktestBooleanCostValidationTests(unittest.TestCase):
         from signal_engine import compare_backtest_horizons
         result = compare_backtest_horizons({"AAA": sample_prices()}, round_trip_cost_pct=True)
         self.assertIn("nieprawidłowe", result["reason"].lower())
+
+
+class MultiHorizonLearningTests(unittest.TestCase):
+    def test_horizon_suite_reuses_primary_and_reports_multiple_horizons(self):
+        from signal_engine import train_horizon_suite
+
+        data = sample_prices(620)
+        primary = train_and_signal(data, horizon=10)
+        suite = train_horizon_suite(
+            data, primary_result=primary, horizons=(5, 10),
+            diagnostic_estimators=50,
+        )
+        self.assertEqual(suite["status"], "trained")
+        self.assertEqual(suite["horizons"], [5, 10])
+        self.assertEqual(suite["trained_models"], 2)
+        self.assertEqual(suite["models"]["10"]["probability_up"], primary["probability_up"])
+        self.assertTrue(suite["models"]["5"]["diagnostic_only"])
+        self.assertFalse(suite["models"]["10"]["diagnostic_only"])
+        self.assertNotIn("oos_predictions", suite["models"]["5"])
+
+    def test_horizon_suite_rejects_invalid_configuration(self):
+        from signal_engine import train_horizon_suite
+
+        result = train_horizon_suite(sample_prices(), horizons=(1, 1))
+        self.assertEqual(result["status"], "invalid_configuration")
