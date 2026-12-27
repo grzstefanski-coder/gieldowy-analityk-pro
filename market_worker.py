@@ -112,8 +112,11 @@ def supabase_config() -> tuple[str, str]:
 
 
 def supabase_headers(key: str) -> dict:
-    return {"apikey": key, "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json", "Prefer": "return=minimal"}
+    headers = {"apikey": key, "Content-Type": "application/json", "Prefer": "return=minimal"}
+    # Supabase sb_secret keys are API keys, not JWT bearer tokens.
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
 
 
 def load_forecast_state(url: str, key: str) -> dict:
@@ -724,7 +727,15 @@ def run() -> int:
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
 
     if paper_enabled:
-        fx_rates = load_paper_fx_rates(set(histories_for_paper))
+        needed_fx_tickers = open_position_tickers | {
+            str(item.get("ticker", "")).strip().upper()
+            for item in forecasts
+            if isinstance(item, dict) and item.get("source") == "ML Agent"
+            and item.get("status", "Oczekuje") == "Oczekuje"
+            and item.get("signal") == "KUP"
+            and item.get("quality_gate_passed") is True
+        }
+        fx_rates = load_paper_fx_rates(needed_fx_tickers & set(histories_for_paper))
         next_paper_state, paper_events = advance_paper_portfolio(
             paper_state, forecasts, histories_for_paper, fx_rates
         )
