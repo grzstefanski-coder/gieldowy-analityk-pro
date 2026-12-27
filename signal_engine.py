@@ -396,6 +396,72 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
 
 
 
+
+def compare_backtest_horizons(data_by_ticker: dict, horizons=(5, 10, 20),
+                              round_trip_cost_pct: float = 0.20) -> dict:
+    """Compare fixed technical rules across holding periods on identical ticker histories.
+
+    Returns trade-level diagnostics and the underlying trades by horizon. It
+    does not select a single winner: holding periods produce different samples,
+    and these statistics are not portfolio returns.
+    """
+    columns = ["Horyzont (sesje)", "Transakcje", "Liczba tickerów",
+               "Zyskowne netto (%)", "Średni zwrot netto (%)",
+               "Mediana netto (%)", "Profit Factor"]
+    try:
+        cost = float(round_trip_cost_pct)
+        if not np.isfinite(cost) or not 0 <= cost < 100:
+            raise ValueError
+        normalized = []
+        for value in horizons:
+            horizon = int(value)
+            if isinstance(value, bool) or float(value) != horizon or horizon < 1:
+                raise ValueError
+            if horizon not in normalized:
+                normalized.append(horizon)
+        if not normalized:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {"summary": pd.DataFrame(columns=columns), "trades": {},
+                "reason": "Horyzonty i koszt transakcji mają nieprawidłowe wartości."}
+    if not isinstance(data_by_ticker, dict):
+        return {"summary": pd.DataFrame(columns=columns), "trades": {},
+                "reason": "Dane muszą być słownikiem tickerów i historii."}
+
+    by_horizon, rows = {}, []
+    for horizon in normalized:
+        collected = []
+        for ticker, history in data_by_ticker.items():
+            symbol = str(ticker).strip().upper()
+            if not symbol or not isinstance(history, pd.DataFrame):
+                continue
+            trades = backtest_long_signals(history, horizon=horizon,
+                                           round_trip_cost_pct=cost)
+            if not trades.empty:
+                trades = trades.copy()
+                trades["Ticker"] = symbol
+                collected.append(trades)
+        combined = (pd.concat(collected, ignore_index=True) if collected else
+                    pd.DataFrame(columns=["Ticker", "net_return_pct"]))
+        by_horizon[horizon] = combined
+        returns = pd.to_numeric(combined["net_return_pct"], errors="coerce")
+        returns = returns[np.isfinite(returns)]
+        wins, losses = returns[returns > 0], -returns[returns < 0]
+        loss_total = float(losses.sum())
+        factor = (float(wins.sum()) / loss_total if loss_total > 0 else
+                  (float("inf") if len(wins) else 0.0))
+        rows.append({
+            "Horyzont (sesje)": horizon, "Transakcje": int(len(returns)),
+            "Liczba tickerów": int(combined["Ticker"].nunique()) if len(combined) else 0,
+            "Zyskowne netto (%)": float((returns > 0).mean() * 100) if len(returns) else np.nan,
+            "Średni zwrot netto (%)": float(returns.mean()) if len(returns) else np.nan,
+            "Mediana netto (%)": float(returns.median()) if len(returns) else np.nan,
+            "Profit Factor": factor,
+        })
+    return {"summary": pd.DataFrame(rows, columns=columns), "trades": by_horizon,
+            "reason": "Porównanie diagnostyczne; różne horyzonty generują różne próbki transakcji."}
+
+
 def calculate_position_size(entry_price: float, atr: float, equity: float,
                             risk_pct: float = 1.0, stop_atr: float = 2.0,
                             max_allocation_pct: float = 20.0) -> dict:
