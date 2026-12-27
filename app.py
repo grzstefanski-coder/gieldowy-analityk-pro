@@ -1100,29 +1100,43 @@ with tab_forecasts:
             st.info("Agent nie zapisał obecnie żadnego setupu przed wybiciem ani potwierdzonego wybicia.")
         if st.button("Sprawdź dojrzałe prognozy"):
             changed = 0
+            evaluated_tickers = set()
             for item in forecasts:
-                if item.get("status") != "Oczekuje":
+                if not isinstance(item, dict) or item.get("status") != "Oczekuje":
                     continue
                 try:
-                    # Normalizuj obie strony porównania do czasu UTC bez strefy.
-                    # Yahoo Finance i zapis ISO mogą zwracać daty ze strefą lub bez niej.
-                    start = pd.to_datetime(item["created"], utc=True).tz_convert(None)
-                    hist = load_history(item["ticker"], "1y")
+                    ticker_value = str(item.get("ticker", "")).strip().upper()
+                    if not ticker_value:
+                        continue
+                    hist = load_history(ticker_value, "1y")
                     if hist.empty:
                         continue
-                    hist_dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True).dt.tz_convert(None)
-                    eligible = hist.loc[hist_dates > start].copy()
-                    if len(eligible) < int(item["horizon"]):
+                    if item.get("source") == "ML Agent":
+                        if ticker_value not in evaluated_tickers:
+                            changed += int(evaluate_matured(forecasts, ticker_value, hist))
+                            evaluated_tickers.add(ticker_value)
                         continue
-                    exit_price = float(eligible.iloc[int(item["horizon"]) - 1]["Close"])
-                    pct = (exit_price / float(item["entry_price"]) - 1) * 100
-                    correct = (pct > 0 and item["direction"] == "Wzrost") or (pct < 0 and item["direction"] == "Spadek")
+                    # Legacy/manual forecasts retain their explicitly entered reference price.
+                    start = pd.to_datetime(item["created"], utc=True).tz_convert(None)
+                    hist_dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True).dt.tz_convert(None)
+                    eligible = hist.loc[hist_dates.dt.normalize() > start.normalize()].copy()
+                    horizon = int(item["horizon"])
+                    if horizon < 1 or len(eligible) < horizon:
+                        continue
+                    entry = float(item["entry_price"])
+                    exit_price = float(eligible.iloc[horizon - 1]["Close"])
+                    if not np.isfinite(entry) or entry <= 0 or not np.isfinite(exit_price) or exit_price <= 0:
+                        continue
+                    pct = (exit_price / entry - 1) * 100
+                    direction = str(item.get("direction", "")).lower()
+                    predicted_up = direction.startswith("wzrost")
+                    correct = (pct > 0.5 and predicted_up) or (pct <= 0.5 and not predicted_up)
                     item["status"] = "Trafna" if correct else "Nietrafna"
                     item["result_pct"] = round(pct, 2)
                     item["exit_price"] = exit_price
                     item["evaluated"] = pd.Timestamp.now().isoformat(timespec="seconds")
                     changed += 1
-                except Exception:
+                except (KeyError, TypeError, ValueError, OverflowError):
                     continue
             save_forecasts(forecasts)
             st.success(f"Sprawdzono {changed} prognoz. Pozostałe nie mają jeszcze pełnej liczby sesji.")
