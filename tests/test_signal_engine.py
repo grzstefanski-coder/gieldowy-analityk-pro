@@ -1421,3 +1421,56 @@ class MultiHorizonLearningTests(unittest.TestCase):
         horizons = (value for value in (1, True))
         result = train_horizon_suite(sample_prices(), horizons=horizons)
         self.assertEqual(result["status"], "invalid_configuration")
+
+
+    def test_oos_strategy_benchmark_compares_same_dates_and_applies_costs(self):
+        from signal_engine import compare_oos_strategy_benchmarks
+
+        rows = 360
+        rng = np.random.default_rng(42)
+        returns = rng.normal(0.001, 0.008, rows)
+        close = 100 * np.cumprod(1 + returns)
+        open_prices = np.r_[close[0], close[:-1]]
+        data = pd.DataFrame({
+            "Date": pd.bdate_range("2025-01-01", periods=rows),
+            "Open": open_prices,
+            "High": np.maximum(open_prices, close) * 1.01,
+            "Low": np.minimum(open_prices, close) * 0.99,
+            "Close": close,
+            "Volume": np.full(rows, 100000),
+        })
+        predictions = [{
+            "signal_date": data.loc[i, "Date"].isoformat(),
+            "probability_up": 0.90,
+            "target": 1,
+        } for i in range(230, 300, 10)]
+        result = compare_oos_strategy_benchmarks(
+            {"AAA": data}, {"AAA": predictions}, horizon=5,
+            entry_threshold=0.62, round_trip_cost_pct=0.30,
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["paper_trading_eligible"])
+        self.assertEqual(result["round_trip_cost_pct"], 0.30)
+        self.assertGreater(result["strategies"]["ml"]["trades"], 0)
+        ml_trades = pd.DataFrame(result["trades"]["ml"])
+        np.testing.assert_allclose(
+            ml_trades["net_return_pct"],
+            ml_trades["gross_return_pct"] - 0.30,
+        )
+        bh = result["trades"]["buy_and_hold"]
+        self.assertEqual(len(bh), 1)
+        self.assertAlmostEqual(bh[0]["net_return_pct"], bh[0]["gross_return_pct"] - 0.30)
+        ml_dates = set(pd.to_datetime(ml_trades["signal_date"], utc=True).dt.normalize())
+        self.assertTrue(ml_dates.issubset(set(pd.to_datetime(
+            [row["signal_date"] for row in predictions], utc=True
+        ).normalize())))
+
+    def test_oos_strategy_benchmark_rejects_invalid_cost_and_horizon(self):
+        from signal_engine import compare_oos_strategy_benchmarks
+
+        for kwargs in ({"horizon": 0}, {"horizon": True},
+                       {"round_trip_cost_pct": -0.1},
+                       {"round_trip_cost_pct": float("nan")}):
+            result = compare_oos_strategy_benchmarks({}, {}, **kwargs)
+            self.assertEqual(result["status"], "invalid_input")
+            self.assertFalse(result["paper_trading_eligible"])
