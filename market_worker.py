@@ -41,7 +41,9 @@ def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
     if market == "USA":
         return time(9, 30) <= current < time(16, 0)
     if market == "Japonia":
-        return time(9, 0) <= current < time(15, 0) and not (time(11, 30) <= current < time(12, 30))
+        return time(9, 0) <= current < time(15, 30) and not (time(11, 30) <= current < time(12, 30))
+    if market == "GPW":
+        return time(9, 0) <= current < time(17, 5)
     return time(9, 0) <= current < time(17, 30)
 
 
