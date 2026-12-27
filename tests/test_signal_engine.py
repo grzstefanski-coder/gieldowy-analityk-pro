@@ -1414,3 +1414,10 @@ class MultiHorizonLearningTests(unittest.TestCase):
 
         result = train_horizon_suite(sample_prices(), horizons=(1, 1))
         self.assertEqual(result["status"], "invalid_configuration")
+
+    def test_horizon_suite_validates_generator_values(self):
+        from signal_engine import train_horizon_suite
+
+        horizons = (value for value in (1, True))
+        result = train_horizon_suite(sample_prices(), horizons=horizons)
+        self.assertEqual(result["status"], "invalid_configuration")
