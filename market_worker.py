@@ -250,8 +250,10 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
                     continue
                 actual_entry = float(pd.to_numeric(later.iloc[0]["Open"], errors="coerce"))
                 exit_price = float(pd.to_numeric(later.iloc[horizon - 1]["Close"], errors="coerce"))
-                entry_date = dates.loc[later.index[0]]
-                exit_date = dates.loc[later.index[horizon - 1]]
+                entry_date = pd.to_datetime(later.iloc[0]["Date"], errors="coerce", utc=True)
+                exit_date = pd.to_datetime(later.iloc[horizon - 1]["Date"], errors="coerce", utc=True)
+                if pd.isna(entry_date) or pd.isna(exit_date):
+                    continue
                 if (not np.isfinite(actual_entry) or actual_entry <= 0
                         or not np.isfinite(exit_price) or exit_price <= 0):
                     continue
