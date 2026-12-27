@@ -172,7 +172,13 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
     data = data.rename_axis("Date").reset_index()
     if "Date" not in data or "Close" not in data:
         return pd.DataFrame()
-    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+    # Preserve the exchange-local calendar date before normalizing to UTC midnight.
+    # Direct utc=True conversion can move Tokyo/European midnight bars to the prior date.
+    parsed_dates = pd.to_datetime(data["Date"], errors="coerce")
+    if isinstance(parsed_dates.dtype, pd.DatetimeTZDtype):
+        data["Date"] = pd.to_datetime(parsed_dates.dt.date, errors="coerce", utc=True)
+    else:
+        data["Date"] = pd.to_datetime(parsed_dates, errors="coerce", utc=True)
     data["Close"] = pd.to_numeric(data["Close"], errors="coerce")
     data = data.dropna(subset=["Date", "Close"])
     data = data[data["Close"].map(lambda value: pd.notna(value) and value > 0)]
