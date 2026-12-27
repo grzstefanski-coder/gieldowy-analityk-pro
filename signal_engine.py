@@ -882,7 +882,9 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
     try:
         horizon_value = int(horizon)
         cost_value = float(round_trip_cost_pct)
-        valid_params = (not isinstance(horizon, bool) and float(horizon) == horizon_value
+        valid_params = (not isinstance(horizon, bool)
+                        and not isinstance(round_trip_cost_pct, bool)
+                        and float(horizon) == horizon_value
                         and horizon_value >= 1 and np.isfinite(cost_value)
                         and 0 <= cost_value < 100)
     except (TypeError, ValueError, OverflowError):
@@ -958,7 +960,7 @@ def compare_backtest_horizons(data_by_ticker: dict, horizons=(5, 10, 20),
                "Mediana netto (%)", "Profit Factor"]
     try:
         cost = float(round_trip_cost_pct)
-        if not np.isfinite(cost) or not 0 <= cost < 100:
+        if isinstance(round_trip_cost_pct, bool) or not np.isfinite(cost) or not 0 <= cost < 100:
             raise ValueError
         normalized = []
         for value in horizons:
