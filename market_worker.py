@@ -86,10 +86,10 @@ def supabase_headers(key: str) -> dict:
             "Content-Type": "application/json", "Prefer": "return=minimal"}
 
 
-def load_forecasts(url: str, key: str) -> list[dict]:
+def load_forecast_state(url: str, key: str) -> dict:
     response = requests.get(
         f"{url}/rest/v1/app_state",
-        params={"id": "eq.1", "select": "forecasts"},
+        params={"id": "eq.1", "select": "forecasts,updated_at"},
         headers=supabase_headers(key), timeout=25,
     )
     response.raise_for_status()
@@ -108,7 +108,7 @@ def load_forecasts(url: str, key: str) -> list[dict]:
         bootstrap.raise_for_status()
         response = requests.get(
             f"{url}/rest/v1/app_state",
-            params={"id": "eq.1", "select": "forecasts"},
+            params={"id": "eq.1", "select": "forecasts,updated_at"},
             headers=supabase_headers(key), timeout=25,
         )
         response.raise_for_status()
@@ -118,19 +118,33 @@ def load_forecasts(url: str, key: str) -> list[dict]:
     forecasts = rows[0].get("forecasts") or []
     if not isinstance(forecasts, list):
         raise RuntimeError("Pole forecasts w Supabase nie jest listą.")
-    return forecasts
+    return {"forecasts": forecasts, "updated_at": rows[0].get("updated_at")}
 
 
-def save_forecasts(url: str, key: str, forecasts: list[dict]) -> None:
-    # PATCH only the forecast column to avoid overwriting the paper portfolio.
+def load_forecasts(url: str, key: str) -> list[dict]:
+    return load_forecast_state(url, key)["forecasts"]
+
+
+def save_forecasts(url: str, key: str, forecasts: list[dict],
+                   expected_updated_at: str | None = None) -> None:
+    # Compare-and-swap prevents a stale scheduled run from overwriting a newer app/scanner write.
+    params = {"id": "eq.1"}
+    if expected_updated_at:
+        params["updated_at"] = f"eq.{expected_updated_at}"
     response = requests.patch(
         f"{url}/rest/v1/app_state",
-        params={"id": "eq.1"},
-        headers={**supabase_headers(key), "Prefer": "return=minimal"},
+        params=params,
+        headers={**supabase_headers(key), "Prefer": "return=representation"},
         json={"forecasts": forecasts, "updated_at": datetime.now(timezone.utc).isoformat()},
         timeout=25,
     )
     response.raise_for_status()
+    try:
+        rows = response.json()
+    except ValueError:
+        rows = []
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("Konflikt zapisu prognoz: stan Supabase zmienił się od ostatniego odczytu; bezpiecznie pominięto nadpisanie.")
 
 
 def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -352,7 +366,9 @@ def self_test() -> int:
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
-    forecasts = load_forecasts(url, key)
+    stored_state = load_forecast_state(url, key)
+    forecasts = stored_state["forecasts"]
+    expected_updated_at = stored_state.get("updated_at")
     active = [market for market in UNIVERSE if market_is_open(market)]
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
@@ -504,7 +520,7 @@ def run() -> int:
     if added or updated or evaluated:
         if not isinstance(forecasts, list) or any(not isinstance(item, dict) for item in forecasts):
             raise RuntimeError("Odmowa zapisu: dziennik prognoz zawiera nieprawidłowe rekordy.")
-        save_forecasts(url, key, forecasts)
+        save_forecasts(url, key, forecasts, expected_updated_at=expected_updated_at)
     print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active) or 'brak'}")
     return 1 if errors and not (added or evaluated) else 0
 
