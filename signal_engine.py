@@ -335,7 +335,7 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
     }
 
 
-def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 2200.0,
+def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 2000.0,
                                 max_positions: int = 5,
                                 max_allocation_pct: float = 20.0,
                                 market_data: dict | None = None,
