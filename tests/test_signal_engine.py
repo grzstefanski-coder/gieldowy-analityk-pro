@@ -532,5 +532,89 @@ class SignalEngineTests(unittest.TestCase):
         self.assertIsNone(equal_weight_strategy_return(trades)["return_pct"])
 
 
+class DefensiveInputRegressionTests(unittest.TestCase):
+    def test_features_ignore_nonpositive_close_and_negative_volume(self):
+        from signal_engine import build_features
+        data = pd.DataFrame({"Close": [10.0] * 60, "High": [11.0] * 60,
+                             "Low": [9.0] * 60, "Volume": [100.0] * 59 + [-1.0]})
+        data.loc[10, "Close"] = 0.0
+        result = build_features(data)
+        self.assertTrue(pd.isna(result.loc[10, "sma20_gap"]))
+        self.assertTrue(pd.isna(result.iloc[-1]["volume_ratio"]))
+
+    def test_backtest_rejects_fractional_horizon_and_invalid_cost(self):
+        from signal_engine import backtest_long_signals
+        data = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=80),
+                             "Open": [10.0] * 80, "Close": [10.0] * 80})
+        self.assertTrue(backtest_long_signals(data, horizon=2.5).empty)
+        self.assertTrue(backtest_long_signals(data, round_trip_cost_pct=float("inf")).empty)
+        self.assertTrue(backtest_long_signals(data, round_trip_cost_pct=100).empty)
+
+    def test_backtest_rejects_bad_price_or_nonchronological_dates(self):
+        from signal_engine import backtest_long_signals
+        data = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=80),
+                             "Open": [10.0] * 80, "Close": [10.0] * 80})
+        bad = data.copy(); bad.loc[20, "Open"] = np.inf
+        self.assertTrue(backtest_long_signals(bad).empty)
+        reversed_dates = data.copy(); reversed_dates.loc[10, "Date"] = reversed_dates.loc[9, "Date"]
+        self.assertTrue(backtest_long_signals(reversed_dates).empty)
+
+    def test_position_sizing_rejects_risk_above_equity(self):
+        from signal_engine import calculate_position_size
+        result = calculate_position_size(100, 2, 2000, risk_pct=101)
+        self.assertEqual(result["quantity"], 0)
+
+    def test_position_sizing_rejects_boolean_numeric_inputs(self):
+        from signal_engine import calculate_position_size
+        result = calculate_position_size(True, 2, 2000)
+        self.assertEqual(result["quantity"], 0)
+
+    def test_portfolio_rejects_fractional_position_count(self):
+        from signal_engine import simulate_portfolio_backtest
+        result = simulate_portfolio_backtest(pd.DataFrame(), max_positions=2.5)
+        self.assertIn("Nieprawidłowe", result["reason"])
+
+    def test_portfolio_rejects_nonfinite_or_total_loss_below_minus_100(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame({"entry_date": ["2025-01-01", "2025-01-02"],
+                               "exit_date": ["2025-01-03", "2025-01-04"],
+                               "net_return_pct": [np.inf, -101.0]})
+        result = simulate_portfolio_backtest(trades)
+        self.assertEqual(result["executed"], 0)
+
+    def test_portfolio_does_not_stack_overlapping_positions_in_same_ticker(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame({"Ticker": ["AAA", "AAA"], "entry_date": ["2025-01-01", "2025-01-02"],
+                               "exit_date": ["2025-01-05", "2025-01-06"],
+                               "entry_price": [10.0, 10.0], "exit_price": [11.0, 11.0],
+                               "net_return_pct": [10.0, 10.0]})
+        result = simulate_portfolio_backtest(trades, starting_cash=2000, max_allocation_pct=50)
+        self.assertEqual(result["executed"], 1)
+        self.assertEqual(result["rejected"], 1)
+
+    def test_market_validator_normalizes_timezone_before_duplicate_check(self):
+        from signal_engine import validate_market_data
+        data = pd.DataFrame({"Date": ["2025-01-01T00:00:00Z", "2025-01-01T12:00:00Z"],
+                             "Open": [10, 10], "High": [11, 11], "Low": [9, 9],
+                             "Close": [10, 10], "Volume": [100, 100]})
+        result = validate_market_data(data)
+        self.assertFalse(result["valid"])
+        self.assertTrue(any("Powielone daty" in issue for issue in result["issues"]))
+
+    def test_benchmark_ignores_duplicate_dates_and_infinite_prices(self):
+        from signal_engine import benchmark_buy_hold_return
+        data = pd.DataFrame({"Date": ["2025-01-01", "2025-01-01", "2025-01-02", "2025-01-03"],
+                             "Close": [100.0, 101.0, np.inf, 110.0]})
+        result = benchmark_buy_hold_return(data, "2025-01-01", "2025-01-03")
+        self.assertAlmostEqual(result["return_pct"], (110 / 101 - 1) * 100)
+
+    def test_equal_weight_rejects_blank_tickers_and_nonfinite_returns(self):
+        from signal_engine import equal_weight_strategy_return
+        data = pd.DataFrame({"Ticker": ["AAA", "   "], "net_return_pct": [1.0, np.inf]})
+        result = equal_weight_strategy_return(data)
+        self.assertEqual(result["tickers"], 1)
+        self.assertAlmostEqual(result["return_pct"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

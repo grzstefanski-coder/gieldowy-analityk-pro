@@ -135,3 +135,6 @@ Analiza odporności reżimowej przypisuje transakcjom stan rynku na dzień sygna
 
 
 Kontrola odporności backtestu raportuje liczbę transakcji i tickerów, udział największego tickera w liczbie transakcji i dodatnich zwrotach, a także porównuje średni zwrot pierwszej i drugiej połowy chronologicznej próby (według daty wyjścia). Domyślne progi ostrzegawcze to co najmniej 30 transakcji, 5 tickerów, maksymalnie 40% udziału jednego tickera w liczbie transakcji i 60% udziału w sumie dodatnich zwrotów. Pogorszenie średniego zwrotu o ponad 1 p.p. w drugiej połowie jest oznaczane jako ostrzeżenie. To heurystyki diagnostyczne, nie formalny test statystyczny ani gwarancja przewagi; małe próby i zmiana składu instrumentów mogą wpływać na wynik.
+
+
+Warstwa bezpieczeństwa symulacji została rozszerzona: odrzuca ułamkowe horyzonty i limity pozycji, niefinitywne lub niedodatnie ceny, błędne chronologie, nieprawidłowe koszty, zwroty poniżej -100% oraz nakładające się pozycje tego samego tickera. Wskaźniki nie wykorzystują ujemnego wolumenu ani nieprawidłowego zakresu High/Low. Daty benchmarków są normalizowane do dni UTC, a duplikaty i nieprawidłowe ceny są odfiltrowywane. To zabezpieczenia jakości symulacji, nie potwierdzenie skuteczności strategii.

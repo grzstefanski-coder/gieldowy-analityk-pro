@@ -359,7 +359,7 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
             continue
         entry = float(open_price.iloc[entry_i]) if pd.notna(open_price.iloc[entry_i]) else np.nan
         exit_price = float(close.iloc[exit_i]) if pd.notna(close.iloc[exit_i]) else np.nan
-        if not np.isfinite(entry) or not np.isfinite(exit_price) or entry <= 0:
+        if not np.isfinite(entry) or not np.isfinite(exit_price) or entry <= 0 or exit_price <= 0:
             continue
         gross = (exit_price / entry - 1) * 100
         trades.append({
@@ -386,7 +386,7 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
     except (TypeError, ValueError):
         return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
                 "position_value": 0.0, "risk_amount": 0.0, "reason": "Nieprawidłowe dane wejściowe."}
-    if not all(np.isfinite(v) for v in (entry, volatility, capital, risk, multiple, allocation)):
+    if any(isinstance(v, bool) for v in values) or not all(np.isfinite(v) for v in (entry, volatility, capital, risk, multiple, allocation)):
         return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
                 "position_value": 0.0, "risk_amount": 0.0, "reason": "Dane muszą być skończonymi liczbami."}
     if entry <= 0 or volatility <= 0 or capital <= 0 or risk <= 0 or multiple <= 0 or not 0 < allocation <= 100:
@@ -640,9 +640,9 @@ def benchmark_buy_hold_return(data: pd.DataFrame, start_date, end_date) -> dict:
     if data is None or data.empty or not {"Date", "Close"}.issubset(data.columns):
         return empty
     d = data[["Date", "Close"]].copy()
-    d["Date"] = pd.to_datetime(d["Date"], errors="coerce", utc=True)
+    d["Date"] = pd.to_datetime(d["Date"], errors="coerce", utc=True).dt.normalize()
     d["Close"] = pd.to_numeric(d["Close"], errors="coerce")
-    d = d.dropna().sort_values("Date")
+    d = d.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
     d = d[(d["Close"] > 0)]
     start = pd.to_datetime(start_date, errors="coerce", utc=True)
     end = pd.to_datetime(end_date, errors="coerce", utc=True)
@@ -778,7 +778,7 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
     d = trades.copy()
     d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
     d = d.dropna(subset=["Ticker", "net_return_pct"])
-    if d.empty or (d["net_return_pct"] < -100).any():
+    if d.empty or (d["net_return_pct"] < -100).any() or not np.isfinite(d["net_return_pct"]).all():
         return {**empty, "warnings": ["Brak poprawnych zwrotów transakcji."]}
     d["Ticker"] = d["Ticker"].astype(str)
     by_ticker = d.groupby("Ticker").agg(
@@ -848,8 +848,10 @@ def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
     if trades is None or trades.empty or not {"Ticker", "net_return_pct"}.issubset(trades.columns):
         return empty
     d = trades[["Ticker", "net_return_pct"]].copy()
+    d["Ticker"] = d["Ticker"].astype(str).str.strip()
     d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
     d = d.dropna(subset=["Ticker", "net_return_pct"])
+    d = d[(d["Ticker"] != "") & np.isfinite(d["net_return_pct"])]
     if d.empty or (d["net_return_pct"] < -100).any():
         return {**empty, "reason": "Nieprawidłowe zwroty transakcji."}
     ticker_returns = (d.groupby("Ticker")["net_return_pct"]
