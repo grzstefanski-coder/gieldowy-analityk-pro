@@ -1244,7 +1244,7 @@ with tab_ml:
                     "Brier score": round(result["validation_brier"], 3) if result["validation_brier"] is not None else None,
                     "Bramka jakości": "ZALICZONA" if result.get("quality_gate_passed") else "ODRZUCONA",
                     "Balanced accuracy (%)": round(result["validation_balanced_accuracy"] * 100, 1) if result["validation_balanced_accuracy"] is not None else None,
-                    "Baseline accuracy (%)": round(result["baseline_accuracy"] * 100, 1) if result["baseline_accuracy"] is not None else None,
+                    "Baseline balanced accuracy (%)": round(result["baseline_balanced_accuracy"] * 100, 1) if result["baseline_balanced_accuracy"] is not None else None,
                     "Foldy walidacji": result["validation_folds"],
                     "Próba treningowa": result["training_rows"], "Próba testowa": result["validation_rows"],
                     "Uzasadnienie": result["reason"] + " " + calibration.get("reason", ""),
