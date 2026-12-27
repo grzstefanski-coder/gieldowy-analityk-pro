@@ -556,3 +556,52 @@ class PostCloseSignalWindowTests(unittest.TestCase):
         from market_worker import market_scan_window
         self.assertFalse(market_scan_window("USA", datetime(2026, 12, 26, 21, 15, tzinfo=timezone.utc)))
         self.assertFalse(market_scan_window("UNKNOWN", datetime(2026, 12, 28, 21, 15, tzinfo=timezone.utc)))
+
+
+class SupabaseNotificationStateCompatibilityTests(unittest.TestCase):
+    def test_loader_enables_notifications_when_column_exists(self):
+        from unittest.mock import Mock, patch
+        from market_worker import load_forecast_state
+        response = Mock()
+        response.status_code = 200
+        response.text = ""
+        response.raise_for_status.return_value = None
+        response.json.return_value = [{
+            "forecasts": [], "updated_at": "2026-12-28T00:00:00+00:00",
+            "notification_state": {"alert_date": "2026-12-28", "alerts_sent": 1},
+        }]
+        with patch("market_worker.requests.get", return_value=response):
+            state = load_forecast_state("https://example.supabase.co", "secret")
+        self.assertTrue(state["notifications_enabled"])
+        self.assertEqual(state["notification_state"]["alerts_sent"], 1)
+
+    def test_loader_falls_back_when_notification_migration_is_missing(self):
+        from unittest.mock import Mock, patch
+        from market_worker import load_forecast_state
+        missing = Mock()
+        missing.status_code = 400
+        missing.text = "column app_state.notification_state does not exist"
+        fallback = Mock()
+        fallback.status_code = 200
+        fallback.text = ""
+        fallback.raise_for_status.return_value = None
+        fallback.json.return_value = [{
+            "forecasts": [], "updated_at": "2026-12-28T00:00:00+00:00",
+        }]
+        with patch("market_worker.requests.get", side_effect=[missing, fallback]) as request:
+            state = load_forecast_state("https://example.supabase.co", "secret")
+        self.assertFalse(state["notifications_enabled"])
+        self.assertEqual(state["notification_state"]["alerts_sent"], 0)
+        self.assertEqual(request.call_count, 2)
+
+    def test_notification_state_is_included_in_compare_and_swap_payload(self):
+        from unittest.mock import Mock, patch
+        from market_worker import save_forecasts
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = [{"id": 1}]
+        state = {"alert_date": "2026-12-28", "alerts_sent": 2, "daily_report_date": None}
+        with patch("market_worker.requests.patch", return_value=response) as request:
+            save_forecasts("https://example.supabase.co", "secret", [],
+                           "2026-12-28T00:00:00+00:00", notification_state=state)
+        self.assertEqual(request.call_args.kwargs["json"]["notification_state"], state)
