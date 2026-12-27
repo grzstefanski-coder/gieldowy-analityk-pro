@@ -96,6 +96,15 @@ class PortfolioAndLearningTests(unittest.TestCase):
 
 
 class ApplicationStructureTests(unittest.TestCase):
+    def test_numpy_alias_is_imported_when_used(self):
+        imported_aliases = {
+            alias.asname or alias.name.split(".")[0]
+            for node in TREE.body if isinstance(node, ast.Import)
+            for alias in node.names
+        }
+        used_names = {node.id for node in ast.walk(TREE) if isinstance(node, ast.Name)}
+        self.assertTrue("np" not in used_names or "np" in imported_aliases)
+
     def test_persistent_storage_functions_exist(self):
         names = {
             item.name for item in TREE.body
