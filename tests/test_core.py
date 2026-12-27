@@ -100,17 +100,25 @@ class PortfolioAndLearningTests(unittest.TestCase):
         self.assertIsNone(profile["accuracy"])
         self.assertEqual(profile["adjustment"], 0)
 
-    def test_learning_profile_adjusts_after_three_forecasts(self):
-        forecasts = [
-            {"ticker": "PKN.WA", "status": "Trafna"},
-            {"ticker": "PKN.WA", "status": "Trafna"},
-            {"ticker": "PKN.WA", "status": "Trafna"},
-            {"ticker": "AAPL", "status": "Nietrafna"},
-        ]
+    def test_learning_profile_does_not_adjust_after_three_forecasts(self):
+        forecasts = [{"ticker": "PKN.WA", "status": "Trafna"}] * 3
         profile = learning_profile(forecasts, "PKN.WA")
         self.assertEqual(profile["count"], 3)
         self.assertEqual(profile["accuracy"], 100.0)
-        self.assertEqual(profile["adjustment"], 1)
+        self.assertEqual(profile["adjustment"], 0)
+
+    def test_learning_profile_requires_statistical_evidence_for_adjustment(self):
+        successful = [{"ticker": "PKN.WA", "status": "Trafna"}] * 20
+        unsuccessful = [{"ticker": "PKN.WA", "status": "Nietrafna"}] * 20
+        self.assertEqual(learning_profile(successful, "PKN.WA")["adjustment"], 1)
+        self.assertEqual(learning_profile(unsuccessful, "PKN.WA")["adjustment"], -1)
+
+    def test_learning_profile_keeps_adjustment_neutral_for_uncertain_sample(self):
+        forecasts = (
+            [{"ticker": "PKN.WA", "status": "Trafna"}] * 12
+            + [{"ticker": "PKN.WA", "status": "Nietrafna"}] * 8
+        )
+        self.assertEqual(learning_profile(forecasts, "PKN.WA")["adjustment"], 0)
 
 
 class ApplicationStructureTests(unittest.TestCase):
