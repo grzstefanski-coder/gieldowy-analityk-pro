@@ -1128,9 +1128,9 @@ with tab_forecasts:
                     if not np.isfinite(entry) or entry <= 0 or not np.isfinite(exit_price) or exit_price <= 0:
                         continue
                     pct = (exit_price / entry - 1) * 100
-                    direction = str(item.get("direction", "")).lower()
-                    predicted_up = direction.startswith("wzrost")
-                    correct = (pct > 0.5 and predicted_up) or (pct <= 0.5 and not predicted_up)
+                    direction = item.get("direction")
+                    correct = ((pct > 0 and direction == "Wzrost")
+                               or (pct < 0 and direction == "Spadek"))
                     item["status"] = "Trafna" if correct else "Nietrafna"
                     item["result_pct"] = round(pct, 2)
                     item["exit_price"] = exit_price
