@@ -53,7 +53,8 @@ def has_current_session_bar(hist: pd.DataFrame, market: str,
     without relying on a hand-maintained holiday list.
     """
     cfg = UNIVERSE.get(market)
-    if cfg is None or hist is None or hist.empty or "Date" not in hist:
+    if (cfg is None or not isinstance(hist, pd.DataFrame) or hist.empty
+            or not hist.columns.is_unique or "Date" not in hist):
         return False
     try:
         instant = now_utc or datetime.now(timezone.utc)
@@ -145,6 +146,8 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
             return pd.DataFrame()
     data = data.copy()
     data.columns = [str(c).title() for c in data.columns]
+    if not data.columns.is_unique:
+        return pd.DataFrame()
     data = data.rename_axis("Date").reset_index()
     if "Date" not in data or "Close" not in data:
         return pd.DataFrame()
@@ -163,8 +166,9 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
 
 def validate_signal_history(hist: pd.DataFrame) -> dict:
     """Require complete, internally consistent OHLCV bars before scoring a symbol."""
-    if hist is None or hist.empty:
-        return {"valid": False, "issues": ["Brak historii notowań."]}
+    if (not isinstance(hist, pd.DataFrame) or hist.empty
+            or not hist.columns.is_unique):
+        return {"valid": False, "issues": ["Brak historii notowań lub nieprawidłowa tabela."]}
     required = {"Open", "High", "Low", "Close", "Volume"}
     missing = sorted(required - set(hist.columns))
     if missing:
@@ -178,7 +182,8 @@ def validate_signal_history(hist: pd.DataFrame) -> dict:
 def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
                      max_age_days: int = 7) -> bool:
     """Reject missing, future-dated, or stale daily bars before generating signals."""
-    if hist is None or hist.empty or "Date" not in hist:
+    if (not isinstance(hist, pd.DataFrame) or hist.empty
+            or not hist.columns.is_unique or "Date" not in hist):
         return False
     try:
         limit = int(max_age_days)
