@@ -552,7 +552,7 @@ def validate_market_data(data: pd.DataFrame) -> dict:
         volume = pd.to_numeric(d["Volume"], errors="coerce")
         bad_volume = volume.isna() | ~np.isfinite(volume) | (volume < 0)
         if bad_volume.any():
-            issues.append(f"Nieprawidłowy, niefinitywny lub ujemny wolumen w {int(bad_volume.sum())} wierszach.")
+            issues.append(f"Ujemny wolumen lub nieprawidłowa albo niefinitywna wartość wolumenu w {int(bad_volume.sum())} wierszach.")
     return {"valid": len(issues) == 0, "rows": len(d), "issues": issues,
             "invalid_ohlc_rows": invalid_rows}
 
