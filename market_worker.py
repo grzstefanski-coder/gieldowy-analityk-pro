@@ -332,9 +332,7 @@ def run() -> int:
                 existing = next((
                     x for x in reversed(forecasts)
                     if isinstance(x, dict)
-                    and x.get("source") == "ML Agent" and x.get("ticker") == symbol
-                    and str(x.get("created", ""))[:10] == today
-                    and str(x.get("horizon", "")) == str(HORIZON)
+                    and has_forecast_for_session([x], symbol, today, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
                 breakout = detect_breakout_setup(hist)
