@@ -986,3 +986,42 @@ class LiquidityQualityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class MarketForecastPerformanceTests(unittest.TestCase):
+    def test_summarizes_metrics_separately_for_each_market(self):
+        from signal_engine import summarize_forecast_performance
+        forecasts = [
+            {"source": "ML Agent", "market": "GPW", "status": "Trafna",
+             "probability_up": 0.8, "ml_target": 1, "result_pct": 2.0},
+            {"source": "ML Agent", "market": "GPW", "status": "Nietrafna",
+             "probability_up": 0.7, "ml_target": 0, "result_pct": -1.0},
+            {"source": "ML Agent", "market": "USA", "status": "Trafna",
+             "probability_up": 0.6, "ml_target": 1, "result_pct": 3.0},
+            {"source": "Ręczna", "market": "USA", "status": "Trafna",
+             "probability_up": 0.9, "ml_target": 1, "result_pct": 9.0},
+            {"source": "ML Agent", "market": "USA", "status": "Oczekuje",
+             "probability_up": 0.9, "ml_target": None, "result_pct": None},
+        ]
+        result = summarize_forecast_performance(forecasts, min_samples=2)
+        self.assertEqual(set(result["Rynek"]), {"GPW", "USA"})
+        gpw = result[result["Rynek"] == "GPW"].iloc[0]
+        self.assertEqual(gpw["Ocenione"], 2)
+        self.assertAlmostEqual(gpw["Trafność (%)"], 50.0)
+        self.assertAlmostEqual(gpw["Średni zwrot (%)"], 0.5)
+        self.assertAlmostEqual(gpw["Brier"], ((0.8-1)**2 + (0.7-0)**2)/2)
+        self.assertEqual(gpw["Próba"], "Wstępnie użyteczna")
+        usa = result[result["Rynek"] == "USA"].iloc[0]
+        self.assertEqual(usa["Ocenione"], 1)
+        self.assertEqual(usa["Próba"], "Za mała")
+
+    def test_ignores_malformed_forecasts_and_invalid_minimum(self):
+        from signal_engine import summarize_forecast_performance
+        forecasts = [
+            {"source": "ML Agent", "market": "GPW", "status": "Trafna",
+             "probability_up": 1.2, "ml_target": 1, "result_pct": 1.0},
+            {"source": "ML Agent", "market": "GPW", "status": "Trafna",
+             "probability_up": 0.8, "ml_target": 1, "result_pct": float("nan")},
+        ]
+        self.assertTrue(summarize_forecast_performance(forecasts).empty)
+        self.assertTrue(summarize_forecast_performance(forecasts, min_samples=0).empty)
