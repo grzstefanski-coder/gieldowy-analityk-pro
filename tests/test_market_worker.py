@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from market_worker import history_is_fresh, normalize_history
+from market_worker import history_is_fresh, normalize_history, validate_signal_history
 
 
 class MarketHistoryQualityTests(unittest.TestCase):
@@ -39,6 +39,28 @@ class MarketHistoryQualityTests(unittest.TestCase):
         now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
         hist = pd.DataFrame({"Date": [pd.Timestamp("2026-12-24", tz="UTC")]})
         self.assertFalse(history_is_fresh(hist, now_utc=now, max_age_days=-1))
+
+    def test_signal_history_requires_complete_ohlcv(self):
+        valid = pd.DataFrame({
+            "Open": [100.0] * 6, "High": [102.0] * 6,
+            "Low": [99.0] * 6, "Close": [101.0] * 6,
+            "Volume": [1000] * 6,
+        })
+        self.assertTrue(validate_signal_history(valid)["valid"])
+        self.assertFalse(validate_signal_history(valid.drop(columns=["Volume"]))["valid"])
+
+    def test_signal_history_rejects_impossible_ohlc_and_bad_volume(self):
+        invalid_range = pd.DataFrame({
+            "Open": [100.0] * 6, "High": [98.0] * 6,
+            "Low": [99.0] * 6, "Close": [100.0] * 6,
+            "Volume": [1000] * 6,
+        })
+        negative_volume = invalid_range.copy()
+        negative_volume["High"] = 102.0
+        negative_volume["Volume"] = 1000
+        negative_volume.loc[2, "Volume"] = -1
+        self.assertFalse(validate_signal_history(invalid_range)["valid"])
+        self.assertFalse(validate_signal_history(negative_volume)["valid"])
 
 
 if __name__ == "__main__":
