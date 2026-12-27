@@ -108,6 +108,8 @@ class ApplicationStructureTests(unittest.TestCase):
     def test_default_paper_capital_matches_project_plan(self):
         source = APP_SOURCE.read_text(encoding="utf-8")
         self.assertIn("STARTING_CASH = 2000.0", source)
+        self.assertIn("Kapitał początkowy: 2 000,00 PLN.", source)
+        self.assertNotIn("Kapitał początkowy: 2 200,00 PLN.", source)
         self.assertNotIn("value=2200.0, step=100.0, key=\"bt_portfolio_cash\"", source)
 
     def test_persistent_storage_functions_exist(self):
