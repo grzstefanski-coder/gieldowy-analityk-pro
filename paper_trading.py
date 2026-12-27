@@ -138,6 +138,12 @@ def advance_paper_portfolio(
     if not all(isinstance(current.get(key), list) for key in
                ("positions", "closed_trades", "processed_forecast_ids")):
         raise ValueError("paper state lists are malformed")
+    if any(not isinstance(item, dict) for item in current["positions"] + current["closed_trades"]):
+        raise ValueError("paper state contains a malformed position or trade")
+    if not isinstance(current.get("halted"), bool):
+        raise ValueError("paper state halted flag is malformed")
+    if _positive(current.get("starting_cash")) is None or _positive(current.get("peak_equity")) is None:
+        raise ValueError("paper state capital values are malformed")
     try:
         cutoff = pd.Timestamp(as_of or datetime.now(timezone.utc))
         cutoff = cutoff.tz_localize("UTC") if cutoff.tzinfo is None else cutoff.tz_convert("UTC")
@@ -190,8 +196,10 @@ def advance_paper_portfolio(
             stop, target = float(position["stop_price"]), float(position["target_price"])
             exit_price, reason = None, None
             if low <= stop:
-                exit_price, reason = stop, "STOP"
+                # A gap below the stop is filled at the worse session Open.
+                exit_price, reason = min(stop, float(bar["Open"])), "STOP"
             elif high >= target:
+                # Do not assume price improvement on a gap above the target.
                 exit_price, reason = target, "TARGET"
             if exit_price is not None:
                 qty = float(position["quantity"])
@@ -314,7 +322,7 @@ def advance_paper_portfolio(
         }
         # The entry-day candle occurs after the modeled Open fill and must be checked too.
         entry_low, entry_high = float(entry_bar["Low"]), float(entry_bar["High"])
-        immediate_exit = stop if entry_low <= stop else (target if entry_high >= target else None)
+        immediate_exit = min(stop, float(entry_bar["Open"])) if entry_low <= stop else (target if entry_high >= target else None)
         if immediate_exit is not None:
             reason = "STOP" if entry_low <= stop else "TARGET"
             proceeds = qty * immediate_exit * fx
