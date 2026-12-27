@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality
 
 HORIZON = 10
 UNIVERSE = {
@@ -173,6 +173,8 @@ def run() -> int:
                 breakout.update(analyze_breakout_context(hist))
                 trend = analyze_trend_momentum(hist)
                 breakout.update(trend)
+                liquidity = assess_liquidity_quality(hist, market=market)
+                breakout.update(liquidity)
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
                     print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
@@ -210,6 +212,7 @@ def run() -> int:
                     breakout['breakout_rank_label'] = 'B – ŚREDNI'
                 elif breakout.get('breakout_rank_score', 0) > 0:
                     breakout['breakout_rank_label'] = 'C – NISKI'
+                breakout['breakout_rank_score'] = round(float(breakout.get('breakout_rank_score', 0)) * float(liquidity.get('liquidity_factor', 0.80)), 1)
                 if breakout.get('failed_breakout'):
                     breakout['breakout_rank_score'] = 0.0
                     breakout['breakout_rank_label'] = 'ZABLOKOWANY – FAŁSZYWE WYBICIE'
@@ -240,7 +243,7 @@ def run() -> int:
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
                     })
                     added += 1
-                print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | ranking={breakout.get('breakout_rank_score', 0)} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
+                print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | ranking={breakout.get('breakout_rank_score', 0)} | płynność={liquidity.get('liquidity_label')} | obrót_med={liquidity.get('median_turnover')} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
