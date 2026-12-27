@@ -335,7 +335,7 @@ def self_test() -> int:
     for market, symbol in probes.items():
         try:
             raw = yf.download(symbol, period="10d", interval="1d", auto_adjust=True,
-                              progress=False, threads=False)
+                              progress=False, threads=False, timeout=20)
             hist = normalize_history(raw, symbol)
             if hist.empty or not history_is_fresh(hist) or not validate_signal_history(hist).get("valid", False):
                 print(f"YAHOO {market} {symbol}: BRAK / NIEAKTUALNE / NIEPRAWIDŁOWE DANE")
@@ -357,14 +357,27 @@ def run() -> int:
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New signals are generated only while the corresponding exchange is open.
+    pending_tickers = {
+        str(item.get("ticker", "")).strip().upper()
+        for item in forecasts
+        if isinstance(item, dict) and item.get("source") == "ML Agent"
+        and item.get("status", "Oczekuje") == "Oczekuje"
+        and str(item.get("ticker", "")).strip()
+    }
     added = updated = evaluated = errors = 0
     for market in UNIVERSE:
+        market_active = market in active_set
+        symbols_to_scan = (UNIVERSE[market]["symbols"] if market_active else
+                           [symbol for symbol in UNIVERSE[market]["symbols"]
+                            if symbol.upper() in pending_tickers])
+        if not market_active and not symbols_to_scan:
+            continue
         benchmark_trend = {}
         benchmark_symbol = UNIVERSE[market].get("benchmark")
-        if benchmark_symbol:
+        if market_active and benchmark_symbol:
             try:
                 benchmark_raw = yf.download(benchmark_symbol, period="3y", interval="1d",
-                                            auto_adjust=True, progress=False, threads=False)
+                                            auto_adjust=True, progress=False, threads=False, timeout=20)
                 benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
                 if history_is_fresh(benchmark_hist):
                     benchmark_trend = analyze_trend_momentum(benchmark_hist)
@@ -373,10 +386,10 @@ def run() -> int:
                 print(f"{market} benchmark {benchmark_symbol}: {benchmark_trend.get('trend_state', 'BRAK DANYCH')}")
             except Exception as exc:
                 print(f"{market} benchmark {benchmark_symbol}: błąd {type(exc).__name__}: {exc}")
-        for symbol in UNIVERSE[market]["symbols"]:
+        for symbol in symbols_to_scan:
             try:
                 raw = yf.download(symbol, period="3y", interval="1d", auto_adjust=True,
-                                  progress=False, threads=False)
+                                  progress=False, threads=False, timeout=20)
                 hist = normalize_history(raw, symbol)
                 if hist.empty:
                     print(f"{market} {symbol}: brak danych")
