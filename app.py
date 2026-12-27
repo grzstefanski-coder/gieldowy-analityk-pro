@@ -8,7 +8,8 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog\nfrom signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons
+from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
