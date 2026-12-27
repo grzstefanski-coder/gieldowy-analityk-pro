@@ -1272,7 +1272,7 @@ with tab_report:
 
 with tab_ml:
     st.subheader("🤖 Model uczący się na historii notowań")
-    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Agent zapisuje własne prognozy, automatycznie rozlicza je po 10 sesjach i kalibruje prawdopodobieństwa na własnych zamkniętych prognozach, gdy zbierze wystarczająco dużo danych. Jakość sprawdzana jest w trzech chronologicznych foldach expanding-window; pomiędzy treningiem i walidacją pomijamy liczbę sesji równą horyzontowi prognozy, aby etykiety nie przeciekały do walidacji. Na końcu model jest trenowany na całej dostępnej historii.")
+    st.write("Model Random Forest jest trenowany ponownie na historycznych danych każdego instrumentu. Agent zapisuje własne prognozy, rozlicza je od otwarcia następnej sesji po pełnych 10 sesjach i kalibruje prawdopodobieństwa na własnych zamkniętych prognozach, gdy zbierze wystarczająco dużo danych. Jakość sprawdzana jest w trzech chronologicznych foldach expanding-window; pomiędzy treningiem i walidacją pomijamy liczbę sesji równą horyzontowi prognozy, aby etykiety nie przeciekały do walidacji. Na końcu model jest trenowany na całej dostępnej historii.")
     st.warning("Sygnały są eksperymentalne. Prawdopodobieństwo nie jest gwarancją, a test historyczny może nie odzwierciedlać przyszłości. Najpierw używaj portfela symulowanego.")
     ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
     ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
@@ -1410,7 +1410,7 @@ with tab_ml:
         st.write("- **SPRZEDAJ / UNIKAJ**: prawdopodobieństwo dodatniego ruchu wynosi 38% lub mniej.")
         st.write("- **OMIŃ / NISKA JAKOŚĆ**: walidacja poza próbą nie spełnia minimalnych progów jakości.")
         st.write("- **BRAK DANYCH**: za mało historii albo model nie może się wiarygodnie wytrenować.")
-        st.caption("Agent prowadzi dziennik własnych prognoz. Po 10 sesjach automatycznie ocenia wynik; po zebraniu co najmniej 40 zamkniętych prognoz (min. 10 wzrostowych i 10 spadkowych) próbuje kalibracji Platta. Kalibrację wdraża tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. Trening i ocena odbywają się przy uruchomieniu skanera ML, nie w tle 24/7.")
+        st.caption("Agent prowadzi dziennik własnych prognoz. Po wejściu na otwarciu następnej sesji i upływie 10 sesji automatycznie ocenia wynik; po zebraniu co najmniej 40 zamkniętych prognoz (min. 10 wzrostowych i 10 spadkowych) próbuje kalibracji Platta. Kalibrację wdraża tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. Trening i ocena odbywają się przy uruchomieniu skanera ML, nie w tle 24/7.")
     else:
         st.info("Uruchom trening, aby wygenerować sygnały dla wybranych rynków.")
 
