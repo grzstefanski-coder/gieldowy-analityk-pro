@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup
 
 HORIZON = 10
 UNIVERSE = {
@@ -169,6 +169,7 @@ def run() -> int:
                     and int(x.get("horizon", 0)) == HORIZON
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
+                breakout = detect_breakout_setup(hist)
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
                     print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
@@ -192,6 +193,7 @@ def run() -> int:
                     existing["latest_signal"] = signal
                     existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
+                    existing["breakout"] = breakout
                     updated += 1
                 else:
                     forecasts.append({
@@ -207,10 +209,11 @@ def run() -> int:
                         "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
                         "validation_brier": result.get("validation_brier"),
                         "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
-                        "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Dane dzienne Yahoo Finance.",
+                        "breakout": breakout,
+                        "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
                     })
                     added += 1
-                print(f"{market} {symbol}: {signal} ({probability:.1%})")
+                print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
