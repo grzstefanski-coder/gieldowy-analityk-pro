@@ -198,23 +198,46 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
         try:
             created = pd.Timestamp(item["created"])
             created = created.tz_localize("UTC") if created.tzinfo is None else created.tz_convert("UTC")
-            entry = float(item["entry_price"])
+            entry_raw = item.get("entry_price")
+            entry = None if entry_raw is None else float(entry_raw)
             probability = float(item["probability_up"])
             horizon_raw = item.get("horizon", HORIZON)
             horizon = int(horizon_raw)
             if (isinstance(horizon_raw, bool) or float(horizon_raw) != horizon or horizon < 1
-                    or not np.isfinite(entry) or entry <= 0
+                    or (item.get("entry_mode") != "next_session_open"
+                        and (entry is None or not np.isfinite(entry) or entry <= 0))
                     or not np.isfinite(probability) or not 0 <= probability <= 1):
                 continue
             if created > dates.iloc[-1]:
                 continue
-            later = hist.loc[dates.dt.date > created.date()].copy()
-            if len(later) < horizon:
-                continue
-            exit_price = float(pd.to_numeric(later.iloc[horizon - 1]["Close"], errors="coerce"))
-            if not np.isfinite(exit_price) or exit_price <= 0:
-                continue
-            pct = (exit_price / entry - 1) * 100
+            if item.get("entry_mode") == "next_session_open":
+                signal_date = pd.to_datetime(item.get("signal_date"), errors="coerce", utc=True)
+                if pd.isna(signal_date):
+                    continue
+                later = hist.loc[dates.dt.normalize() > signal_date.normalize()].copy()
+                if len(later) < horizon or not {"Open", "Close"}.issubset(later.columns):
+                    continue
+                actual_entry = float(pd.to_numeric(later.iloc[0]["Open"], errors="coerce"))
+                exit_price = float(pd.to_numeric(later.iloc[horizon - 1]["Close"], errors="coerce"))
+                entry_date = dates.loc[later.index[0]]
+                exit_date = dates.loc[later.index[horizon - 1]]
+                if (not np.isfinite(actual_entry) or actual_entry <= 0
+                        or not np.isfinite(exit_price) or exit_price <= 0):
+                    continue
+                item["entry_price"] = actual_entry
+                item["entry_date"] = entry_date.isoformat()
+                item["exit_date"] = exit_date.isoformat()
+                item["gross_return_pct"] = round((exit_price / actual_entry - 1) * 100, 4)
+                pct = (exit_price / actual_entry - 1) * 100
+            else:
+                # Preserve the scoring convention of already-recorded legacy forecasts.
+                later = hist.loc[dates.dt.date > created.date()].copy()
+                if len(later) < horizon:
+                    continue
+                exit_price = float(pd.to_numeric(later.iloc[horizon - 1]["Close"], errors="coerce"))
+                if not np.isfinite(exit_price) or exit_price <= 0:
+                    continue
+                pct = (exit_price / entry - 1) * 100
             target = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
             predicted = 1 if probability >= 0.5 else 0
             item["result_pct"] = round(pct, 3)
@@ -402,7 +425,10 @@ def run() -> int:
                         "ticker": symbol, "market": market, "source": "ML Agent",
                         "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
                         "horizon": HORIZON, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        "entry_price": float(hist.iloc[-1]["Close"]),
+                        "entry_mode": "next_session_open",
+                        "signal_date": pd.Timestamp(hist.iloc[-1]["Date"]).isoformat(),
+                        "entry_reference_price": float(hist.iloc[-1]["Close"]),
+                        "entry_price": None, "entry_date": None, "exit_date": None,
                         "raw_probability": float(raw_probability), "probability_up": float(probability),
                         "latest_probability_up": float(probability), "latest_raw_probability": float(raw_probability),
                         "latest_signal": signal, "market_regime": benchmark_trend.get("trend_state", "BRAK DANYCH"), "last_scanned": datetime.now(timezone.utc).isoformat(timespec="seconds"),
