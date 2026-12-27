@@ -335,6 +335,42 @@ def detect_breakout_setup(data: pd.DataFrame, lookback: int = 20,
     }
 
 
+
+def score_breakout_candidate(breakout: dict, probability_up: float | None = None,
+                             quality_gate_passed: bool = False,
+                             balanced_accuracy: float | None = None) -> dict:
+    """Rank breakout setups from 0-100 using transparent, bounded components."""
+    empty = {"breakout_rank_score": 0.0, "breakout_rank_label": "POZA RANKINGIEM"}
+    if not isinstance(breakout, dict):
+        return empty
+    status = breakout.get("breakout_status")
+    if status not in ("WYBICIE POTWIERDZONE", "PRZED WYBICIEM – OBSERWUJ"):
+        return empty
+    try:
+        strength = float(breakout.get("breakout_strength", 0))
+        volume = float(breakout.get("volume_ratio"))
+        distance = float(breakout.get("distance_to_resistance_pct"))
+        probability = float(probability_up) if probability_up is not None else 0.5
+        balanced = float(balanced_accuracy) if balanced_accuracy is not None else 0.5
+        if not all(np.isfinite(v) for v in (strength, volume, distance, probability, balanced)):
+            return empty
+    except (TypeError, ValueError, OverflowError):
+        return empty
+    if volume < 0 or not 0 <= probability <= 1 or not 0 <= balanced <= 1:
+        return empty
+    proximity = max(0.0, 1.0 - abs(distance) / 2.0) * 100.0
+    volume_component = min(100.0, max(0.0, volume / 2.0 * 100.0))
+    ml_component = max(0.0, min(100.0, (probability * 0.65 + balanced * 0.35) * 100.0))
+    quality_multiplier = 1.0 if quality_gate_passed else 0.75
+    status_bonus = 10.0 if status == "WYBICIE POTWIERDZONE" else 0.0
+    score = (0.35 * min(100.0, max(0.0, strength))
+             + 0.25 * volume_component + 0.20 * proximity
+             + 0.20 * ml_component + status_bonus)
+    score = float(np.clip(score * quality_multiplier, 0.0, 100.0))
+    label = "A – WYSOKI" if score >= 75 else "B – ŚREDNI" if score >= 55 else "C – NISKI"
+    return {"breakout_rank_score": round(score, 1), "breakout_rank_label": label}
+
+
 def calibrate_probability(raw_probability: float, forecasts: list,
                           min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
     """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
