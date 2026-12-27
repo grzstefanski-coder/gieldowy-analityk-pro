@@ -436,10 +436,10 @@ def run() -> int:
                 benchmark_raw = yf.download(benchmark_symbol, period="3y", interval="1d",
                                             auto_adjust=True, progress=False, threads=False, timeout=20)
                 benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
-                if history_is_fresh(benchmark_hist):
+                if history_is_fresh(benchmark_hist) and has_current_session_bar(benchmark_hist, market):
                     benchmark_trend = analyze_trend_momentum(benchmark_hist)
                 else:
-                    benchmark_trend = {"trend_state": "BRAK DANYCH", "reason": "Nieaktualne notowania benchmarku."}
+                    benchmark_trend = {"trend_state": "BRAK DANYCH", "reason": "Brak świeżej świecy benchmarku z bieżącej sesji."}
                 print(f"{market} benchmark {benchmark_symbol}: {benchmark_trend.get('trend_state', 'BRAK DANYCH')}")
             except Exception as exc:
                 print(f"{market} benchmark {benchmark_symbol}: błąd {type(exc).__name__}: {exc}")
