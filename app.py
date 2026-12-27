@@ -1052,6 +1052,35 @@ with tab_forecasts:
         for item in forecasts:
             rows.append({"Data": item.get("created", ""), "Ticker": item.get("ticker", ""), "Rynek": item.get("market", "Ręczna / nieoznaczona"), "Źródło": item.get("source", "Ręczna"), "Punkty": item.get("score", None), "Kierunek": item.get("direction", ""), "Horyzont": item.get("horizon", ""), "Cena startowa": item.get("entry_price", None), "Status": item.get("status", "Oczekuje"), "Wynik (%)": item.get("result_pct", None), "Uzasadnienie": item.get("note", "")})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        breakout_rows = []
+        for item in forecasts:
+            breakout = item.get("breakout") or {}
+            if breakout.get("breakout_status") not in ("WYBICIE POTWIERDZONE", "PRZED WYBICIEM – OBSERWUJ"):
+                continue
+            breakout_rows.append({
+                "Ranking": breakout.get("breakout_rank_score", 0),
+                "Klasa": breakout.get("breakout_rank_label", ""),
+                "Ticker": item.get("ticker", ""),
+                "Rynek": item.get("market", ""),
+                "Setup": breakout.get("breakout_status", ""),
+                "Opór": breakout.get("resistance"),
+                "Odległość od oporu (%)": breakout.get("distance_to_resistance_pct"),
+                "Wolumen / średnia": breakout.get("volume_ratio"),
+                "Prawdopodobieństwo ML (%)": round(float(item.get("latest_probability_up", item.get("probability_up", 0))) * 100, 1),
+                "Wejście ref.": breakout.get("entry_reference"),
+                "Stop ref.": breakout.get("stop_reference"),
+                "Cel ref.": breakout.get("target_reference"),
+                "Ostatni skan": item.get("last_scanned", item.get("created", "")),
+            })
+        if breakout_rows:
+            st.markdown("#### Ranking wykrytych wybić")
+            st.caption("Ranking 0-100 łączy siłę setupu, wolumen, bliskość oporu i ocenę ML. To filtr obserwacyjny, nie rekomendacja kupna; poziomy są orientacyjne i w walucie notowania.")
+            breakout_df = pd.DataFrame(breakout_rows).sort_values("Ranking", ascending=False)
+            st.dataframe(breakout_df, width="stretch", hide_index=True)
+            st.download_button("Pobierz ranking wybić CSV", data=breakout_df.to_csv(index=False).encode("utf-8-sig"),
+                               file_name="ranking_wybic.csv", mime="text/csv")
+        else:
+            st.info("Agent nie zapisał obecnie żadnego setupu przed wybiciem ani potwierdzonego wybicia.")
         if st.button("Sprawdź dojrzałe prognozy"):
             changed = 0
             for item in forecasts:
