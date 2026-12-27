@@ -527,7 +527,7 @@ def validate_market_data(data: pd.DataFrame) -> dict:
     prices = {col: pd.to_numeric(d[col], errors="coerce") for col in required}
     invalid_price = pd.Series(False, index=d.index)
     for col, values in prices.items():
-        invalid_price |= values.isna() | (values <= 0)
+        invalid_price |= values.isna() | ~np.isfinite(values) | (values <= 0)
     invalid_ohlc = (
         (prices["High"] < prices["Low"]) |
         (prices["High"] < prices["Open"]) |
@@ -550,9 +550,9 @@ def validate_market_data(data: pd.DataFrame) -> dict:
             issues.append("Daty nie są uporządkowane rosnąco.")
     if "Volume" in d:
         volume = pd.to_numeric(d["Volume"], errors="coerce")
-        bad_volume = volume.notna() & (volume < 0)
+        bad_volume = volume.isna() | ~np.isfinite(volume) | (volume < 0)
         if bad_volume.any():
-            issues.append(f"Ujemny wolumen w {int(bad_volume.sum())} wierszach.")
+            issues.append(f"Nieprawidłowy, niefinitywny lub ujemny wolumen w {int(bad_volume.sum())} wierszach.")
     return {"valid": len(issues) == 0, "rows": len(d), "issues": issues,
             "invalid_ohlc_rows": invalid_rows}
 
