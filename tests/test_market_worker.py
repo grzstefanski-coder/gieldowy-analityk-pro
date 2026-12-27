@@ -388,3 +388,20 @@ class ForecastUtcDateBoundaryTests(unittest.TestCase):
         self.assertTrue(evaluate_matured([forecast], "AAPL", history))
         self.assertEqual(forecast["entry_price"], 100.0)
         self.assertEqual(forecast["status"], "Trafna")
+
+
+class ForecastEvaluationIndexRobustnessTests(unittest.TestCase):
+    def test_scoring_does_not_depend_on_unique_dataframe_index(self):
+        dates = pd.bdate_range("2026-03-02", periods=7, tz="UTC")
+        history = pd.DataFrame({
+            "Date": dates, "Open": [100.0] * 7, "Close": [101.0] * 7,
+        }, index=[0, 0, 1, 1, 2, 2, 3])
+        forecast = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            "created": "2026-03-02T18:00:00Z",
+            "signal_date": dates[0].isoformat(),
+            "entry_mode": "next_session_open", "entry_price": None,
+            "probability_up": 0.8, "horizon": 5,
+        }
+        self.assertTrue(evaluate_matured([forecast], "AAPL", history))
+        self.assertEqual(forecast["entry_date"], dates[1].isoformat())
