@@ -99,7 +99,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "signal": "BRAK DANYCH", "probability_up": None,
         "validation_accuracy": None, "validation_balanced_accuracy": None,
         "validation_precision": None, "validation_brier": None,
-        "baseline_accuracy": None, "training_rows": 0, "validation_rows": 0,
+        "baseline_accuracy": None, "baseline_balanced_accuracy": None, "training_rows": 0, "validation_rows": 0,
         "validation_folds": 0, "horizon": horizon,
         "reason": "Za mało poprawnych danych do trenowania modelu.",
     }
@@ -145,6 +145,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
             "precision": float(precision_score(y_true, y_pred, zero_division=0)),
             "brier": float(brier_score_loss(y_true, probabilities)),
             "baseline": float(accuracy_score(y_true, np.full(len(y_true), majority))),
+            "baseline_balanced": float(balanced_accuracy_score(y_true, np.full(len(y_true), majority))),
         })
         validation_count += len(valid)
         last_train_count = len(train)
@@ -185,6 +186,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "validation_precision": mean("precision"),
         "validation_brier": brier_score,
         "baseline_accuracy": mean("baseline"),
+        "baseline_balanced_accuracy": mean("baseline_balanced"),
         "training_rows": len(labelled), "validation_rows": validation_count,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon, "reason": reason,
