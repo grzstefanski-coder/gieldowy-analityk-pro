@@ -272,10 +272,11 @@ def train_horizon_suite(data: pd.DataFrame, primary_result: dict | None = None,
     are diagnostic only: they do not create extra paper-trading orders.
     """
     try:
-        normalized = tuple(int(value) for value in horizons)
+        raw_horizons = tuple(horizons)
+        normalized = tuple(int(value) for value in raw_horizons)
         if (not normalized or len(set(normalized)) != len(normalized)
                 or any(isinstance(value, bool) or float(value) != int(value)
-                       or int(value) < 1 for value in horizons)):
+                       or int(value) < 1 for value in raw_horizons)):
             raise ValueError
         trees = int(diagnostic_estimators)
         if isinstance(diagnostic_estimators, bool) or float(diagnostic_estimators) != trees or not 50 <= trees <= 500:
