@@ -8,7 +8,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons
+from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog\nfrom signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -374,12 +374,12 @@ else:
     st.warning("Baza trwała nie jest jeszcze podłączona. W Streamlit Cloud pliki lokalne mogą zniknąć po restarcie.")
 
 portfolio = load_portfolio()
-tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts, tab_fundamentals, tab_report, tab_ml = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz", "Fundamenty i ryzyko", "Raport agenta", "Sygnały ML"])
+tab_analysis, tab_portfolio, tab_watchlist, tab_scanner, tab_backtest, tab_forecasts, tab_fundamentals, tab_report, tab_ml, tab_catalog = st.tabs(["Analiza spółki", "Portfel testowy", "Watchlista", "Skaner rynku", "Test historyczny", "Dziennik prognoz", "Fundamenty i ryzyko", "Raport agenta", "Sygnały ML", "Katalog spółek"])
 
 with tab_analysis:
     with st.sidebar:
         st.header("Ustawienia analizy")
-        ticker = st.text_input("Ticker", value="PKN.WA").strip().upper()
+        ticker = st.text_input("Ticker", value=st.session_state.get("catalog_selected_ticker", "PKN.WA"), key="analysis_ticker").strip().upper()
         period = st.selectbox("Historia", ["6mo", "1y", "2y", "5y"], index=2)
         st.caption("GPW: PKN.WA, KGH.WA • USA: AAPL, MSFT • Japonia: 8031.T • ETF: SXR8.DE")
         if st.button("Odśwież dane"):
@@ -1313,3 +1313,62 @@ with tab_ml:
 
 st.divider()
 st.caption("Uwaga: narzędzie edukacyjne. Ceny transakcji portfela testowego wpisuje użytkownik w PLN; bieżąca wycena i przeliczenia walutowe nie są jeszcze wdrożone. Dane rynkowe mogą być opóźnione lub niedostępne. Wyniki historyczne nie gwarantują przyszłych wyników.")
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def load_us_symbol_catalog(include_etfs: bool = True):
+    return download_us_catalog(include_etfs=include_etfs)
+
+
+with tab_catalog:
+    st.subheader("🏢 Katalog spółek i instrumentów")
+    st.write("Wyszukuj spółki po nazwie albo tickerze. Dla USA pobieramy pełny katalog symboli Nasdaq Trader (NASDAQ, NYSE, NYSE American i NYSE Arca). Dla GPW, Europy i Japonii wyszukujemy instrumenty na żądanie w globalnej wyszukiwarce Yahoo Finance.")
+    st.info("Nie istnieje jeden kompletny, darmowy i jednolity katalog wszystkich giełd świata. Dlatego katalog USA jest pobierany z katalogu giełdowego, a pozostałe rynki są przeszukiwane dynamicznie. Wyniki mogą obejmować ETF-y i inne papiery, nie tylko akcje zwykłe.")
+    catalog_market = st.selectbox("Rynek", ["USA – pełny katalog", "GPW", "Europa", "Japonia", "Wszystkie rynki"])
+    include_etfs = st.checkbox("Uwzględnij ETF-y i fundusze", value=True)
+    catalog_query = st.text_input("Nazwa spółki lub ticker", placeholder="Np. Orlen, Apple, Microsoft, 8031, PKN.WA")
+    search_clicked = st.button("Pobierz / wyszukaj spółki", type="primary")
+    if search_clicked:
+        try:
+            if catalog_market == "USA – pełny katalog":
+                with st.spinner("Pobieram aktualny katalog Nasdaq Trader..."):
+                    us_catalog = load_us_symbol_catalog(include_etfs)
+                matches = filter_catalog(us_catalog, catalog_query)
+                st.session_state["catalog_results"] = matches
+                st.session_state["catalog_source_note"] = f"Katalog USA: {len(us_catalog):,} instrumentów pobranych z Nasdaq Trader."
+            else:
+                market_key = {"GPW": "GPW", "Europa": "Europa", "Japonia": "Japonia",
+                              "Wszystkie rynki": "Wszystkie"}[catalog_market]
+                with st.spinner("Wyszukuję instrumenty w Yahoo Finance..."):
+                    matches = search_yahoo_symbols(catalog_query, market=market_key, count=100)
+                if not include_etfs and not matches.empty:
+                    matches = matches[~matches["Typ"].isin(["ETF", "Fundusz"])].reset_index(drop=True)
+                st.session_state["catalog_results"] = matches
+                st.session_state["catalog_source_note"] = "Wyniki wyszukiwarki Yahoo Finance; zakres zależy od indeksowania dostawcy."
+        except Exception as exc:
+            st.session_state["catalog_results"] = pd.DataFrame()
+            st.error(f"Nie udało się pobrać katalogu: {type(exc).__name__}. Spróbuj ponownie później.")
+    if "catalog_results" in st.session_state:
+        results = st.session_state["catalog_results"]
+        st.caption(st.session_state.get("catalog_source_note", ""))
+        st.caption(f"Znaleziono: {len(results)}")
+        if results.empty:
+            st.warning("Brak wyników. Spróbuj krótszej nazwy, innej pisowni albo symbolu giełdowego.")
+        else:
+            st.dataframe(results, width="stretch", hide_index=True)
+            selected_symbol = st.selectbox("Wybierz instrument", results["Ticker"].astype(str).tolist())
+            left, right = st.columns(2)
+            if left.button("Otwórz w analizie spółki"):
+                st.session_state["catalog_selected_ticker"] = selected_symbol
+                st.session_state["analysis_ticker"] = selected_symbol
+                st.rerun()
+            if right.button("Dodaj do watchlisty"):
+                current = st.session_state["custom_watchlist"]
+                if selected_symbol not in current:
+                    current.append(selected_symbol)
+                    st.session_state["custom_watchlist"] = current
+                    st.success(f"Dodano {selected_symbol} do watchlisty.")
+                else:
+                    st.info("Ten ticker jest już na watchliście.")
+    else:
+        st.caption("Wpisz co najmniej dwa znaki nazwy lub symbolu i uruchom wyszukiwanie.")
