@@ -19,11 +19,37 @@ def sample_prices(rows=620, seed=7):
 
 
 class SignalEngineTests(unittest.TestCase):
+    def test_flat_price_series_has_neutral_rsi(self):
+        data = pd.DataFrame({"Close": np.full(120, 100.0)})
+        features = build_features(data)
+        self.assertAlmostEqual(float(features["rsi14"].iloc[-1]), 50.0)
+
     def test_features_are_point_in_time_and_expected_columns_exist(self):
         features = build_features(sample_prices())
         self.assertIn("rsi14", features.columns)
         self.assertIn("return20", features.columns)
         self.assertTrue(features.iloc[-1].notna().any())
+
+    def test_train_rejects_non_integer_or_non_positive_horizon(self):
+        for horizon in (0, -1, 2.5, True, "bad"):
+            result = train_and_signal(sample_prices(), horizon=horizon)
+            self.assertEqual(result["signal"], "BRAK DANYCH")
+            self.assertIn("Horyzont", result["reason"])
+
+    def test_train_rejects_non_finite_or_non_positive_close(self):
+        data = sample_prices()
+        data.loc[10, "Close"] = np.inf
+        self.assertIn("dodatnie i skończone", train_and_signal(data)["reason"])
+        data.loc[10, "Close"] = 0
+        self.assertIn("dodatnie i skończone", train_and_signal(data)["reason"])
+
+    def test_train_rejects_duplicate_or_unordered_dates(self):
+        data = sample_prices()
+        data["Date"] = pd.date_range("2025-01-01", periods=len(data), freq="D")
+        data.loc[20, "Date"] = data.loc[19, "Date"]
+        self.assertIn("unikalne i rosnące", train_and_signal(data)["reason"])
+        data.loc[20, "Date"] = data.loc[19, "Date"] - pd.Timedelta(days=1)
+        self.assertIn("unikalne i rosnące", train_and_signal(data)["reason"])
 
     def test_insufficient_data_does_not_make_up_a_signal(self):
         result = train_and_signal(sample_prices(100))
@@ -44,7 +70,7 @@ class SignalEngineTests(unittest.TestCase):
         self.assertEqual(result["validation_method"], "3-fold expanding window; purged gap = forecast horizon")
         for metric in ("validation_accuracy", "validation_balanced_accuracy",
                        "validation_precision", "validation_brier", "baseline_accuracy",
-                       "baseline_balanced_accuracy"):
+                       "baseline_balanced_accuracy", "baseline_brier"):
             self.assertGreaterEqual(result[metric], 0.0)
             self.assertLessEqual(result[metric], 1.0)
 
@@ -53,6 +79,33 @@ class SignalEngineTests(unittest.TestCase):
         self.assertFalse(passes_signal_quality_gate(0.51, 0.20))
         self.assertFalse(passes_signal_quality_gate(0.60, 0.25))
         self.assertFalse(passes_signal_quality_gate(float("nan"), 0.20))
+
+    def test_calibration_rejects_non_finite_or_out_of_range_input(self):
+        for value in (float("nan"), float("inf"), -0.1, 1.1, None):
+            result = calibrate_probability(value, [])
+            self.assertFalse(result["applied"])
+            self.assertIsNone(result["probability"])
+
+    def test_calibration_rejects_invalid_minimum_sample_setting(self):
+        for minimum in (0, 10, 20.5, "invalid", True):
+            result = calibrate_probability(0.7, [], min_samples=minimum)
+            self.assertFalse(result["applied"])
+            self.assertIsNone(result["probability"])
+
+    def test_calibration_ignores_malformed_forecast_records(self):
+        forecasts = [
+            {"source": "ML Agent", "status": "Trafna", "ml_target": 1,
+             "raw_probability": float("nan"), "created": "2026-01-01"},
+            {"source": "ML Agent", "status": "Trafna", "ml_target": 1,
+             "raw_probability": 0.8, "created": "not-a-date"},
+            {"source": "ML Agent", "status": "Trafna", "ml_target": 1,
+             "raw_probability": 1.5, "created": "2026-01-01"},
+            {"source": "ML Agent", "status": "Trafna", "ml_target": 1,
+             "raw_probability": 0.8, "created": "2026-01-01"},
+        ]
+        result = calibrate_probability(0.7, forecasts)
+        self.assertFalse(result["applied"])
+        self.assertEqual(result["samples"], 1)
 
     def test_calibration_waits_for_enough_closed_ml_forecasts(self):
         result = calibrate_probability(0.7, [])
@@ -86,6 +139,8 @@ class SignalEngineTests(unittest.TestCase):
         self.assertLess(result["candidate_brier"], result["baseline_brier"] - 0.002)
         self.assertGreater(result["probability"], 0.5)
         self.assertLess(result["probability"], 0.8)
+        self.assertGreaterEqual(result["probability"], 0.0)
+        self.assertLessEqual(result["probability"], 1.0)
 
     def test_position_sizing_respects_risk_budget_and_allocation_cap(self):
         from signal_engine import calculate_position_size

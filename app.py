@@ -8,7 +8,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -1142,7 +1142,7 @@ with tab_ml:
     st.warning("Sygnały są eksperymentalne. Prawdopodobieństwo nie jest gwarancją, a test historyczny może nie odzwierciedlać przyszłości. Najpierw używaj portfela symulowanego.")
     ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
     ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
-    st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: kierunek po 10 sesjach • próg KUP: 62%")
+    st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: zwrot powyżej {TARGET_RETURN_THRESHOLD * 100:.1f}% po 10 sesjach • próg KUP: 62%")
 
     # Widoczny postęp samouczenia i gotowość kalibracji.
     learning_log = [x for x in load_forecasts() if x.get("source") == "ML Agent"]
@@ -1189,8 +1189,9 @@ with tab_ml:
                         pct = (exit_price / float(item["entry_price"]) - 1) * 100
                         item["result_pct"] = round(pct, 3)
                         item["exit_price"] = exit_price
-                        item["ml_target"] = 1 if pct > 0.5 else 0
-                        item["status"] = "Trafna" if ((pct > 0 and item.get("direction") == "Wzrost") or (pct < 0 and item.get("direction") == "Spadek")) else "Nietrafna"
+                        item["ml_target"] = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
+                        predicted_target = 1 if item.get("direction") == "Wzrost" else 0
+                        item["status"] = "Trafna" if item["ml_target"] == predicted_target else "Nietrafna"
                         item["evaluated"] = pd.Timestamp.now().isoformat(timespec="seconds")
                         forecasts_changed = True
                     except (KeyError, TypeError, ValueError, ZeroDivisionError):
@@ -1245,6 +1246,8 @@ with tab_ml:
                     "Bramka jakości": "ZALICZONA" if result.get("quality_gate_passed") else "ODRZUCONA",
                     "Balanced accuracy (%)": round(result["validation_balanced_accuracy"] * 100, 1) if result["validation_balanced_accuracy"] is not None else None,
                     "Baseline balanced accuracy (%)": round(result["baseline_balanced_accuracy"] * 100, 1) if result["baseline_balanced_accuracy"] is not None else None,
+                    "Przewaga nad baseline (p.p.)": round((result["validation_balanced_accuracy"] - result["baseline_balanced_accuracy"]) * 100, 1) if result["validation_balanced_accuracy"] is not None and result["baseline_balanced_accuracy"] is not None else None,
+                    "Baseline Brier": round(result["baseline_brier"], 3) if result["baseline_brier"] is not None else None,
                     "Foldy walidacji": result["validation_folds"],
                     "Próba treningowa": result["training_rows"], "Próba testowa": result["validation_rows"],
                     "Uzasadnienie": result["reason"] + " " + calibration.get("reason", ""),
@@ -1282,7 +1285,7 @@ with tab_ml:
         st.dataframe(ml_result, use_container_width=True, hide_index=True)
         st.download_button("Pobierz sygnały ML CSV", data=ml_result.to_csv(index=False).encode("utf-8-sig"), file_name="sygnaly_ml_gieldowy_analityk.csv", mime="text/csv")
         st.markdown("#### Ranking okazji")
-        st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. W obrębie grupy decyduje jakość modelu: 60% balanced accuracy i 40% (1 − Brier score). To ranking diagnostyczny, nie prognoza zysku.")
+        st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. Kolumna „Przewaga nad baseline” porównuje balanced accuracy modelu z prostym przewidywaniem klasy większościowej na tych samych foldach; wynik ujemny oznacza, że model przegrał z baseline. W obrębie grupy ranking nadal ma charakter diagnostyczny, nie prognozy zysku.")
         st.markdown("#### Jak czytać sygnały")
         st.write("- **KUP**: prawdopodobieństwo dodatniego ruchu przekracza 62%.")
         st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")

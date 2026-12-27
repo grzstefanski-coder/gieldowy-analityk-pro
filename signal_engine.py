@@ -24,6 +24,9 @@ FEATURES = [
 FORWARD_SESSIONS = 10
 MIN_TRAIN_ROWS = 180
 VALIDATION_FOLDS = 3
+TARGET_RETURN_THRESHOLD = 0.005
+MIN_CALIBRATION_SAMPLES = 40
+MIN_CALIBRATION_CLASS_SAMPLES = 10
 
 
 def build_features(data: pd.DataFrame) -> pd.DataFrame:
@@ -41,6 +44,7 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     rsi = 100 - 100 / (1 + rs)
     rsi = rsi.mask((loss == 0) & (gain > 0), 100)
     rsi = rsi.mask((gain == 0) & (loss > 0), 0)
+    rsi = rsi.mask((gain == 0) & (loss == 0), 50)
     returns = close.pct_change()
     if {"High", "Low"}.issubset(d.columns):
         high = pd.to_numeric(d["High"], errors="coerce")
@@ -99,18 +103,35 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "signal": "BRAK DANYCH", "probability_up": None,
         "validation_accuracy": None, "validation_balanced_accuracy": None,
         "validation_precision": None, "validation_brier": None,
-        "baseline_accuracy": None, "baseline_balanced_accuracy": None, "training_rows": 0, "validation_rows": 0,
+        "baseline_accuracy": None, "baseline_balanced_accuracy": None,
+        "baseline_brier": None, "training_rows": 0, "validation_rows": 0,
         "validation_folds": 0, "horizon": horizon,
         "reason": "Za mało poprawnych danych do trenowania modelu.",
     }
-    if horizon < 1 or data is None or len(data) < MIN_TRAIN_ROWS + horizon + 60:
+    try:
+        horizon_value = int(horizon)
+        valid_horizon = not isinstance(horizon, bool) and float(horizon) == horizon_value and horizon_value >= 1
+    except (TypeError, ValueError, OverflowError):
+        valid_horizon = False
+        horizon_value = FORWARD_SESSIONS
+    if not valid_horizon:
+        return {**empty, "reason": "Horyzont musi być dodatnią liczbą całkowitą sesji."}
+    if data is None or data.empty or "Close" not in data:
         return empty
+    if len(data) < MIN_TRAIN_ROWS + horizon_value + 60:
+        return empty
+    close = pd.to_numeric(data["Close"], errors="coerce")
+    if close.isna().any() or not np.isfinite(close).all() or (close <= 0).any():
+        return {**empty, "reason": "Ceny zamknięcia muszą być dodatnie i skończone."}
+    if "Date" in data.columns:
+        dates = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+        if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
+            return {**empty, "reason": "Daty notowań muszą być poprawne, unikalne i rosnące."}
 
     features = build_features(data)
-    close = pd.to_numeric(data["Close"], errors="coerce")
     forward_return = close.shift(-horizon) / close - 1
     labelled = features.copy()
-    labelled["target"] = (forward_return > 0.005).astype(float)
+    labelled["target"] = (forward_return > TARGET_RETURN_THRESHOLD).astype(float)
     labelled.loc[forward_return.isna(), "target"] = np.nan
     labelled = labelled.dropna(subset=["target"])
     if len(labelled) < MIN_TRAIN_ROWS + 90 or labelled["target"].nunique() < 2:
@@ -138,14 +159,18 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         y_true = valid["target"].astype(int)
         probabilities = model.predict_proba(valid[FEATURES])[:, list(model.classes_).index(1)]
         y_pred = (probabilities >= 0.5).astype(int)
-        majority = int(train["target"].mean() >= 0.5)
+        majority_probability = float(train["target"].mean())
+        majority = int(majority_probability >= 0.5)
+        baseline_predictions = np.full(len(y_true), majority)
+        baseline_probabilities = np.full(len(y_true), majority_probability)
         fold_metrics.append({
             "accuracy": float(accuracy_score(y_true, y_pred)),
             "balanced": float(balanced_accuracy_score(y_true, y_pred)),
             "precision": float(precision_score(y_true, y_pred, zero_division=0)),
             "brier": float(brier_score_loss(y_true, probabilities)),
-            "baseline": float(accuracy_score(y_true, np.full(len(y_true), majority))),
-            "baseline_balanced": float(balanced_accuracy_score(y_true, np.full(len(y_true), majority))),
+            "baseline": float(accuracy_score(y_true, baseline_predictions)),
+            "baseline_balanced": float(balanced_accuracy_score(y_true, baseline_predictions)),
+            "baseline_brier": float(brier_score_loss(y_true, baseline_probabilities)),
         })
         validation_count += len(valid)
         last_train_count = len(train)
@@ -187,6 +212,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "validation_brier": brier_score,
         "baseline_accuracy": mean("baseline"),
         "baseline_balanced_accuracy": mean("baseline_balanced"),
+        "baseline_brier": mean("baseline_brier"),
         "training_rows": len(labelled), "validation_rows": validation_count,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon, "reason": reason,
@@ -195,52 +221,89 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     }
 
 
-def calibrate_probability(raw_probability: float, forecasts: list, min_samples: int = 40) -> dict:
-    """Learn a Platt-style probability calibrator from matured prior ML forecasts.
+def calibrate_probability(raw_probability: float, forecasts: list,
+                          min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
+    """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
 
-    Uses only previously evaluated ML predictions. The calibrator is deployed only
-    when it beats the uncalibrated probabilities on a chronological holdout.
+    The calibrator is deployed only when it beats raw probabilities on a
+    chronological holdout. Invalid records never enter the fit or score.
     """
     from sklearn.linear_model import LogisticRegression
 
     try:
         raw = float(raw_probability)
-    except (TypeError, ValueError):
-        return {"probability": None, "applied": False, "samples": 0, "reason": "Brak prawidłowego prawdopodobieństwa."}
-    raw = min(max(raw, 1e-5), 1 - 1e-5)
-    history = [
-        item for item in (forecasts or [])
-        if item.get("source") == "ML Agent"
-        and item.get("status") in ("Trafna", "Nietrafna")
-        and item.get("ml_target") in (0, 1)
-        and item.get("raw_probability") is not None
-    ]
-    if len(history) < min_samples:
+        minimum = int(min_samples)
+        if isinstance(min_samples, bool) or float(min_samples) != minimum or minimum < 20:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {"probability": None, "applied": False, "samples": 0,
+                "reason": "Nieprawidłowe prawdopodobieństwo lub minimalna liczba próbek (minimum 20)."}
+    if not np.isfinite(raw) or not 0 <= raw <= 1:
+        return {"probability": None, "applied": False, "samples": 0,
+                "reason": "Prawdopodobieństwo musi być skończoną wartością 0–1."}
+    raw = float(np.clip(raw, 1e-5, 1 - 1e-5))
+
+    history = []
+    for item in forecasts or []:
+        if not isinstance(item, dict) or item.get("source") != "ML Agent":
+            continue
+        if item.get("status") not in ("Trafna", "Nietrafna"):
+            continue
+        try:
+            probability = float(item.get("raw_probability"))
+            target_value = float(item.get("ml_target"))
+            created = pd.to_datetime(item.get("created"), errors="coerce", utc=True)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (target_value not in (0.0, 1.0) or not np.isfinite(probability)
+                or not 0 <= probability <= 1 or pd.isna(created)):
+            continue
+        history.append((created, probability, int(target_value)))
+
+    if len(history) < minimum:
         return {"probability": raw, "applied": False, "samples": len(history),
-                "reason": f"Potrzeba co najmniej {min_samples} zamkniętych prognoz ML."}
-    history = sorted(history, key=lambda x: str(x.get("created", "")))
-    x = np.array([float(x["raw_probability"]) for x in history], dtype=float)
-    y = np.array([int(x["ml_target"]) for x in history], dtype=int)
-    if min(np.sum(y == 0), np.sum(y == 1)) < 10:
-        return {"probability": raw, "applied": False, "samples": len(history),
-                "reason": "Za mało przykładów jednej z klas (minimum 10 na klasę)."}
-    logits = np.log(np.clip(x, 1e-5, 1 - 1e-5) / (1 - np.clip(x, 1e-5, 1 - 1e-5))).reshape(-1, 1)
+                "reason": f"Potrzeba co najmniej {minimum} poprawnych, zamkniętych prognoz ML."}
+    history.sort(key=lambda row: row[0])
+    x = np.array([row[1] for row in history], dtype=float)
+    y = np.array([row[2] for row in history], dtype=int)
     split = max(10, int(len(y) * 0.8))
-    if len(y) - split < 10 or len(np.unique(y[:split])) < 2:
+    train_y, holdout_y = y[:split], y[split:]
+    if (min(np.sum(train_y == 0), np.sum(train_y == 1)) < MIN_CALIBRATION_CLASS_SAMPLES
+            or min(np.sum(holdout_y == 0), np.sum(holdout_y == 1)) < 2):
         return {"probability": raw, "applied": False, "samples": len(history),
-                "reason": "Za mało danych do niezależnego sprawdzenia kalibracji."}
-    candidate = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
-    candidate.fit(logits[:split], y[:split])
-    holdout = candidate.predict_proba(logits[split:])[:, 1]
-    baseline_brier = float(np.mean((x[split:] - y[split:]) ** 2))
-    candidate_brier = float(np.mean((holdout - y[split:]) ** 2))
+                "reason": "Za mało przykładów obu klas w treningu lub holdoucie chronologicznym."}
+
+    clipped = np.clip(x, 1e-5, 1 - 1e-5)
+    logits = np.log(clipped / (1 - clipped)).reshape(-1, 1)
+    try:
+        candidate = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
+        candidate.fit(logits[:split], train_y)
+        holdout = candidate.predict_proba(logits[split:])[:, 1]
+        baseline_brier = float(np.mean((x[split:] - holdout_y) ** 2))
+        candidate_brier = float(np.mean((holdout - holdout_y) ** 2))
+    except (ValueError, FloatingPointError):
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Kalibracja nie powiodła się numerycznie; zachowano prawdopodobieństwo bazowe."}
+    if not np.isfinite(baseline_brier) or not np.isfinite(candidate_brier):
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Wynik kalibracji jest niefinitywny; zachowano model bazowy.",
+                "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
     if candidate_brier >= baseline_brier - 0.002:
         return {"probability": raw, "applied": False, "samples": len(history),
                 "reason": "Kalibracja nie poprawia wyniku na niezależnym fragmencie; zachowano model bazowy.",
                 "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
-    final = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
-    final.fit(logits, y)
-    calibrated = float(final.predict_proba([[np.log(raw / (1 - raw))]])[0, 1])
+    try:
+        final = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
+        final.fit(logits, y)
+        calibrated = float(final.predict_proba([[np.log(raw / (1 - raw))]])[0, 1])
+    except (ValueError, FloatingPointError):
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Końcowa kalibracja nie powiodła się; zachowano model bazowy.",
+                "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
+    if not np.isfinite(calibrated):
+        return {"probability": raw, "applied": False, "samples": len(history),
+                "reason": "Kalibracja zwróciła nieprawidłową wartość; zachowano model bazowy."}
+    calibrated = float(np.clip(calibrated, 0.0, 1.0))
     return {"probability": calibrated, "applied": True, "samples": len(history),
             "reason": "Kalibracja zaakceptowana po poprawie Brier score na chronologicznym holdoucie.",
             "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
