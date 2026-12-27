@@ -318,3 +318,14 @@ class ForecastEvaluationInputHardeningTests(unittest.TestCase):
         item, history = self._forecast(ticker=" aapl ")
         self.assertTrue(evaluate_matured([item], "AAPL", history))
         self.assertEqual(item["status"], "Trafna")
+
+
+class MarketClosedEvaluationSchedulingTests(unittest.TestCase):
+    def test_worker_evaluates_matured_forecasts_even_when_all_markets_closed(self):
+        import inspect
+        import market_worker
+        source = inspect.getsource(market_worker.run)
+        self.assertIn("for market in UNIVERSE:", source)
+        self.assertIn("if evaluate_matured(forecasts, symbol, hist):", source)
+        self.assertIn("if market not in active_set:", source)
+        self.assertNotIn("if not active:\n", source)
