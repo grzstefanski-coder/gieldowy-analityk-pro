@@ -498,3 +498,31 @@ class SupabaseStateRevisionValidationTests(unittest.TestCase):
         with patch("market_worker.requests.get", return_value=response):
             with self.assertRaises(RuntimeError):
                 load_forecast_state("https://example.supabase.co", "secret")
+
+
+class ExchangeLocalDateNormalizationTests(unittest.TestCase):
+    def test_timezone_aware_tokyo_daily_bars_keep_exchange_session_date(self):
+        dates = pd.date_range("2026-12-28", periods=2, freq="D", tz="Asia/Tokyo")
+        raw = pd.DataFrame({
+            "Open": [100.0, 101.0], "High": [102.0, 103.0],
+            "Low": [99.0, 100.0], "Close": [101.0, 102.0],
+            "Volume": [1000, 1100],
+        }, index=dates)
+        normalized = normalize_history(raw, "8031.T")
+        self.assertEqual(normalized.iloc[0]["Date"].date().isoformat(), "2026-12-28")
+        from market_worker import has_current_session_bar
+        now = datetime(2026, 12, 28, 1, 0, tzinfo=timezone.utc)
+        self.assertTrue(has_current_session_bar(normalized, "Japonia", now))
+
+    def test_timezone_aware_new_york_daily_bars_keep_exchange_session_date(self):
+        dates = pd.date_range("2026-12-28", periods=2, freq="D", tz="America/New_York")
+        raw = pd.DataFrame({
+            "Open": [100.0, 101.0], "High": [102.0, 103.0],
+            "Low": [99.0, 100.0], "Close": [101.0, 102.0],
+            "Volume": [1000, 1100],
+        }, index=dates)
+        normalized = normalize_history(raw, "AAPL")
+        self.assertEqual(normalized.iloc[0]["Date"].date().isoformat(), "2026-12-28")
+        from market_worker import has_current_session_bar
+        now = datetime(2026, 12, 28, 15, 0, tzinfo=timezone.utc)
+        self.assertTrue(has_current_session_bar(normalized, "USA", now))
