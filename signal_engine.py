@@ -570,6 +570,69 @@ def assess_breakout_risk_reward(breakout: dict, min_reward_risk: float = 1.5,
     }
 
 
+
+def assess_liquidity_quality(data: pd.DataFrame, market: str = "USA",
+                            lookback: int = 20) -> dict:
+    """Estimate tradability from daily turnover and zero-volume frequency.
+
+    Turnover is measured in the instrument's quote currency; thresholds differ
+    by market. Intraday high-low range is only a volatility proxy, not a quoted spread.
+    """
+    empty = {
+        "liquidity_label": "BRAK DANYCH", "median_turnover": None,
+        "zero_volume_days_pct": None, "median_intraday_range_pct": None,
+        "liquidity_factor": 0.80,
+        "liquidity_reason": "Brak wystarczających danych do oceny płynności.",
+    }
+    required = {"High", "Low", "Close", "Volume"}
+    if data is None or data.empty or not required.issubset(data.columns):
+        return empty
+    try:
+        n = int(lookback)
+        if isinstance(lookback, bool) or float(lookback) != n or n < 5 or len(data) < n:
+            return empty
+        recent = data.tail(n)
+        high = pd.to_numeric(recent["High"], errors="coerce")
+        low = pd.to_numeric(recent["Low"], errors="coerce")
+        close = pd.to_numeric(recent["Close"], errors="coerce")
+        volume = pd.to_numeric(recent["Volume"], errors="coerce")
+        values = pd.concat([high, low, close, volume], axis=1)
+        if not np.isfinite(values.to_numpy(dtype=float)).all():
+            return empty
+        if (close <= 0).any() or (low <= 0).any() or (high < low).any() or (volume < 0).any():
+            return {**empty, "liquidity_reason": "Niepoprawne dane OHLCV."}
+        turnover = close * volume
+        median_turnover = float(turnover.median())
+        zero_pct = float((volume <= 0).mean() * 100.0)
+        range_pct = float(((high - low) / close * 100.0).median())
+        thresholds = {
+            "GPW": (1_000_000.0, 250_000.0),
+            "USA": (5_000_000.0, 1_000_000.0),
+            "Europa": (2_000_000.0, 500_000.0),
+            "Japonia": (300_000_000.0, 75_000_000.0),
+        }
+        strong, acceptable = thresholds.get(market, thresholds["USA"])
+        if zero_pct >= 10 or median_turnover < acceptable:
+            label, factor = "NISKA PŁYNNOŚĆ", 0.50
+        elif median_turnover < strong or zero_pct > 0:
+            label, factor = "ŚREDNIA PŁYNNOŚĆ", 0.80
+        else:
+            label, factor = "WYSOKA PŁYNNOŚĆ", 1.0
+        return {
+            "liquidity_label": label,
+            "median_turnover": round(median_turnover, 2),
+            "zero_volume_days_pct": round(zero_pct, 2),
+            "median_intraday_range_pct": round(range_pct, 3),
+            "liquidity_factor": factor,
+            "liquidity_reason": (
+                f"Mediana obrotu z {n} sesji: {median_turnover:,.0f} w walucie notowania; "
+                f"sesje bez wolumenu: {zero_pct:.1f}%. Zakres High-Low nie jest rzeczywistym spreadem."
+            ),
+        }
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        return empty
+
+
 def calibrate_probability(raw_probability: float, forecasts: list,
                           min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
     """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
