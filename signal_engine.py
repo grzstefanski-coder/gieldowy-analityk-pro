@@ -371,6 +371,102 @@ def score_breakout_candidate(breakout: dict, probability_up: float | None = None
     return {"breakout_rank_score": round(score, 1), "breakout_rank_label": label}
 
 
+
+def analyze_breakout_context(data: pd.DataFrame, lookback: int = 20,
+                             recent_sessions: int = 5) -> dict:
+    """Classify recent breakout follow-through, failed breakouts, retests and accumulation.
+
+    All resistance levels are computed from prior bars only. This is a daily-bar
+    context filter; intraday confirmation and order-book data are not available.
+    """
+    empty = {
+        "breakout_context": "BRAK DANYCH", "failed_breakout": False,
+        "retest_holding": False, "volume_accumulation": False,
+        "context_reason": "Brak wystarczających danych OHLCV.",
+    }
+    required = {"High", "Low", "Close", "Volume"}
+    if data is None or data.empty or not required.issubset(data.columns):
+        return empty
+    try:
+        n, recent = int(lookback), int(recent_sessions)
+        if (isinstance(lookback, bool) or isinstance(recent_sessions, bool)
+                or float(lookback) != n or float(recent_sessions) != recent
+                or n < 5 or recent < 2):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "context_reason": "Nieprawidłowe parametry analizy kontekstu."}
+    if len(data) < n + max(20, recent) + 2:
+        return empty
+
+    d = data.reset_index(drop=True)
+    high = pd.to_numeric(d["High"], errors="coerce")
+    low = pd.to_numeric(d["Low"], errors="coerce")
+    close = pd.to_numeric(d["Close"], errors="coerce")
+    volume = pd.to_numeric(d["Volume"], errors="coerce")
+    vals = pd.concat([high, low, close, volume], axis=1)
+    if (not np.isfinite(vals.to_numpy(dtype=float)).all()
+            or (high <= 0).any() or (low <= 0).any() or (close <= 0).any()
+            or (volume < 0).any() or (high < low).any()
+            or (close > high).any() or (close < low).any()):
+        return {**empty, "context_reason": "Niepoprawne lub niekompletne OHLCV."}
+
+    resistance = high.shift(1).rolling(n, min_periods=n).max()
+    avg_volume = volume.shift(1).rolling(20, min_periods=15).mean()
+    breakout = (close > resistance * 1.005) & (volume >= avg_volume * 1.5)
+    recent_start = max(0, len(d) - recent - 1)
+    breakout_indices = [i for i in range(recent_start, len(d) - 1)
+                        if bool(breakout.iloc[i]) and pd.notna(resistance.iloc[i])]
+    latest_close = float(close.iloc[-1])
+    latest_low = float(low.iloc[-1])
+    latest_volume = float(volume.iloc[-1])
+    latest_avg = float(avg_volume.iloc[-1]) if pd.notna(avg_volume.iloc[-1]) else np.nan
+
+    if breakout_indices:
+        last_i = breakout_indices[-1]
+        level = float(resistance.iloc[last_i])
+        if latest_close < level * 0.995:
+            return {
+                "breakout_context": "FAŁSZYWE WYBICIE – OSTRZEŻENIE",
+                "failed_breakout": True, "retest_holding": False,
+                "volume_accumulation": False,
+                "context_resistance": round(level, 6),
+                "context_reason": "Po wybiciu kurs wrócił poniżej przełamanego oporu; ryzyko pułapki na kupujących.",
+            }
+        if latest_low <= level * 1.01 and latest_close >= level * 0.995:
+            return {
+                "breakout_context": "RETEST OPORU – UTRZYMANIE",
+                "failed_breakout": False, "retest_holding": True,
+                "volume_accumulation": False,
+                "context_resistance": round(level, 6),
+                "context_reason": "Kurs wrócił w okolice przełamanego poziomu i zamknął się przy/powyżej niego; retest wymaga dalszego potwierdzenia.",
+            }
+
+    # Accumulation proxy: elevated volume, close in upper 30% of daily range,
+    # and positive 5-session OBV change. It is not institutional-flow data.
+    spread = (high - low).replace(0, np.nan)
+    close_location = (close - low) / spread
+    signed_volume = np.sign(close.diff()).fillna(0) * volume
+    obv = signed_volume.cumsum()
+    accumulation = (
+        (latest_avg > 0) and (latest_volume >= latest_avg * 1.2)
+        and pd.notna(close_location.iloc[-1]) and close_location.iloc[-1] >= 0.70
+        and len(obv) >= 6 and float(obv.iloc[-1] - obv.iloc[-6]) > 0
+    )
+    if accumulation:
+        return {
+            "breakout_context": "AKUMULACJA – SYGNAŁ WSTĘPNY",
+            "failed_breakout": False, "retest_holding": False,
+            "volume_accumulation": True,
+            "context_reason": "Podwyższony wolumen, zamknięcie w górnej części świecy i dodatnia zmiana OBV; wskaźnik pośredni, nie dowód zakupów instytucji.",
+        }
+    return {
+        "breakout_context": "BRAK POTWIERDZENIA",
+        "failed_breakout": False, "retest_holding": False,
+        "volume_accumulation": False,
+        "context_reason": "Brak świeżego potwierdzenia retestu lub warunków akumulacji.",
+    }
+
+
 def calibrate_probability(raw_probability: float, forecasts: list,
                           min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
     """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
