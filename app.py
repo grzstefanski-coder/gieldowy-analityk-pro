@@ -1422,7 +1422,23 @@ with tab_catalog:
                 display["Zmiana %"] = display["Zmiana %"].map(
                     lambda value: f"{value:+.2f}%" if pd.notna(value) else "n/d"
                 )
-                st.dataframe(display, width="stretch", hide_index=True)
+                market_sections = [
+                    ("🇵🇱 GPW – Polska", "GPW"),
+                    ("🇺🇸 USA", "USA"),
+                    ("🇪🇺 Europa", "Europa"),
+                    ("🇯🇵 Japonia", "Japonia"),
+                    ("🌐 Pozostałe rynki", "Inny"),
+                ]
+                known_markets = {market for _, market in market_sections}
+                for section_title, market_name in market_sections:
+                    market_rows = display[display["Rynek"].fillna("Inny") == market_name]
+                    if not market_rows.empty:
+                        st.markdown(f"#### {section_title} · {len(market_rows)}")
+                        st.dataframe(market_rows, width="stretch", hide_index=True)
+                other_rows = display[~display["Rynek"].fillna("Inny").isin(known_markets)]
+                if not other_rows.empty:
+                    st.markdown(f"#### 🌐 Inne / nierozpoznane rynki · {len(other_rows)}")
+                    st.dataframe(other_rows, width="stretch", hide_index=True)
                 st.caption("Zielony/czerwony kierunek pokazuje zmianę względem poprzedniej sesji, 5 sesji lub ok. 21 sesji. Dane zależą od dostępności Yahoo Finance; nie są notowaniem giełdowym tick-by-tick.")
             selected_symbol = st.selectbox("Wybierz instrument", results["Ticker"].astype(str).tolist())
             left, right = st.columns(2)
