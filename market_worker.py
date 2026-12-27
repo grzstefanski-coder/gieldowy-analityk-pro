@@ -17,6 +17,7 @@ import yfinance as yf
 
 from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
 from notifications import email_settings, send_email, reserve_instant_alert, reserve_daily_report, format_opportunity_alert, format_daily_report
+from paper_trading import empty_paper_state, advance_paper_portfolio
 
 HORIZON = 10
 UNIVERSE = {
@@ -212,6 +213,109 @@ def save_forecasts(url: str, key: str, forecasts: list[dict],
         rows = []
     if not isinstance(rows, list) or not rows:
         raise RuntimeError("Konflikt zapisu prognoz: stan Supabase zmienił się od ostatniego odczytu; bezpiecznie pominięto nadpisanie.")
+
+
+
+def load_paper_state(url: str, key: str) -> tuple[dict, str | None, bool]:
+    """Load the isolated forward paper ledger; a missing migration disables it safely."""
+    response = requests.get(
+        f"{url}/rest/v1/paper_portfolio",
+        params={"id": "eq.1", "select": "state,updated_at"},
+        headers=supabase_headers(key), timeout=25,
+    )
+    if response.status_code in (400, 404) and "paper_portfolio" in (response.text or ""):
+        print("PAPER TRADING WYŁĄCZONY: uruchom supabase_paper_trading_migration.sql.")
+        return empty_paper_state(), None, False
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows, list):
+        raise RuntimeError("Supabase zwrócił nieprawidłowy format paper_portfolio.")
+    if not rows:
+        initial = empty_paper_state()
+        created = requests.post(
+            f"{url}/rest/v1/paper_portfolio",
+            params={"on_conflict": "id"},
+            headers={**supabase_headers(key), "Prefer": "resolution=ignore-duplicates,return=minimal"},
+            json={"id": 1, "state": initial, "updated_at": datetime.now(timezone.utc).isoformat()},
+            timeout=25,
+        )
+        created.raise_for_status()
+        response = requests.get(
+            f"{url}/rest/v1/paper_portfolio",
+            params={"id": "eq.1", "select": "state,updated_at"},
+            headers=supabase_headers(key), timeout=25,
+        )
+        response.raise_for_status()
+        rows = response.json()
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("Nie udało się zainicjalizować paper_portfolio.")
+    state = rows[0].get("state")
+    revision = rows[0].get("updated_at")
+    if not isinstance(state, dict) or not isinstance(revision, str) or not revision.strip():
+        raise RuntimeError("Nieprawidłowy stan lub brak wersji paper_portfolio; odmowa zapisu.")
+    return state, revision, True
+
+
+def save_paper_state(url: str, key: str, state: dict, expected_updated_at: str) -> None:
+    """Compare-and-swap save: never overwrite a newer paper ledger."""
+    if not isinstance(expected_updated_at, str) or not expected_updated_at.strip():
+        raise RuntimeError("Brak wersji paper_portfolio; odmowa niezabezpieczonego zapisu.")
+    response = requests.patch(
+        f"{url}/rest/v1/paper_portfolio",
+        params={"id": "eq.1", "updated_at": f"eq.{expected_updated_at}"},
+        headers={**supabase_headers(key), "Prefer": "return=representation"},
+        json={"state": state, "updated_at": datetime.now(timezone.utc).isoformat()},
+        timeout=25,
+    )
+    response.raise_for_status()
+    try:
+        rows = response.json()
+    except ValueError:
+        rows = []
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("Konflikt zapisu paper trading: stan bazy zmienił się od ostatniego odczytu.")
+
+
+def ticker_currency(symbol: str) -> str | None:
+    ticker = str(symbol).strip().upper()
+    if ticker.endswith(".WA"):
+        return "PLN"
+    if ticker.endswith(".T"):
+        return "JPY"
+    if ticker.endswith((".DE", ".AS", ".PA")):
+        return "EUR"
+    if ticker.endswith(".L"):
+        return "GBP"
+    if ticker.endswith(".SW"):
+        return "CHF"
+    if ticker and "." not in ticker:
+        return "USD"
+    return None
+
+
+def load_paper_fx_rates(tickers: set[str]) -> dict[str, float]:
+    """Fetch current PLN conversion rates; missing quotes block new foreign entries."""
+    currencies = {ticker_currency(ticker) for ticker in tickers}
+    rates = {"PLN": 1.0}
+    for currency in sorted(c for c in currencies if c and c != "PLN"):
+        try:
+            raw = yf.download(
+                f"{currency}PLN=X", period="5d", interval="1d",
+                auto_adjust=True, progress=False, threads=False, timeout=20,
+            )
+            if raw.empty or "Close" not in raw:
+                continue
+            close = raw["Close"]
+            if isinstance(close, pd.DataFrame):
+                close = close.iloc[:, 0]
+            values = pd.to_numeric(close, errors="coerce").dropna()
+            if not values.empty:
+                rate = float(values.iloc[-1])
+                if np.isfinite(rate) and rate > 0:
+                    rates[currency] = rate
+        except Exception as exc:
+            print(f"PAPER FX {currency}/PLN: błąd {type(exc).__name__}: {exc}")
+    return rates
 
 
 def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -441,6 +545,7 @@ def run() -> int:
     # Verify Supabase connectivity on every scheduled run, including weekends.
     stored_state = load_forecast_state(url, key)
     forecasts = stored_state["forecasts"]
+    paper_state, paper_revision, paper_enabled = load_paper_state(url, key)
     expected_updated_at = stored_state.get("updated_at")
     notification_state = stored_state.get("notification_state", {})
     notifications_enabled = bool(stored_state.get("notifications_enabled", False))
@@ -458,6 +563,7 @@ def run() -> int:
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New daily-candle signals are generated only in the exchange's post-close scan window.
+    open_position_tickers = {str(p.get("ticker", "")).strip().upper() for p in paper_state.get("positions", []) if isinstance(p, dict) and p.get("ticker")}
     pending_tickers = {
         str(item.get("ticker", "")).strip().upper()
         for item in forecasts
@@ -465,6 +571,8 @@ def run() -> int:
         and item.get("status", "Oczekuje") == "Oczekuje"
         and str(item.get("ticker", "")).strip()
     }
+    pending_tickers |= open_position_tickers
+    histories_for_paper = {}
     added = updated = evaluated = errors = 0
     for market in UNIVERSE:
         market_active = market in active_set
@@ -500,6 +608,7 @@ def run() -> int:
                     print(f"{market} {symbol}: pominięto — ostatnia świeca jest nieaktualna lub ma datę z przyszłości")
                     errors += 1
                     continue
+                histories_for_paper[symbol] = hist.copy()
                 if evaluate_matured(forecasts, symbol, hist):
                     evaluated += 1
                 if market not in active_set or not has_current_session_bar(hist, market):
@@ -613,6 +722,29 @@ def run() -> int:
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
+
+    if paper_enabled:
+        fx_rates = load_paper_fx_rates(set(histories_for_paper))
+        next_paper_state, paper_events = advance_paper_portfolio(
+            paper_state, forecasts, histories_for_paper, fx_rates
+        )
+        old_compare = {k: v for k, v in paper_state.items() if k != "updated_at"}
+        new_compare = {k: v for k, v in next_paper_state.items() if k != "updated_at"}
+        if old_compare != new_compare:
+            save_paper_state(url, key, next_paper_state, paper_revision)
+        paper_state = next_paper_state
+        for event in paper_events:
+            print(f"PAPER: {event}")
+        print(
+            f"PAPER PORTFEL: equity={paper_state.get('equity_pln', paper_state.get('cash', 0)):.2f} PLN; "
+            f"gotówka={paper_state.get('cash', 0):.2f} PLN; "
+            f"otwarte pozycje={len(paper_state.get('positions', []))}; "
+            f"zamknięte={len(paper_state.get('closed_trades', []))}; "
+            f"blokada={'TAK' if paper_state.get('halted') else 'NIE'}"
+        )
+    else:
+        paper_events = []
+
     if (notifications_enabled and smtp_configured
             and datetime.now(timezone.utc).hour >= 22
             and reserve_daily_report(notification_state, today_utc)):
