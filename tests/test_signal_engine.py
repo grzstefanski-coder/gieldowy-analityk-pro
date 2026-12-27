@@ -775,6 +775,14 @@ class BreakoutDetectionTests(unittest.TestCase):
         self.assertGreater(result["target_reference"], result["entry_reference"])
         self.assertLess(result["stop_reference"], result["entry_reference"])
 
+    def test_breakout_target_is_independent_measured_move_not_fixed_two_r(self):
+        from signal_engine import detect_breakout_setup, assess_breakout_risk_reward
+        result = detect_breakout_setup(self.make_history())
+        self.assertEqual(result["target_reference"], 110.0)
+        risk = assess_breakout_risk_reward(result)
+        self.assertFalse(risk["risk_reward_passed"])
+        self.assertNotEqual(risk["reward_risk_ratio"], 2.0)
+
     def test_flags_pre_breakout_watch_but_not_confirmed(self):
         from signal_engine import detect_breakout_setup
         result = detect_breakout_setup(self.make_history(last_close=99.0, last_high=100.0, last_volume=1400))
