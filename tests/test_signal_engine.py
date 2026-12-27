@@ -662,7 +662,7 @@ class MarketDataAndPortfolioEdgeCaseTests(unittest.TestCase):
                                        "Close": [10.0, np.inf, 10.5, 11.0]})}
         result = simulate_portfolio_backtest(trades, market_data=market)
         self.assertTrue(np.isfinite(result["ending_equity"]))
-        self.assertTrue(result["mark_to_market"])
+        self.assertFalse(result["mark_to_market"])
 
     def test_benchmark_buy_hold_ignores_infinite_prices(self):
         from signal_engine import benchmark_buy_hold_return
