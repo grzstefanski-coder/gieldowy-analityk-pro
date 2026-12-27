@@ -2,9 +2,6 @@ name: SMTP test
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/smtp-test.yml'
 
 permissions:
   contents: read
