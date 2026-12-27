@@ -1746,3 +1746,179 @@ def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
         return empty
     return {"return_pct": float(ticker_returns.mean()), "tickers": int(len(ticker_returns)),
             "reason": "Średnia równo ważona skumulowanych zwrotów tickerów; transakcje każdego tickera są sekwencyjne."}
+
+
+
+def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker: dict,
+                                   horizon: int = FORWARD_SESSIONS,
+                                   entry_threshold: float = 0.62,
+                                   round_trip_cost_pct: float = 0.20) -> dict:
+    """Compare ML, a fixed momentum rule and buy-and-hold over identical OOS windows.
+
+    Predictions must be chronological out-of-sample predictions produced without
+    fitting on their own labels. Momentum entries are restricted to the exact
+    signal dates available to ML; buy-and-hold spans the same OOS signal window.
+    All strategies use next-session execution and the same round-trip cost.
+    This is diagnostic only and never changes paper-trading eligibility.
+    """
+    empty = {
+        "status": "invalid_input", "strategies": {}, "horizon": None,
+        "round_trip_cost_pct": None, "oos_signal_count": 0,
+        "reason": "Nieprawidłowe dane lub prognozy OOS.",
+        "paper_trading_eligible": False,
+    }
+    try:
+        holding = int(horizon)
+        threshold, cost = float(entry_threshold), float(round_trip_cost_pct)
+        if (isinstance(horizon, bool) or float(horizon) != holding or holding < 1
+                or isinstance(entry_threshold, bool) or not np.isfinite(threshold)
+                or not 0.5 < threshold <= 1
+                or isinstance(round_trip_cost_pct, bool) or not np.isfinite(cost)
+                or not 0 <= cost < 100):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "reason": "Nieprawidłowy horyzont, próg wejścia lub koszt transakcyjny."}
+    if not isinstance(data_by_ticker, dict) or not isinstance(predictions_by_ticker, dict):
+        return empty
+
+    strategy_trades = {"ml": [], "momentum": [], "buy_and_hold": []}
+    signal_count, window_dates = 0, []
+    for ticker, predictions in predictions_by_ticker.items():
+        symbol = str(ticker).strip().upper()
+        history = data_by_ticker.get(ticker)
+        if (not symbol or not isinstance(history, pd.DataFrame) or history.empty
+                or not {"Date", "Open", "Close"}.issubset(history.columns)):
+            continue
+        if not isinstance(predictions, (list, pd.DataFrame)):
+            continue
+        rows = predictions.to_dict("records") if isinstance(predictions, pd.DataFrame) else predictions
+        valid_rows = []
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            stamp = pd.to_datetime(item.get("signal_date"), errors="coerce", utc=True)
+            probability = item.get("probability_up")
+            if isinstance(probability, bool):
+                continue
+            try:
+                probability = float(probability)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if pd.isna(stamp) or not np.isfinite(probability) or not 0 <= probability <= 1:
+                continue
+            valid_rows.append({"signal_date": stamp, "probability_up": probability})
+        if not valid_rows:
+            continue
+        valid_rows.sort(key=lambda row: row["signal_date"])
+        dates = pd.to_datetime(history.reset_index(drop=True)["Date"], errors="coerce", utc=True)
+        if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
+            continue
+        date_positions = {stamp.normalize(): idx for idx, stamp in enumerate(dates)}
+        valid_rows = [row for row in valid_rows if row["signal_date"].normalize() in date_positions]
+        if not valid_rows:
+            continue
+        oos_dates = {row["signal_date"].normalize() for row in valid_rows}
+        signal_count += len(oos_dates)
+        window_dates.extend(oos_dates)
+
+        ml = backtest_oos_probabilities(
+            history, valid_rows, horizon=holding, entry_threshold=threshold,
+            round_trip_cost_pct=cost,
+        )
+        if not ml.empty:
+            ml = ml.copy()
+            ml["Ticker"] = symbol
+            strategy_trades["ml"].extend(ml.to_dict("records"))
+
+        momentum = backtest_long_signals(
+            history, horizon=holding, round_trip_cost_pct=cost
+        )
+        if not momentum.empty:
+            momentum = momentum.copy()
+            momentum_dates = pd.to_datetime(momentum["signal_date"], errors="coerce", utc=True).dt.normalize()
+            momentum = momentum[momentum_dates.isin(oos_dates)].copy()
+            if not momentum.empty:
+                momentum["Ticker"] = symbol
+                strategy_trades["momentum"].extend(momentum.to_dict("records"))
+
+        # One passive position per ticker, from the first OOS signal to the
+        # final OOS signal's horizon. Both endpoints are based only on OOS dates.
+        ordered_positions = sorted(
+            date_positions[stamp] for stamp in oos_dates if stamp in date_positions
+        )
+        if not ordered_positions:
+            continue
+        entry_position = ordered_positions[0] + 1
+        exit_position = ordered_positions[-1] + holding
+        frame = history.reset_index(drop=True)
+        if entry_position >= len(frame) or exit_position >= len(frame):
+            continue
+        opens = pd.to_numeric(frame["Open"], errors="coerce")
+        closes = pd.to_numeric(frame["Close"], errors="coerce")
+        entry_price, exit_price = float(opens.iloc[entry_position]), float(closes.iloc[exit_position])
+        if (not np.isfinite(entry_price) or not np.isfinite(exit_price)
+                or entry_price <= 0 or exit_price <= 0):
+            continue
+        gross = (exit_price / entry_price - 1) * 100
+        strategy_trades["buy_and_hold"].append({
+            "Ticker": symbol,
+            "signal_date": dates.iloc[ordered_positions[0]],
+            "entry_date": dates.iloc[entry_position],
+            "exit_date": dates.iloc[exit_position],
+            "gross_return_pct": gross,
+            "net_return_pct": gross - cost,
+        })
+
+    def summarize(trades):
+        if not trades:
+            return {
+                "trades": 0, "tickers": 0, "win_rate_pct": None,
+                "mean_net_return_pct": None, "median_net_return_pct": None,
+                "profit_factor": None, "equal_weight_compounded_return_pct": None,
+            }
+        frame = pd.DataFrame(trades)
+        returns = pd.to_numeric(frame["net_return_pct"], errors="coerce")
+        returns = returns[np.isfinite(returns)]
+        if returns.empty:
+            return {
+                "trades": 0, "tickers": 0, "win_rate_pct": None,
+                "mean_net_return_pct": None, "median_net_return_pct": None,
+                "profit_factor": None, "equal_weight_compounded_return_pct": None,
+            }
+        wins, losses = returns[returns > 0], -returns[returns < 0]
+        profit_factor = float(wins.sum() / losses.sum()) if losses.sum() > 0 else None
+        ticker_returns = []
+        for _ticker, group in frame.assign(_net=returns).dropna(subset=["_net"]).groupby("Ticker"):
+            ordered = group
+            if "exit_date" in group:
+                ordered = group.sort_values("exit_date", kind="stable")
+            values = pd.to_numeric(ordered["_net"], errors="coerce")
+            if (values < -100).any():
+                continue
+            ticker_returns.append(float(((1 + values / 100).prod() - 1) * 100))
+        equal_weight = float(np.mean(ticker_returns)) if ticker_returns else None
+        return {
+            "trades": int(len(returns)), "tickers": int(frame["Ticker"].nunique()),
+            "win_rate_pct": float((returns > 0).mean() * 100),
+            "mean_net_return_pct": float(returns.mean()),
+            "median_net_return_pct": float(returns.median()),
+            "profit_factor": profit_factor,
+            "equal_weight_compounded_return_pct": equal_weight,
+        }
+
+    summaries = {name: summarize(trades) for name, trades in strategy_trades.items()}
+    return {
+        "status": "ok" if signal_count else "insufficient_oos_predictions",
+        "strategies": summaries,
+        "trades": strategy_trades,
+        "horizon": holding,
+        "entry_threshold": threshold,
+        "round_trip_cost_pct": cost,
+        "oos_signal_count": signal_count,
+        "oos_window_start": min(window_dates).isoformat() if window_dates else None,
+        "oos_window_end": max(window_dates).isoformat() if window_dates else None,
+        "momentum_rule": "Close > SMA20 > SMA50 and RSI14 in [50, 70], evaluated at signal close",
+        "execution": "Sygnał po zamknięciu; wejście na następnym Open; wyjście na Close po horyzoncie",
+        "reason": "Porównanie diagnostyczne na wspólnych datach OOS; koszty round-trip odjęte od każdej transakcji.",
+        "paper_trading_eligible": False,
+    }
