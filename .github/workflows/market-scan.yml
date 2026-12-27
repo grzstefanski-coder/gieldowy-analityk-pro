@@ -9,7 +9,7 @@ on:
       - '.github/workflows/market-scan.yml'
   schedule:
     # GitHub cron uses UTC. The worker itself checks each exchange's local session.
-    - cron: "*/15 0-21 * * 1-5"
+    - cron: "*/15 0-23 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -39,4 +39,10 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM: ${{ secrets.SMTP_FROM }}
+          REPORT_EMAIL: ${{ secrets.REPORT_EMAIL }}
         run: python market_worker.py
