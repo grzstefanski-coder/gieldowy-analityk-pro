@@ -467,6 +467,67 @@ def analyze_breakout_context(data: pd.DataFrame, lookback: int = 20,
     }
 
 
+
+def analyze_trend_momentum(data: pd.DataFrame) -> dict:
+    """Assess trend alignment, momentum and short-term extension using daily OHLC."""
+    empty = {
+        "trend_state": "BRAK DANYCH", "trend_strength": 0.0,
+        "momentum_20_pct": None, "rsi14": None, "overextended": False,
+        "trend_buy_filter": False, "trend_reason": "Za mało danych do oceny trendu.",
+    }
+    if data is None or data.empty or not {"Close", "High", "Low"}.issubset(data.columns):
+        return empty
+    close = pd.to_numeric(data["Close"], errors="coerce")
+    high = pd.to_numeric(data["High"], errors="coerce")
+    low = pd.to_numeric(data["Low"], errors="coerce")
+    if len(data) < 220 or not all(np.isfinite(x.to_numpy(dtype=float)).all() for x in (close, high, low)):
+        return empty
+    if (close <= 0).any() or (high < low).any() or (close > high).any() or (close < low).any():
+        return {**empty, "trend_reason": "Niepoprawne dane OHLC."}
+
+    sma20, sma50, sma200 = close.rolling(20).mean(), close.rolling(50).mean(), close.rolling(200).mean()
+    delta = close.diff()
+    gain, loss = delta.clip(lower=0).rolling(14).mean(), -delta.clip(upper=0).rolling(14).mean()
+    rs = gain / loss.replace(0, np.nan)
+    rsi = 100 - 100 / (1 + rs)
+    rsi = rsi.mask((loss == 0) & (gain > 0), 100)
+    rsi = rsi.mask((gain == 0) & (loss > 0), 0)
+    rsi = rsi.mask((gain == 0) & (loss == 0), 50)
+    prev = close.shift(1)
+    tr = pd.concat([high-low, (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
+    atr = tr.rolling(14).mean()
+    latest = float(close.iloc[-1])
+    v20, v50, v200 = float(sma20.iloc[-1]), float(sma50.iloc[-1]), float(sma200.iloc[-1])
+    latest_rsi, latest_atr = float(rsi.iloc[-1]), float(atr.iloc[-1])
+    momentum = float(close.iloc[-1] / close.iloc[-21] - 1) * 100
+    slope50 = float(sma50.iloc[-1] / sma50.iloc[-21] - 1) * 100
+    bullish = latest > v200 and v20 > v50 > v200 and slope50 > 0
+    bearish = latest < v200 and v20 < v50 < v200 and slope50 < 0
+    components = [
+        latest > v200, v20 > v50, v50 > v200,
+        slope50 > 0, momentum > 0,
+    ]
+    strength = float(sum(bool(x) for x in components) * 20)
+    overextended = latest > v20 + 2.5 * latest_atr or latest_rsi >= 78
+    if bullish:
+        state, reason = "TREND WZROSTOWY", "Kurs powyżej SMA200, średnie ułożone wzrostowo i dodatnie nachylenie SMA50."
+    elif bearish:
+        state, reason = "TREND SPADKOWY", "Kurs poniżej SMA200, średnie ułożone spadkowo i ujemne nachylenie SMA50."
+    else:
+        state, reason = "TREND MIESZANY / BOCZNY", "Brak pełnego potwierdzenia trendu przez SMA20, SMA50, SMA200 i momentum."
+    if overextended:
+        reason += " Kurs krótkoterminowo rozciągnięty względem SMA20/ATR lub RSI; ryzyko gonienia ceny."
+    return {
+        "trend_state": state, "trend_strength": strength,
+        "momentum_20_pct": round(momentum, 3), "rsi14": round(latest_rsi, 2),
+        "sma20": round(v20, 6), "sma50": round(v50, 6), "sma200": round(v200, 6),
+        "sma50_slope_20_pct": round(slope50, 3),
+        "overextended": bool(overextended),
+        "trend_buy_filter": bool(bullish and not overextended),
+        "trend_reason": reason,
+    }
+
+
 def calibrate_probability(raw_probability: float, forecasts: list,
                           min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
     """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
