@@ -716,8 +716,11 @@ with tab_backtest:
         progress.empty()
         st.session_state["backtest_data_quality"] = data_quality_issues
         st.session_state["backtest_rejected_data"] = rejected_data
-        if all_returns:
-            bt = pd.concat(all_returns, ignore_index=True)
+        if all_returns or ml_oos_returns:
+            bt = (pd.concat(all_returns, ignore_index=True) if all_returns else
+                  pd.DataFrame(columns=["signal_date", "entry_date", "exit_date", "entry_price",
+                                        "exit_price", "gross_return_pct", "net_return_pct",
+                                        "Rynek", "Ticker"]))
             st.session_state["backtest_results"] = bt
             st.session_state["backtest_ml_oos_results"] = (
                 pd.concat(ml_oos_returns, ignore_index=True) if ml_oos_returns else pd.DataFrame()
