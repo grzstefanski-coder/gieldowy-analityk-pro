@@ -137,13 +137,13 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     required_ohlc = {"Open", "High", "Low", "Close"}
     if not required_ohlc.issubset(data.columns):
         return {**empty, "reason": "Model wymaga kompletnych danych OHLC; wolumen może być opcjonalny."}
-    integrity = validate_market_data(data)
-    if not integrity.get("valid", False):
-        return {**empty, "reason": "Nieprawidłowe dane OHLC: " + "; ".join(integrity.get("issues", []))}
     if "Date" in data.columns:
         dates = pd.to_datetime(data["Date"], errors="coerce", utc=True)
         if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
             return {**empty, "reason": "Daty notowań muszą być poprawne, unikalne i rosnące."}
+    integrity = validate_market_data(data)
+    if not integrity.get("valid", False):
+        return {**empty, "reason": "Nieprawidłowe dane OHLC: " + "; ".join(integrity.get("issues", []))}
 
     features = build_features(data)
     empty["horizon"] = horizon_value
