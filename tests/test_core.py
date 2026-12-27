@@ -17,7 +17,7 @@ def load_pure_function(name):
     )
     if node is None:
         raise AssertionError(f"Nie znaleziono funkcji {name} w app.py")
-    namespace = {"pd": pd, "STARTING_CASH": 2200.0}
+    namespace = {"pd": pd, "STARTING_CASH": 2000.0}
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(APP_SOURCE), "exec"), namespace)
     return namespace[name]
 
@@ -104,6 +104,11 @@ class ApplicationStructureTests(unittest.TestCase):
         }
         used_names = {node.id for node in ast.walk(TREE) if isinstance(node, ast.Name)}
         self.assertTrue("np" not in used_names or "np" in imported_aliases)
+
+    def test_default_paper_capital_matches_project_plan(self):
+        source = APP_SOURCE.read_text(encoding="utf-8")
+        self.assertIn("STARTING_CASH = 2000.0", source)
+        self.assertNotIn("value=2200.0, step=100.0, key=\"bt_portfolio_cash\"", source)
 
     def test_persistent_storage_functions_exist(self):
         names = {
