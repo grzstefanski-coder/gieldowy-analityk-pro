@@ -1183,8 +1183,8 @@ def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0
 
 def validate_market_data(data: pd.DataFrame) -> dict:
     """Check common OHLCV integrity issues without silently repairing market data."""
-    if data is None or data.empty:
-        return {"valid": False, "rows": 0, "issues": ["Brak danych."], "invalid_ohlc_rows": 0}
+    if not isinstance(data, pd.DataFrame) or data.empty:
+        return {"valid": False, "rows": 0, "issues": ["Brak danych lub nieprawidłowy typ."], "invalid_ohlc_rows": 0}
     issues = []
     required = {"Open", "High", "Low", "Close"}
     missing = sorted(required - set(data.columns))
@@ -1192,6 +1192,8 @@ def validate_market_data(data: pd.DataFrame) -> dict:
         issues.append("Brak kolumn OHLC: " + ", ".join(missing))
         return {"valid": False, "rows": len(data), "issues": issues, "invalid_ohlc_rows": 0}
     d = data.copy()
+    if not d.columns.is_unique:
+        return {"valid": False, "rows": len(d), "issues": ["Nazwy kolumn nie są unikalne."], "invalid_ohlc_rows": 0}
     prices = {col: pd.to_numeric(d[col], errors="coerce") for col in required}
     invalid_price = pd.Series(False, index=d.index)
     for col, values in prices.items():
@@ -1217,6 +1219,8 @@ def validate_market_data(data: pd.DataFrame) -> dict:
         if not dates.dropna().is_monotonic_increasing:
             issues.append("Daty nie są uporządkowane rosnąco.")
     if "Volume" in d:
+        if pd.api.types.is_bool_dtype(d["Volume"]):
+            issues.append("Wolumen nie może mieć typu logicznego.")
         volume = pd.to_numeric(d["Volume"], errors="coerce")
         bad_volume = volume.isna() | ~np.isfinite(volume) | (volume < 0)
         if bad_volume.any():
@@ -1565,15 +1569,20 @@ def assess_strategy_deterioration(forecasts, min_recent: int = 10,
 def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
     """Compound each ticker's sequential net trades, then equal-weight ticker returns."""
     empty = {"return_pct": None, "tickers": 0, "reason": "Brak transakcji strategii."}
-    if trades is None or trades.empty or not {"Ticker", "net_return_pct"}.issubset(trades.columns):
+    if not isinstance(trades, pd.DataFrame) or trades.empty or not {"Ticker", "net_return_pct"}.issubset(trades.columns):
         return empty
     d = trades[["Ticker", "net_return_pct"]].copy()
-    d["Ticker"] = d["Ticker"].astype(str).str.strip()
+    d["Ticker"] = d["Ticker"].where(d["Ticker"].notna(), "").astype(str).str.strip().str.upper()
     d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
-    d = d.dropna(subset=["Ticker", "net_return_pct"])
+    d = d.dropna(subset=["net_return_pct"])
     d = d[(d["Ticker"] != "") & np.isfinite(d["net_return_pct"])]
     if d.empty or (d["net_return_pct"] < -100).any():
         return {**empty, "reason": "Nieprawidłowe zwroty transakcji."}
+    if "exit_date" in trades.columns:
+        d["exit_date"] = pd.to_datetime(trades.loc[d.index, "exit_date"], errors="coerce", utc=True)
+        if d["exit_date"].isna().any():
+            return {**empty, "reason": "Brak poprawnych dat wyjścia — nie można ustalić kolejności transakcji."}
+        d = d.sort_values(["Ticker", "exit_date"], kind="stable")
     ticker_returns = (d.groupby("Ticker")["net_return_pct"]
                       .apply(lambda values: float(((1 + values / 100).prod() - 1) * 100)))
     if ticker_returns.empty:
