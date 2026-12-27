@@ -822,5 +822,51 @@ class BreakoutDetectionTests(unittest.TestCase):
         data.loc[10, "High"] = np.nan
         self.assertEqual(detect_breakout_setup(data)["breakout_status"], "BRAK DANYCH")
 
+
+class BreakoutContextTests(unittest.TestCase):
+    def make_context_history(self):
+        rows = 90
+        close = np.full(rows, 95.0)
+        high = np.full(rows, 100.0)
+        low = np.full(rows, 90.0)
+        volume = np.full(rows, 1000.0)
+        close[-2], high[-2], low[-2], volume[-2] = 106.0, 108.0, 104.0, 2000.0
+        close[-1], high[-1], low[-1], volume[-1] = 106.0, 107.0, 105.0, 900.0
+        return pd.DataFrame({"High": high, "Low": low, "Close": close, "Volume": volume})
+
+    def test_detects_failed_breakout_and_retest_hold(self):
+        from signal_engine import analyze_breakout_context
+        data = self.make_context_history()
+        retest = analyze_breakout_context(data)
+        self.assertEqual(retest["breakout_context"], "RETEST OPORU – UTRZYMANIE")
+        self.assertTrue(retest["retest_holding"])
+        data.loc[len(data)-1, ["High", "Low", "Close", "Volume"]] = [99.0, 97.0, 98.0, 1200.0]
+        failed = analyze_breakout_context(data)
+        self.assertEqual(failed["breakout_context"], "FAŁSZYWE WYBICIE – OSTRZEŻENIE")
+        self.assertTrue(failed["failed_breakout"])
+
+    def test_accumulation_proxy_requires_volume_and_strong_close(self):
+        from signal_engine import analyze_breakout_context
+        rows = 90
+        close = np.linspace(80.0, 100.0, rows)
+        data = pd.DataFrame({
+            "High": close + 2.0, "Low": close - 2.0, "Close": close,
+            "Volume": np.full(rows, 1000.0),
+        })
+        data.loc[rows-1, "Volume"] = 1500.0
+        data.loc[rows-1, "Close"] = 101.5
+        data.loc[rows-1, "High"] = 102.0
+        result = analyze_breakout_context(data)
+        self.assertEqual(result["breakout_context"], "AKUMULACJA – SYGNAŁ WSTĘPNY")
+        self.assertTrue(result["volume_accumulation"])
+
+    def test_context_rejects_bad_ohlcv(self):
+        from signal_engine import analyze_breakout_context
+        data = self.make_context_history()
+        data.loc[0, "Volume"] = -1
+        result = analyze_breakout_context(data)
+        self.assertEqual(result["breakout_context"], "BRAK DANYCH")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
