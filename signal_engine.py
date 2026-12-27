@@ -116,7 +116,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "validation_precision": None, "validation_brier": None,
         "baseline_accuracy": None, "baseline_balanced_accuracy": None,
         "baseline_brier": None, "training_rows": 0, "validation_rows": 0,
-        "validation_folds": 0, "horizon": horizon,
+        "validation_folds": 0, "horizon": horizon, "oos_predictions": [],
         "reason": "Za mało poprawnych danych do trenowania modelu.",
     }
     try:
@@ -131,6 +131,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         return empty
     if len(data) < MIN_TRAIN_ROWS + horizon_value + 60:
         return empty
+    data = data.reset_index(drop=True).copy()
     close = pd.to_numeric(data["Close"], errors="coerce")
     if close.isna().any() or not np.isfinite(close).all() or (close <= 0).any():
         return {**empty, "reason": "Ceny zamknięcia muszą być dodatnie i skończone."}
@@ -160,6 +161,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     test_size = max(30, len(labelled) // 8)
     splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon_value)
     fold_metrics = []
+    oos_predictions = []
     validation_count = 0
     last_train_count = 0
     try:
@@ -177,6 +179,15 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         y_true = valid["target"].astype(int)
         probabilities = model.predict_proba(valid[FEATURES])[:, list(model.classes_).index(1)]
         y_pred = (probabilities >= 0.5).astype(int)
+        for row_position, probability_value, target_value in zip(
+                valid.index.to_list(), probabilities, y_true.to_numpy()):
+            session_value = (pd.Timestamp(data.iloc[int(row_position)]["Date"]).isoformat()
+                             if "Date" in data.columns else int(row_position))
+            oos_predictions.append({
+                "signal_date": session_value,
+                "probability_up": float(probability_value),
+                "target": int(target_value),
+            })
         majority_probability = float(train["target"].mean())
         majority = int(majority_probability >= 0.5)
         baseline_predictions = np.full(len(y_true), majority)
@@ -240,8 +251,85 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "horizon": horizon_value, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
         "validation_method": "3-fold expanding window; purged gap = forecast horizon",
+        "oos_predictions": oos_predictions,
     }
 
+
+
+
+def backtest_oos_probabilities(data: pd.DataFrame, predictions,
+                               horizon: int = FORWARD_SESSIONS,
+                               entry_threshold: float = 0.62,
+                               round_trip_cost_pct: float = 0.20) -> pd.DataFrame:
+    """Backtest held-out model probabilities with next-session-open execution."""
+    columns = ["signal_date", "entry_date", "exit_date", "entry_price",
+               "exit_price", "model_probability", "gross_return_pct", "net_return_pct"]
+    try:
+        holding = int(horizon)
+        threshold, cost = float(entry_threshold), float(round_trip_cost_pct)
+        if (isinstance(horizon, bool) or float(horizon) != holding or holding < 1
+                or not np.isfinite(threshold) or not 0.5 < threshold <= 1
+                or not np.isfinite(cost) or not 0 <= cost < 100):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return pd.DataFrame(columns=columns)
+    if (not isinstance(data, pd.DataFrame) or data.empty
+            or not {"Date", "Open", "High", "Low", "Close"}.issubset(data.columns)
+            or not isinstance(predictions, (list, pd.DataFrame))):
+        return pd.DataFrame(columns=columns)
+    history = data.reset_index(drop=True).copy()
+    if not validate_market_data(history).get("valid", False):
+        return pd.DataFrame(columns=columns)
+    dates = pd.to_datetime(history["Date"], errors="coerce", utc=True)
+    if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
+        return pd.DataFrame(columns=columns)
+    rows = predictions.to_dict("records") if isinstance(predictions, pd.DataFrame) else predictions
+    normalized = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        stamp = pd.to_datetime(item.get("signal_date"), errors="coerce", utc=True)
+        raw_probability = item.get("probability_up")
+        if isinstance(raw_probability, bool):
+            continue
+        try:
+            probability = float(raw_probability)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if pd.isna(stamp) or not np.isfinite(probability) or not 0 <= probability <= 1:
+            continue
+        normalized.append((stamp.normalize(), probability))
+    if not normalized:
+        return pd.DataFrame(columns=columns)
+    date_to_position = {stamp.normalize(): idx for idx, stamp in enumerate(dates)}
+    normalized.sort(key=lambda item: item[0])
+    trades, last_exit = [], -1
+    opens = pd.to_numeric(history["Open"], errors="coerce")
+    closes = pd.to_numeric(history["Close"], errors="coerce")
+    for signal_date, probability in normalized:
+        if probability < threshold:
+            continue
+        signal_position = date_to_position.get(signal_date)
+        if signal_position is None:
+            continue
+        entry_position, exit_position = signal_position + 1, signal_position + holding
+        if entry_position <= last_exit or exit_position >= len(history):
+            continue
+        entry_price, exit_price = float(opens.iloc[entry_position]), float(closes.iloc[exit_position])
+        if (not np.isfinite(entry_price) or entry_price <= 0
+                or not np.isfinite(exit_price) or exit_price <= 0):
+            continue
+        gross = (exit_price / entry_price - 1) * 100
+        trades.append({
+            "signal_date": dates.iloc[signal_position],
+            "entry_date": dates.iloc[entry_position],
+            "exit_date": dates.iloc[exit_position],
+            "entry_price": entry_price, "exit_price": exit_price,
+            "model_probability": probability, "gross_return_pct": gross,
+            "net_return_pct": gross - cost,
+        })
+        last_exit = exit_position
+    return pd.DataFrame(trades, columns=columns)
 
 
 def detect_breakout_setup(data: pd.DataFrame, lookback: int = 20,
