@@ -168,3 +168,8 @@ Skaner ocenia trend na podstawie relacji kursu do SMA200, układu SMA20/SMA50/SM
 ## Filtr relacji zysku do ryzyka (R/R)
 
 Dla setupów z kompletnymi poziomami wejścia, stop loss i celu skaner oblicza R/R oraz odległość stop loss w procentach. Domyślne kryteria: R/R co najmniej 1,5 oraz stop nie dalej niż 8% od wejścia. Setup niespełniający kryteriów otrzymuje 50% redukcję punktacji i etykietę „ODRZUĆ – RYZYKO”; brak poprawnych poziomów nie jest uznawany za akceptowalny. Wartości są poziomami referencyjnymi w walucie notowania i nie uwzględniają automatycznie luk cenowych, poślizgu ani prowizji. Nie są zleceniami.
+
+
+## Ocena płynności spółek
+
+Skaner ocenia medianę dziennego obrotu (Close × Volume) z 20 sesji, udział sesji bez wolumenu oraz medianę zakresu High-Low. Progi obrotu są zależne od rynku i wyrażone w walucie notowania: GPW 1 mln / 250 tys. PLN, USA 5 mln / 1 mln USD, Europa 2 mln / 500 tys. EUR, Japonia 300 mln / 75 mln JPY (próg wysoki / akceptowalny). Niska płynność lub co najmniej 10% sesji bez wolumenu obniża punktację do 50%; średnia płynność do 80%. Brak danych otrzymuje konserwatywny mnożnik 80%. Zakres High-Low nie jest rzeczywistym spreadem bid-ask; dane dzienne nie pokazują głębokości arkusza ani poślizgu.
