@@ -1,6 +1,12 @@
 name: Scheduled market scanner
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'market_worker.py'
+      - 'signal_engine.py'
+      - '.github/workflows/market-scan.yml'
   schedule:
     # GitHub cron uses UTC. The worker itself checks each exchange's local session.
     - cron: "*/15 0-21 * * 1-5"
