@@ -168,7 +168,7 @@ class MarketWorkerHardeningTests(unittest.TestCase):
     def test_evaluate_matured_skips_non_dictionary_entries(self):
         forecast=self._forecast()
         self.assertTrue(evaluate_matured([None,"bad",forecast],"AAPL",self._history()))
-        self.assertEqual(forecast["status"],"Trafna")
+        self.assertEqual(forecast["status"],"Nietrafna")
 
     def test_evaluate_matured_rejects_non_list_forecasts(self):
         self.assertFalse(evaluate_matured({"ticker":"AAPL"},"AAPL",self._history()))
