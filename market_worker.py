@@ -457,7 +457,7 @@ def run() -> int:
     active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
-    # New signals are generated only while the corresponding exchange is open.
+    # New daily-candle signals are generated only in the exchange's post-close scan window.
     pending_tickers = {
         str(item.get("ticker", "")).strip().upper()
         for item in forecasts
@@ -620,8 +620,6 @@ def run() -> int:
             forecasts, today_utc, added=added, evaluated=evaluated, errors=errors
         )
         notifications_changed = True
-    elif smtp_configured and not notifications_enabled:
-        print("E-mail wyłączony: uruchom supabase_notifications_migration.sql, aby aktywować limit alertów i raport dzienny.")
     if added or updated or evaluated or notifications_changed:
         if not isinstance(forecasts, list) or any(not isinstance(item, dict) for item in forecasts):
             raise RuntimeError("Odmowa zapisu: dziennik prognoz zawiera nieprawidłowe rekordy.")
