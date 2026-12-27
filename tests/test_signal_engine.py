@@ -1025,3 +1025,24 @@ class MarketForecastPerformanceTests(unittest.TestCase):
         ]
         self.assertTrue(summarize_forecast_performance(forecasts).empty)
         self.assertTrue(summarize_forecast_performance(forecasts, min_samples=0).empty)
+
+
+class VolatilityBuyFilterTests(unittest.TestCase):
+    def test_blocks_buy_when_atr_is_too_high_or_missing(self):
+        from signal_engine import apply_volatility_buy_filter
+        self.assertEqual(apply_volatility_buy_filter("KUP", {"atr14_pct": 9.0}),
+                         "OMIŃ / ZMIENNOŚĆ")
+        self.assertEqual(apply_volatility_buy_filter("KUP", {}),
+                         "OMIŃ / ZMIENNOŚĆ")
+        self.assertEqual(apply_volatility_buy_filter("KUP", {"atr14_pct": float("nan")}),
+                         "OMIŃ / ZMIENNOŚĆ")
+
+    def test_allows_buy_when_atr_is_within_limit(self):
+        from signal_engine import apply_volatility_buy_filter
+        self.assertEqual(apply_volatility_buy_filter("KUP", {"atr14_pct": 3.5}), "KUP")
+        self.assertEqual(apply_volatility_buy_filter("KUP", {"atr14_pct": 7.5}), "KUP")
+
+    def test_does_not_change_non_buy_signals(self):
+        from signal_engine import apply_volatility_buy_filter
+        self.assertEqual(apply_volatility_buy_filter("TRZYMAJ / CZEKAJ", {}), "TRZYMAJ / CZEKAJ")
+        self.assertEqual(apply_volatility_buy_filter("SPRZEDAJ / UNIKAJ", {}), "SPRZEDAJ / UNIKAJ")
