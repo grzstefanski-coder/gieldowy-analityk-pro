@@ -873,9 +873,9 @@ class TrendMomentumTests(unittest.TestCase):
     def make_trend_data(self, trend="up"):
         rows = 260
         if trend == "up":
-            close = np.linspace(50.0, 130.0, rows)
+            close = np.linspace(50.0, 130.0, rows) + np.sin(np.arange(rows) / 4.0) * 4.0
         elif trend == "down":
-            close = np.linspace(130.0, 50.0, rows)
+            close = np.linspace(130.0, 50.0, rows) - np.sin(np.arange(rows) / 4.0) * 4.0
         else:
             close = 100.0 + np.sin(np.arange(rows) / 5.0)
         return pd.DataFrame({
@@ -906,6 +906,26 @@ class TrendMomentumTests(unittest.TestCase):
         data.loc[10, "High"] = np.nan
         self.assertEqual(analyze_trend_momentum(data)["trend_state"], "BRAK DANYCH")
 
+
+
+class BreakoutRiskRewardTests(unittest.TestCase):
+    def test_accepts_reasonable_reward_risk_and_stop_distance(self):
+        from signal_engine import assess_breakout_risk_reward
+        result = assess_breakout_risk_reward({"entry_reference": 100, "stop_reference": 95, "target_reference": 110})
+        self.assertEqual(result["reward_risk_ratio"], 2.0)
+        self.assertTrue(result["risk_reward_passed"])
+
+    def test_rejects_low_reward_risk_or_wide_stop(self):
+        from signal_engine import assess_breakout_risk_reward
+        low = assess_breakout_risk_reward({"entry_reference": 100, "stop_reference": 95, "target_reference": 105})
+        wide = assess_breakout_risk_reward({"entry_reference": 100, "stop_reference": 90, "target_reference": 120})
+        self.assertFalse(low["risk_reward_passed"])
+        self.assertFalse(wide["risk_reward_passed"])
+
+    def test_rejects_invalid_risk_reward_levels(self):
+        from signal_engine import assess_breakout_risk_reward
+        result = assess_breakout_risk_reward({"entry_reference": 100, "stop_reference": 101, "target_reference": 110})
+        self.assertFalse(result["risk_reward_passed"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
