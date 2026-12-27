@@ -236,6 +236,105 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     }
 
 
+
+def detect_breakout_setup(data: pd.DataFrame, lookback: int = 20,
+                          breakout_buffer_pct: float = 0.5,
+                          near_resistance_pct: float = 2.0,
+                          breakout_volume_ratio: float = 1.5,
+                          watch_volume_ratio: float = 1.2) -> dict:
+    """Detect confirmed close-through-resistance and pre-breakout watch setups.
+
+    Resistance is the rolling high of prior sessions only (shifted by one row),
+    so today's high/close cannot leak into its own resistance level.
+    Uses daily OHLCV; it is a screening heuristic, not a prediction guarantee.
+    """
+    empty = {
+        "breakout_status": "BRAK DANYCH", "resistance": None,
+        "distance_to_resistance_pct": None, "volume_ratio": None,
+        "atr": None, "entry_reference": None, "stop_reference": None,
+        "target_reference": None, "breakout_strength": 0.0, "reason": "Brak kompletnych danych OHLCV.",
+    }
+    required = {"High", "Low", "Close", "Volume"}
+    if data is None or data.empty or not required.issubset(data.columns):
+        return empty
+    try:
+        n = int(lookback)
+        if isinstance(lookback, bool) or float(lookback) != n or n < 5:
+            raise ValueError
+        buffer = float(breakout_buffer_pct)
+        near = float(near_resistance_pct)
+        breakout_vol = float(breakout_volume_ratio)
+        watch_vol = float(watch_volume_ratio)
+        if not all(np.isfinite(v) for v in (buffer, near, breakout_vol, watch_vol)):
+            raise ValueError
+        if buffer < 0 or near <= 0 or breakout_vol <= 0 or watch_vol <= 0:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "reason": "Nieprawidłowe parametry detekcji wybicia."}
+
+    high = pd.to_numeric(data["High"], errors="coerce")
+    low = pd.to_numeric(data["Low"], errors="coerce")
+    close = pd.to_numeric(data["Close"], errors="coerce")
+    volume = pd.to_numeric(data["Volume"], errors="coerce")
+    if len(data) < n + 15:
+        return {**empty, "reason": "Za krótka historia do wyznaczenia oporu i wolumenu."}
+    values = pd.concat([high, low, close, volume], axis=1)
+    if (not np.isfinite(values.to_numpy(dtype=float)).all()
+            or (high <= 0).any() or (low <= 0).any() or (close <= 0).any()
+            or (volume < 0).any() or (high < low).any()
+            or (high < close).any() or (low > close).any()):
+        return {**empty, "reason": "Niepoprawne lub niekompletne OHLCV."}
+
+    resistance_series = high.shift(1).rolling(n, min_periods=n).max()
+    volume_average = volume.shift(1).rolling(20, min_periods=15).mean()
+    previous_close = close.shift(1)
+    true_range = pd.concat([
+        high - low, (high - previous_close).abs(), (low - previous_close).abs()
+    ], axis=1).max(axis=1)
+    atr_series = true_range.rolling(14, min_periods=14).mean()
+    resistance = float(resistance_series.iloc[-1]) if pd.notna(resistance_series.iloc[-1]) else np.nan
+    avg_volume = float(volume_average.iloc[-1]) if pd.notna(volume_average.iloc[-1]) else np.nan
+    atr = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else np.nan
+    last_close, last_high, last_volume = float(close.iloc[-1]), float(high.iloc[-1]), float(volume.iloc[-1])
+    if not all(np.isfinite(v) and v > 0 for v in (resistance, avg_volume, atr)):
+        return {**empty, "reason": "Nie można wiarygodnie wyznaczyć oporu, średniego wolumenu lub ATR."}
+
+    distance = (resistance / last_close - 1.0) * 100.0
+    vol_ratio = last_volume / avg_volume if avg_volume > 0 else np.nan
+    confirmed = last_close > resistance * (1 + buffer / 100.0) and vol_ratio >= breakout_vol
+    near_level = (last_close <= resistance * (1 + buffer / 100.0)
+                  and distance >= -buffer and distance <= near)
+    if confirmed:
+        status = "WYBICIE POTWIERDZONE"
+        reason = "Zamknięcie ponad oporem z wymaganym wzrostem wolumenu; możliwy retest, ryzyko fałszywego wybicia nadal istnieje."
+        entry = last_close
+        stop = max(resistance - 0.5 * atr, last_close - 2.0 * atr)
+        target = last_close + 2.0 * (last_close - stop)
+        strength = min(100.0, 60.0 + max(0.0, vol_ratio - breakout_vol) * 10.0)
+    elif near_level and vol_ratio >= watch_vol:
+        status = "PRZED WYBICIEM – OBSERWUJ"
+        reason = "Kurs blisko oporu, a wolumen podwyższony; wybicie nie jest jeszcze potwierdzone."
+        entry = resistance * (1 + buffer / 100.0)
+        stop = max(0.01, resistance - 1.5 * atr)
+        target = entry + 2.0 * (entry - stop)
+        strength = min(59.0, 35.0 + max(0.0, vol_ratio - watch_vol) * 10.0)
+    else:
+        status = "BRAK SETUPU"
+        reason = "Brak jednoczesnego zbliżenia do oporu lub wybicia z potwierdzeniem wolumenem."
+        entry = stop = target = None
+        strength = 0.0
+
+    return {
+        "breakout_status": status, "resistance": resistance,
+        "distance_to_resistance_pct": round(distance, 3),
+        "volume_ratio": round(vol_ratio, 3), "atr": round(atr, 6),
+        "entry_reference": None if entry is None else round(float(entry), 6),
+        "stop_reference": None if stop is None else round(float(stop), 6),
+        "target_reference": None if target is None else round(float(target), 6),
+        "breakout_strength": round(float(strength), 1), "reason": reason,
+    }
+
+
 def calibrate_probability(raw_probability: float, forecasts: list,
                           min_samples: int = MIN_CALIBRATION_SAMPLES) -> dict:
     """Fit a conservative Platt calibrator using valid, matured ML forecasts only.
