@@ -112,3 +112,104 @@ class MaturedForecastEvaluationTests(unittest.TestCase):
         history.loc[1, "Date"] = history.loc[0, "Date"]
         self.assertFalse(evaluate_matured([forecast], "AAPL", history))
         self.assertEqual(forecast["status"], "Oczekuje")
+
+class MarketWorkerHardeningTests(unittest.TestCase):
+    def _forecast(self, **overrides):
+        item = {"source":"ML Agent","ticker":"AAPL","status":"Oczekuje",
+                "created":"2026-01-02T18:00:00Z","entry_price":100.0,
+                "probability_up":0.8,"horizon":10}
+        item.update(overrides)
+        return item
+
+    def _history(self, sessions=10):
+        return pd.DataFrame({"Date":pd.bdate_range("2026-01-05",periods=sessions,tz="UTC"),
+                             "Close":[100.0]*sessions})
+
+    def test_normalize_rejects_missing_close_column(self):
+        raw=pd.DataFrame({"Open":[1.0]},index=pd.to_datetime(["2026-01-01"]))
+        self.assertTrue(normalize_history(raw,"AAPL").empty)
+
+    def test_normalize_rejects_non_dataframe_input(self):
+        self.assertTrue(normalize_history({"Close":[1]},"AAPL").empty)
+
+    def test_normalize_rejects_multiindex_for_another_symbol(self):
+        cols=pd.MultiIndex.from_product([["MSFT"],["Close","Volume"]])
+        raw=pd.DataFrame([[100,10]],columns=cols,index=pd.to_datetime(["2026-01-01"]))
+        self.assertTrue(normalize_history(raw,"AAPL").empty)
+
+    def test_freshness_rejects_boolean_age_limit(self):
+        self.assertFalse(history_is_fresh(self._history(),max_age_days=True))
+
+    def test_freshness_rejects_fractional_age_limit(self):
+        self.assertFalse(history_is_fresh(self._history(),max_age_days=2.5))
+
+    def test_freshness_rejects_string_age_limit(self):
+        self.assertFalse(history_is_fresh(self._history(),max_age_days="bad"))
+
+    def test_freshness_rejects_nat_inside_history(self):
+        hist=self._history(); hist.loc[0,"Date"]=pd.NaT
+        self.assertFalse(history_is_fresh(hist))
+
+    def test_freshness_rejects_duplicate_sessions(self):
+        hist=self._history(); hist.loc[1,"Date"]=hist.loc[0,"Date"]
+        self.assertFalse(history_is_fresh(hist))
+
+    def test_freshness_rejects_out_of_order_sessions(self):
+        hist=self._history(); hist.loc[1,"Date"]=pd.Timestamp("2026-01-08",tz="UTC")
+        self.assertFalse(history_is_fresh(hist))
+
+    def test_market_is_open_returns_false_for_unknown_market(self):
+        self.assertFalse(market_is_open("UNKNOWN",datetime(2026,12,28,12,tzinfo=timezone.utc)))
+
+    def test_market_is_open_treats_naive_datetime_as_utc(self):
+        naive=datetime(2026,12,28,10,0); aware=naive.replace(tzinfo=timezone.utc)
+        self.assertEqual(market_is_open("USA",naive),market_is_open("USA",aware))
+
+    def test_evaluate_matured_skips_non_dictionary_entries(self):
+        forecast=self._forecast()
+        self.assertTrue(evaluate_matured([None,"bad",forecast],"AAPL",self._history()))
+        self.assertEqual(forecast["status"],"Trafna")
+
+    def test_evaluate_matured_rejects_non_list_forecasts(self):
+        self.assertFalse(evaluate_matured({"ticker":"AAPL"},"AAPL",self._history()))
+
+    def test_evaluate_matured_rejects_forecast_created_after_last_bar(self):
+        forecast=self._forecast(created="2026-02-01T00:00:00Z")
+        self.assertFalse(evaluate_matured([forecast],"AAPL",self._history()))
+        self.assertEqual(forecast["status"],"Oczekuje")
+
+    def test_evaluate_matured_rejects_malformed_created_timestamp(self):
+        forecast=self._forecast(created="not-a-date")
+        self.assertFalse(evaluate_matured([forecast],"AAPL",self._history()))
+
+    def test_evaluate_matured_rejects_zero_entry_price(self):
+        self.assertFalse(evaluate_matured([self._forecast(entry_price=0)],"AAPL",self._history()))
+
+    def test_evaluate_matured_rejects_negative_entry_price(self):
+        self.assertFalse(evaluate_matured([self._forecast(entry_price=-10)],"AAPL",self._history()))
+
+    def test_evaluate_matured_rejects_boolean_horizon(self):
+        self.assertFalse(evaluate_matured([self._forecast(horizon=True)],"AAPL",self._history()))
+
+    def test_evaluate_matured_ignores_other_tickers_and_sources(self):
+        other=self._forecast(ticker="MSFT"); manual=self._forecast(source="Ręczna")
+        self.assertFalse(evaluate_matured([other,manual],"AAPL",self._history()))
+        self.assertEqual(other["status"],"Oczekuje")
+        self.assertEqual(manual["status"],"Oczekuje")
+
+    def test_safe_duplicate_detection_ignores_malformed_records(self):
+        from market_worker import has_forecast_for_session
+        forecasts=[None,{"ticker":"AAPL","horizon":"bad"},self._forecast()]
+        self.assertTrue(has_forecast_for_session(forecasts,"AAPL","2026-01-02",10))
+
+    def test_safe_duplicate_detection_requires_matching_ticker_date_and_horizon(self):
+        from market_worker import has_forecast_for_session
+        forecasts=[self._forecast()]
+        self.assertFalse(has_forecast_for_session(forecasts,"MSFT","2026-01-02",10))
+        self.assertFalse(has_forecast_for_session(forecasts,"AAPL","2026-01-03",10))
+        self.assertFalse(has_forecast_for_session(forecasts,"AAPL","2026-01-02",5))
+
+    def test_safe_duplicate_detection_rejects_invalid_horizon(self):
+        from market_worker import has_forecast_for_session
+        self.assertFalse(has_forecast_for_session([self._forecast()],"AAPL","2026-01-02",True))
+
