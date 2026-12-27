@@ -12,7 +12,7 @@ def sample_prices(rows=620, seed=7):
     close = 100 * np.cumprod(1 + returns)
     return pd.DataFrame({
         "Close": close,
-        "Open": np.r_[close[0], close[:-1]],
+        "Open": close.copy(),
         "High": close * (1 + rng.uniform(0.002, 0.02, rows)),
         "Low": close * (1 - rng.uniform(0.002, 0.02, rows)),
         "Volume": rng.integers(100000, 500000, rows),
