@@ -861,18 +861,15 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
                               min_tickers: int = 5,
                               max_ticker_trade_share_pct: float = 40.0,
                               max_ticker_profit_share_pct: float = 60.0) -> dict:
-    """Diagnose sample size, ticker concentration and chronological degradation.
-
-    This is a warning/reporting layer, not a statistical proof of edge. The
-    chronological comparison uses the first and second halves by exit date.
-    """
+    """Diagnose sample size, dispersion, ticker breadth and chronological decay."""
     empty = {
         "trade_count": 0, "ticker_count": 0, "top_ticker": None,
         "top_ticker_trade_share_pct": None, "top_ticker_profit_share_pct": None,
-        "first_half_mean_pct": None, "second_half_mean_pct": None,
-        "mean_change_pp": None, "sample_ok": False, "breadth_ok": False,
-        "concentration_ok": False, "degradation_warning": False,
-        "warnings": ["Brak transakcji do oceny odporności."],
+        "first_half_mean_pct": None, "second_half_mean_pct": None, "mean_change_pp": None,
+        "return_std_pct": None, "return_q25_pct": None, "return_median_pct": None,
+        "return_q75_pct": None, "positive_ticker_share_pct": None, "positive_ticker_count": 0,
+        "sample_ok": False, "breadth_ok": False, "concentration_ok": False,
+        "degradation_warning": False, "warnings": ["Brak transakcji do oceny odporności."],
         "by_ticker": pd.DataFrame(),
     }
     required = {"Ticker", "net_return_pct"}
@@ -890,16 +887,18 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
     by_ticker = d.groupby("Ticker").agg(
         Transakcje=("net_return_pct", "size"),
         Sredni_zwrot=("net_return_pct", "mean"),
+        Mediana=("net_return_pct", "median"),
         Suma_zyskow=("net_return_pct", lambda x: float(x[x > 0].sum())),
     ).reset_index()
-    count = int(len(d))
-    ticker_count = int(d["Ticker"].nunique())
+    count, ticker_count = int(len(d)), int(d["Ticker"].nunique())
     top = by_ticker.sort_values(["Transakcje", "Ticker"], ascending=[False, True]).iloc[0]
     trade_share = float(top["Transakcje"] / count * 100)
     total_gains = float(d.loc[d["net_return_pct"] > 0, "net_return_pct"].sum())
     top_gain = float(by_ticker["Suma_zyskow"].max())
-    profit_share = (top_gain / total_gains * 100) if total_gains > 0 else 0.0
-
+    profit_share = top_gain / total_gains * 100 if total_gains > 0 else 0.0
+    values = d["net_return_pct"]
+    positive_tickers = int((by_ticker["Sredni_zwrot"] > 0).sum())
+    positive_share = positive_tickers / ticker_count * 100
     date_col = next((name for name in ("exit_date", "signal_date", "Date") if name in d.columns), None)
     first_mean = second_mean = change = None
     if date_col:
@@ -910,8 +909,7 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
             first_mean = float(dated.iloc[:midpoint]["net_return_pct"].mean())
             second_mean = float(dated.iloc[midpoint:]["net_return_pct"].mean())
             change = second_mean - first_mean
-    sample_ok = count >= int(min_trades)
-    breadth_ok = ticker_count >= int(min_tickers)
+    sample_ok, breadth_ok = count >= int(min_trades), ticker_count >= int(min_tickers)
     concentration_ok = (trade_share <= float(max_ticker_trade_share_pct)
                          and profit_share <= float(max_ticker_profit_share_pct))
     degradation = change is not None and change < -1.0
@@ -921,31 +919,29 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
     if not breadth_ok:
         warnings.append(f"Wąska dywersyfikacja: {ticker_count}/{min_tickers} tickerów.")
     if not concentration_ok:
-        warnings.append(
-            f"Koncentracja: największy ticker odpowiada za {trade_share:.1f}% transakcji "
-            f"i {profit_share:.1f}% sumy zysków."
-        )
+        warnings.append(f"Koncentracja: największy ticker odpowiada za {trade_share:.1f}% transakcji i {profit_share:.1f}% sumy zysków.")
     if degradation:
-        warnings.append(
-            f"Pogorszenie w drugiej połowie chronologicznej próby: średni zwrot zmienił się "
-            f"o {change:+.2f} p.p."
-        )
+        warnings.append(f"Pogorszenie w drugiej połowie chronologicznej próby: średni zwrot zmienił się o {change:+.2f} p.p.")
+    if positive_share < 50:
+        warnings.append(f"Dodatni średni wynik ma tylko {positive_tickers}/{ticker_count} tickerów.")
     if not warnings:
         warnings.append("Nie wykryto przekroczenia ustawionych progów diagnostycznych.")
     return {
-        "trade_count": count, "ticker_count": ticker_count,
-        "top_ticker": str(top["Ticker"]),
-        "top_ticker_trade_share_pct": trade_share,
-        "top_ticker_profit_share_pct": profit_share,
-        "first_half_mean_pct": first_mean, "second_half_mean_pct": second_mean,
-        "mean_change_pp": change, "sample_ok": sample_ok,
-        "breadth_ok": breadth_ok, "concentration_ok": concentration_ok,
+        "trade_count": count, "ticker_count": ticker_count, "top_ticker": str(top["Ticker"]),
+        "top_ticker_trade_share_pct": trade_share, "top_ticker_profit_share_pct": profit_share,
+        "first_half_mean_pct": first_mean, "second_half_mean_pct": second_mean, "mean_change_pp": change,
+        "return_std_pct": float(values.std(ddof=1)) if count > 1 else 0.0,
+        "return_q25_pct": float(values.quantile(0.25)), "return_median_pct": float(values.median()),
+        "return_q75_pct": float(values.quantile(0.75)),
+        "positive_ticker_share_pct": positive_share, "positive_ticker_count": positive_tickers,
+        "sample_ok": sample_ok, "breadth_ok": breadth_ok, "concentration_ok": concentration_ok,
         "degradation_warning": degradation, "warnings": warnings,
         "by_ticker": by_ticker.rename(columns={
-            "Sredni_zwrot": "Średni zwrot netto (%)",
+            "Sredni_zwrot": "Średni zwrot netto (%)", "Mediana": "Mediana netto (%)",
             "Suma_zyskow": "Suma dodatnich zwrotów (%)",
         }),
     }
+
 
 
 def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
