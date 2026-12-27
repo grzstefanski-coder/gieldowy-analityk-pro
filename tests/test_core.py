@@ -18,7 +18,20 @@ def load_pure_function(name):
     if node is None:
         raise AssertionError(f"Nie znaleziono funkcji {name} w app.py")
     namespace = {"pd": pd, "STARTING_CASH": 2000.0}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(APP_SOURCE), "exec"), namespace)
+    # learning_profile calls wilson_lower_bound; load that pure helper into
+    # the isolated namespace as well, without importing/running Streamlit UI.
+    nodes = [node]
+    if name == "learning_profile":
+        dependency = next(
+            (item for item in TREE.body
+             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and item.name == "wilson_lower_bound"),
+            None,
+        )
+        if dependency is None:
+            raise AssertionError("Nie znaleziono funkcji wilson_lower_bound w app.py")
+        nodes.insert(0, dependency)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(APP_SOURCE), "exec"), namespace)
     return namespace[name]
 
 
