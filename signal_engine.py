@@ -951,6 +951,10 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
     Without it, drawdown falls back to realized-only equity.
     """
     try:
+        if any(isinstance(value, bool) for value in
+               (starting_cash, max_positions, max_allocation_pct,
+                max_market_exposure_pct, max_drawdown_stop_pct)):
+            raise ValueError("Parametry portfela nie mogą być wartościami logicznymi.")
         cash0, allocation = float(starting_cash), float(max_allocation_pct)
         slots = int(max_positions)
         if isinstance(max_positions, bool) or float(max_positions) != slots:
@@ -992,7 +996,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
     prices = {}
     if isinstance(market_data, dict):
         for ticker, frame in market_data.items():
-            if frame is None or frame.empty or not {"Date", "Close"}.issubset(frame.columns):
+            if (not isinstance(frame, pd.DataFrame) or frame.empty
+                    or not {"Date", "Close"}.issubset(frame.columns)):
                 continue
             q = frame[["Date", "Close"]].copy()
             q["Date"] = pd.to_datetime(q["Date"], errors="coerce", utc=True).dt.normalize()
@@ -1049,7 +1054,11 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             if len(active) >= slots or cash <= 0:
                 rejected += 1
                 continue
-            candidate_ticker = str(trade.get("Ticker", "")).strip().upper()
+            raw_ticker = trade.get("Ticker", "")
+            if "Ticker" in d.columns and (pd.isna(raw_ticker) or not str(raw_ticker).strip()):
+                rejected += 1
+                continue
+            candidate_ticker = str(raw_ticker).strip().upper()
             if "Ticker" in d.columns and not candidate_ticker:
                 rejected += 1
                 continue
@@ -1328,6 +1337,19 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
     required = {"Ticker", "net_return_pct"}
     if trades is None or trades.empty or not required.issubset(trades.columns):
         return empty
+    try:
+        minimum_trades = int(min_trades)
+        minimum_tickers = int(min_tickers)
+        trade_limit = float(max_ticker_trade_share_pct)
+        profit_limit = float(max_ticker_profit_share_pct)
+        if (isinstance(min_trades, bool) or float(min_trades) != minimum_trades
+                or isinstance(min_tickers, bool) or float(min_tickers) != minimum_tickers
+                or minimum_trades < 1 or minimum_tickers < 1
+                or not np.isfinite(trade_limit) or not 0 <= trade_limit <= 100
+                or not np.isfinite(profit_limit) or not 0 <= profit_limit <= 100):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "warnings": ["Nieprawidłowe progi oceny odporności strategii."]}
     d = trades.copy()
     d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
     d = d.dropna(subset=["Ticker", "net_return_pct"])
@@ -1362,9 +1384,8 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
             first_mean = float(dated.iloc[:midpoint]["net_return_pct"].mean())
             second_mean = float(dated.iloc[midpoint:]["net_return_pct"].mean())
             change = second_mean - first_mean
-    sample_ok, breadth_ok = count >= int(min_trades), ticker_count >= int(min_tickers)
-    concentration_ok = (trade_share <= float(max_ticker_trade_share_pct)
-                         and profit_share <= float(max_ticker_profit_share_pct))
+    sample_ok, breadth_ok = count >= minimum_trades, ticker_count >= minimum_tickers
+    concentration_ok = (trade_share <= trade_limit and profit_share <= profit_limit)
     degradation = change is not None and change < -1.0
     warnings = []
     if not sample_ok:
