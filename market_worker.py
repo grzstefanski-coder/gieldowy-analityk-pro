@@ -208,7 +208,7 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
                         and (entry is None or not np.isfinite(entry) or entry <= 0))
                     or not np.isfinite(probability) or not 0 <= probability <= 1):
                 continue
-            if created > dates.iloc[-1]:
+            if created.normalize() > dates.iloc[-1].normalize():
                 continue
             if item.get("entry_mode") == "next_session_open":
                 signal_date = pd.to_datetime(item.get("signal_date"), errors="coerce", utc=True)
