@@ -28,8 +28,13 @@ UNIVERSE = {
 
 def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
     """Approximate regular cash-session hours; exchange holidays are not yet calendar-aware."""
-    cfg = UNIVERSE[market]
-    local = (now_utc or datetime.now(timezone.utc)).astimezone(ZoneInfo(cfg["tz"]))
+    cfg = UNIVERSE.get(market)
+    if cfg is None:
+        return False
+    instant = now_utc or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    local = instant.astimezone(ZoneInfo(cfg["tz"]))
     if local.weekday() >= 5:
         return False
     current = local.time().replace(tzinfo=None)
@@ -105,7 +110,7 @@ def save_forecasts(url: str, key: str, forecasts: list[dict]) -> None:
 
 
 def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
-    if raw is None or raw.empty:
+    if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
         return pd.DataFrame()
     data = raw
     if isinstance(data.columns, pd.MultiIndex):
@@ -118,7 +123,7 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
     data = data.copy()
     data.columns = [str(c).title() for c in data.columns]
     data = data.rename_axis("Date").reset_index()
-    if "Date" not in data:
+    if "Date" not in data or "Close" not in data:
         return pd.DataFrame()
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
     data["Close"] = pd.to_numeric(data["Close"], errors="coerce")
@@ -154,9 +159,13 @@ def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
         return False
     try:
         limit = int(max_age_days)
-        if limit < 0:
+        if (isinstance(max_age_days, bool) or float(max_age_days) != limit
+                or limit < 0):
             return False
-        latest = pd.to_datetime(hist["Date"], errors="coerce", utc=True).max()
+        parsed = pd.to_datetime(hist["Date"], errors="coerce", utc=True)
+        if parsed.isna().any() or parsed.duplicated().any() or not parsed.is_monotonic_increasing:
+            return False
+        latest = parsed.max()
         now = pd.Timestamp(now_utc or datetime.now(timezone.utc))
         now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
         if pd.isna(latest) or latest > now:
@@ -177,8 +186,12 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
     if closes.isna().any() or not np.isfinite(closes.to_numpy(dtype=float)).all() or (closes <= 0).any():
         return False
 
+    if not isinstance(forecasts, list):
+        return False
     changed = False
     for item in forecasts:
+        if not isinstance(item, dict):
+            continue
         if (item.get("source") != "ML Agent" or item.get("ticker") != symbol
                 or item.get("status", "Oczekuje") != "Oczekuje"):
             continue
@@ -192,6 +205,8 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
             if (isinstance(horizon_raw, bool) or float(horizon_raw) != horizon or horizon < 1
                     or not np.isfinite(entry) or entry <= 0
                     or not np.isfinite(probability) or not 0 <= probability <= 1):
+                continue
+            if created > dates.iloc[-1]:
                 continue
             later = hist.loc[dates.dt.date > created.date()].copy()
             if len(later) < horizon:
@@ -213,6 +228,37 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
     return changed
 
 
+
+def has_forecast_for_session(forecasts: list[dict], symbol: str,
+                             session_date, horizon: int = HORIZON) -> bool:
+    """Safely detect an existing ticker/session/horizon forecast in untrusted stored JSON."""
+    if not isinstance(forecasts, list):
+        return False
+    try:
+        target_date = pd.Timestamp(session_date).date()
+        expected = int(horizon)
+        if isinstance(horizon, bool) or float(horizon) != expected or expected < 1:
+            return False
+    except (TypeError, ValueError, OverflowError):
+        return False
+    for item in forecasts:
+        if not isinstance(item, dict):
+            continue
+        if item.get("source") != "ML Agent" or str(item.get("ticker", "")).upper() != str(symbol).upper():
+            continue
+        try:
+            created = pd.to_datetime(item.get("created"), errors="coerce", utc=True)
+            raw_horizon = item.get("horizon", 0)
+            stored = int(raw_horizon)
+            if (not pd.isna(created) and created.date() == target_date
+                    and not isinstance(raw_horizon, bool)
+                    and float(raw_horizon) == stored and stored == expected):
+                return True
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return False
+
+
 def self_test() -> int:
     """Read-only health check for Supabase and one Yahoo Finance symbol per market."""
     url, key = supabase_config()
@@ -225,8 +271,8 @@ def self_test() -> int:
             raw = yf.download(symbol, period="10d", interval="1d", auto_adjust=True,
                               progress=False, threads=False)
             hist = normalize_history(raw, symbol)
-            if hist.empty:
-                print(f"YAHOO {market} {symbol}: BRAK DANYCH")
+            if hist.empty or not history_is_fresh(hist) or not validate_signal_history(hist).get("valid", False):
+                print(f"YAHOO {market} {symbol}: BRAK / NIEAKTUALNE / NIEPRAWIDŁOWE DANE")
             else:
                 last = hist.iloc[-1]
                 print(f"YAHOO {market} {symbol}: OK; świec={len(hist)}; ostatnie zamknięcie={float(last['Close']):.4f}; data={last['Date']}")
@@ -285,9 +331,10 @@ def run() -> int:
                     continue
                 existing = next((
                     x for x in reversed(forecasts)
-                    if x.get("source") == "ML Agent" and x.get("ticker") == symbol
+                    if isinstance(x, dict)
+                    and x.get("source") == "ML Agent" and x.get("ticker") == symbol
                     and str(x.get("created", ""))[:10] == today
-                    and int(x.get("horizon", 0)) == HORIZON
+                    and str(x.get("horizon", "")) == str(HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
                 breakout = detect_breakout_setup(hist)
@@ -374,6 +421,8 @@ def run() -> int:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
     if added or updated or evaluated:
+        if not isinstance(forecasts, list) or any(not isinstance(item, dict) for item in forecasts):
+            raise RuntimeError("Odmowa zapisu: dziennik prognoz zawiera nieprawidłowe rekordy.")
         save_forecasts(url, key, forecasts)
     print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active)}")
     return 1 if errors and not (added or evaluated) else 0
