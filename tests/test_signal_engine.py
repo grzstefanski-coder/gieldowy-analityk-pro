@@ -1378,3 +1378,14 @@ class OOSProbabilityBacktestTests(unittest.TestCase):
         history.loc[5, "High"] = history.loc[5, "Low"] - 1
         predictions = [{"signal_date": history.loc[2, "Date"], "probability_up": 0.9}]
         self.assertTrue(backtest_oos_probabilities(history, predictions).empty)
+
+
+class BacktestBooleanCostValidationTests(unittest.TestCase):
+    def test_long_backtest_rejects_boolean_cost(self):
+        from signal_engine import backtest_long_signals
+        self.assertTrue(backtest_long_signals(sample_prices(), round_trip_cost_pct=True).empty)
+
+    def test_horizon_comparison_rejects_boolean_cost(self):
+        from signal_engine import compare_backtest_horizons
+        result = compare_backtest_horizons({"AAA": sample_prices()}, round_trip_cost_pct=True)
+        self.assertIn("nieprawidłowe", result["reason"].lower())
