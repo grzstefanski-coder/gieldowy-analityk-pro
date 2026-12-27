@@ -177,7 +177,9 @@ def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
 
 def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> bool:
     """Score only complete, valid forecasts after their exact forward horizon."""
-    if hist is None or hist.empty or not {"Date", "Close"}.issubset(hist.columns):
+    if (not isinstance(hist, pd.DataFrame) or hist.empty
+            or not hist.columns.is_unique
+            or not {"Date", "Close"}.issubset(hist.columns)):
         return False
     dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True)
     closes = pd.to_numeric(hist["Close"], errors="coerce")
@@ -192,12 +194,16 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
     for item in forecasts:
         if not isinstance(item, dict):
             continue
-        if (item.get("source") != "ML Agent" or item.get("ticker") != symbol
+        if (item.get("source") != "ML Agent"
+                or str(item.get("ticker", "")).strip().upper() != str(symbol).strip().upper()
                 or item.get("status", "Oczekuje") != "Oczekuje"):
             continue
         try:
             created = pd.to_datetime(item.get("created"), errors="coerce", utc=True)
             if pd.isna(created):
+                continue
+            entry_mode = item.get("entry_mode", "legacy_close")
+            if entry_mode not in ("legacy_close", "next_session_open"):
                 continue
             entry_raw = item.get("entry_price")
             probability_raw = item.get("probability_up")
@@ -214,7 +220,7 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
                 continue
             if created.normalize() > dates.iloc[-1].normalize():
                 continue
-            if item.get("entry_mode") == "next_session_open":
+            if entry_mode == "next_session_open":
                 signal_date = pd.to_datetime(item.get("signal_date"), errors="coerce", utc=True)
                 if pd.isna(signal_date):
                     continue
