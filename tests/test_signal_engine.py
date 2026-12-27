@@ -1065,3 +1065,35 @@ class MarketRegimeBuyFilterTests(unittest.TestCase):
             "TRZYMAJ / CZEKAJ", {"trend_state": "TREND SPADKOWY"}), "TRZYMAJ / CZEKAJ")
         self.assertEqual(apply_market_regime_buy_filter(
             "SPRZEDAJ / UNIKAJ", {"trend_state": "TREND SPADKOWY"}), "SPRZEDAJ / UNIKAJ")
+
+
+class StrategyDeteriorationTests(unittest.TestCase):
+    def _forecast(self, market, correct, probability, date):
+        return {"source":"ML Agent","status":"Trafna" if correct else "Nietrafna",
+                "probability_up":probability,"ml_target":1 if correct else 0,
+                "market":market,"created_at":date}
+
+    def test_detects_joint_brier_and_accuracy_deterioration(self):
+        from signal_engine import assess_strategy_deterioration
+        rows=[]
+        for i in range(20):
+            rows.append(self._forecast("USA", True, 0.9, f"2026-01-{i+1:02d}"))
+        for i in range(10):
+            rows.append(self._forecast("USA", False, 0.9, f"2026-02-{i+1:02d}"))
+        result=assess_strategy_deterioration(rows)
+        self.assertEqual(result.iloc[0]["Alarm pogorszenia"], "ALARM")
+
+    def test_small_sample_is_not_alarm(self):
+        from signal_engine import assess_strategy_deterioration
+        rows=[self._forecast("GPW", True, 0.8, f"2026-01-{i+1:02d}") for i in range(12)]
+        result=assess_strategy_deterioration(rows)
+        self.assertEqual(result.iloc[0]["Alarm pogorszenia"], "ZA MAŁO DANYCH")
+
+    def test_markets_are_separated_and_manual_forecasts_excluded(self):
+        from signal_engine import assess_strategy_deterioration
+        rows=[self._forecast("USA", True, 0.8, f"2026-01-{i+1:02d}") for i in range(30)]
+        rows += [{"source":"Manual","status":"Nietrafna","probability_up":0.99,
+                  "ml_target":0,"market":"USA","created_at":"2026-03-01"}]
+        result=assess_strategy_deterioration(rows)
+        self.assertEqual(len(result),1)
+        self.assertEqual(result.iloc[0]["Alarm pogorszenia"],"BRAK ALARMU")
