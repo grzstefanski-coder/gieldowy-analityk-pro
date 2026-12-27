@@ -80,6 +80,11 @@ class SignalEngineTests(unittest.TestCase):
         self.assertFalse(passes_signal_quality_gate(0.60, 0.25))
         self.assertFalse(passes_signal_quality_gate(float("nan"), 0.20))
 
+    def test_signal_quality_gate_requires_brier_to_beat_naive_baseline(self):
+        self.assertTrue(passes_signal_quality_gate(0.55, 0.18, 0.20))
+        self.assertFalse(passes_signal_quality_gate(0.60, 0.21, 0.20))
+        self.assertFalse(passes_signal_quality_gate(0.60, 0.20, 0.20))
+
     def test_calibration_rejects_non_finite_or_out_of_range_input(self):
         for value in (float("nan"), float("inf"), -0.1, 1.1, None):
             result = calibrate_probability(value, [])

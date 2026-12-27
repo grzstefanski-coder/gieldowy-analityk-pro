@@ -1190,7 +1190,7 @@ with tab_ml:
                         item["result_pct"] = round(pct, 3)
                         item["exit_price"] = exit_price
                         item["ml_target"] = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
-                        predicted_target = 1 if item.get("direction") == "Wzrost" else 0
+                        predicted_target = 1 if str(item.get("direction", "")).startswith("Wzrost") else 0
                         item["status"] = "Trafna" if item["ml_target"] == predicted_target else "Nietrafna"
                         item["evaluated"] = pd.Timestamp.now().isoformat(timespec="seconds")
                         forecasts_changed = True
@@ -1226,7 +1226,7 @@ with tab_ml:
                         forecasts.append({
                             "id": pd.Timestamp.now().strftime("%Y%m%d%H%M%S%f") + symbol,
                             "ticker": symbol, "market": market, "source": "ML Agent",
-                            "direction": "Wzrost" if probability >= 0.5 else "Spadek",
+                            "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
                             "horizon": 10, "created": pd.Timestamp.now().isoformat(timespec="seconds"),
                             "entry_price": float(hist.iloc[-1]["Close"]),
                             "raw_probability": float(raw_probability),
@@ -1285,7 +1285,7 @@ with tab_ml:
         st.dataframe(ml_result, use_container_width=True, hide_index=True)
         st.download_button("Pobierz sygnały ML CSV", data=ml_result.to_csv(index=False).encode("utf-8-sig"), file_name="sygnaly_ml_gieldowy_analityk.csv", mime="text/csv")
         st.markdown("#### Ranking okazji")
-        st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. Kolumna „Przewaga nad baseline” porównuje balanced accuracy modelu z prostym przewidywaniem klasy większościowej na tych samych foldach; wynik ujemny oznacza, że model przegrał z baseline. W obrębie grupy ranking nadal ma charakter diagnostyczny, nie prognozy zysku.")
+        st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. Kolumna „Przewaga nad baseline” porównuje balanced accuracy modelu z prostym przewidywaniem klasy większościowej na tych samych foldach; wynik ujemny oznacza, że model przegrał z baseline. Bramka jakości wymaga też, by Brier score modelu był lepszy niż baseline oparty na częstości klasy w treningu. W obrębie grupy ranking nadal ma charakter diagnostyczny, nie prognozy zysku.")
         st.markdown("#### Jak czytać sygnały")
         st.write("- **KUP**: prawdopodobieństwo dodatniego ruchu przekracza 62%.")
         st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")
