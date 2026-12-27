@@ -120,8 +120,35 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
     if "Date" not in data:
         return pd.DataFrame()
     data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
-    data = data.dropna(subset=["Date", "Close"]).sort_values("Date")
+    data["Close"] = pd.to_numeric(data["Close"], errors="coerce")
+    data = data.dropna(subset=["Date", "Close"])
+    data = data[data["Close"].map(lambda value: pd.notna(value) and value > 0)]
+    # Duplicate timestamps and out-of-order vendor rows must not enter indicators
+    # or the ML validation split. Keep the last vendor observation per session.
+    data = data.sort_values("Date").drop_duplicates(subset=["Date"], keep="last")
+    if "Volume" in data:
+        data["Volume"] = pd.to_numeric(data["Volume"], errors="coerce")
+        data.loc[data["Volume"] < 0, "Volume"] = float("nan")
     return data.reset_index(drop=True)
+
+
+def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
+                     max_age_days: int = 7) -> bool:
+    """Reject missing, future-dated, or stale daily bars before generating signals."""
+    if hist is None or hist.empty or "Date" not in hist:
+        return False
+    try:
+        limit = int(max_age_days)
+        if limit < 0:
+            return False
+        latest = pd.to_datetime(hist["Date"], errors="coerce", utc=True).max()
+        now = pd.Timestamp(now_utc or datetime.now(timezone.utc))
+        now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
+        if pd.isna(latest) or latest > now:
+            return False
+        return (now - latest).total_seconds() <= limit * 86400
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> bool:
@@ -203,7 +230,10 @@ def run() -> int:
                 benchmark_raw = yf.download(benchmark_symbol, period="3y", interval="1d",
                                             auto_adjust=True, progress=False, threads=False)
                 benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
-                benchmark_trend = analyze_trend_momentum(benchmark_hist)
+                if history_is_fresh(benchmark_hist):
+                    benchmark_trend = analyze_trend_momentum(benchmark_hist)
+                else:
+                    benchmark_trend = {"trend_state": "BRAK DANYCH", "reason": "Nieaktualne notowania benchmarku."}
                 print(f"{market} benchmark {benchmark_symbol}: {benchmark_trend.get('trend_state', 'BRAK DANYCH')}")
             except Exception as exc:
                 print(f"{market} benchmark {benchmark_symbol}: błąd {type(exc).__name__}: {exc}")
@@ -214,6 +244,10 @@ def run() -> int:
                 hist = normalize_history(raw, symbol)
                 if hist.empty:
                     print(f"{market} {symbol}: brak danych")
+                    errors += 1
+                    continue
+                if not history_is_fresh(hist):
+                    print(f"{market} {symbol}: pominięto — ostatnia świeca jest nieaktualna lub ma datę z przyszłości")
                     errors += 1
                     continue
                 if evaluate_matured(forecasts, symbol, hist):
