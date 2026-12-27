@@ -831,7 +831,7 @@ class BreakoutContextTests(unittest.TestCase):
         low = np.full(rows, 90.0)
         volume = np.full(rows, 1000.0)
         close[-2], high[-2], low[-2], volume[-2] = 106.0, 108.0, 104.0, 2000.0
-        close[-1], high[-1], low[-1], volume[-1] = 106.0, 107.0, 105.0, 900.0
+        close[-1], high[-1], low[-1], volume[-1] = 101.0, 102.0, 100.5, 900.0
         return pd.DataFrame({"High": high, "Low": low, "Close": close, "Volume": volume})
 
     def test_detects_failed_breakout_and_retest_hold(self):
