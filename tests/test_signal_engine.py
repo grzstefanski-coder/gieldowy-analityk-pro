@@ -1134,3 +1134,33 @@ class BacktestIntegrityTests(unittest.TestCase):
             baseline_past.reset_index(drop=True),
             changed_past.reset_index(drop=True),
         )
+
+
+class ChronologicalSplitIntegrityTests(unittest.TestCase):
+    def test_rejects_malformed_signal_entry_and_exit_dates(self):
+        from signal_engine import chronological_backtest_split
+        trades = pd.DataFrame({
+            "signal_date": pd.date_range("2026-01-01", periods=6, freq="D"),
+            "entry_date": pd.date_range("2026-01-02", periods=6, freq="D"),
+            "exit_date": pd.date_range("2026-01-04", periods=6, freq="D"),
+            "net_return_pct": [1.0] * 6,
+        })
+        trades.loc[2, "signal_date"] = "not-a-date"
+        result = chronological_backtest_split(trades)
+        self.assertTrue(result["out_of_sample"].empty)
+        self.assertIn("daty sygnału", result["reason"])
+        trades.loc[2, "signal_date"] = pd.Timestamp("2026-01-03")
+        trades.loc[3, "exit_date"] = pd.Timestamp("2026-01-01")
+        result = chronological_backtest_split(trades)
+        self.assertTrue(result["out_of_sample"].empty)
+        self.assertIn("daty wejścia lub wyjścia", result["reason"])
+
+    def test_rejects_non_finite_or_impossible_trade_returns(self):
+        from signal_engine import chronological_backtest_split
+        trades = pd.DataFrame({
+            "signal_date": pd.date_range("2026-01-01", periods=6, freq="D"),
+            "net_return_pct": [1.0, 2.0, 3.0, 4.0, 5.0, float("inf")],
+        })
+        result = chronological_backtest_split(trades)
+        self.assertTrue(result["out_of_sample"].empty)
+        self.assertIn("zwroty netto", result["reason"])
