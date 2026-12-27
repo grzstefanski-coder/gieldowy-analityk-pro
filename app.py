@@ -948,6 +948,10 @@ with tab_backtest:
                 st.success(warning)
             else:
                 st.warning(warning)
+        r5, r6, r7 = st.columns(3)
+        r5.metric("Mediana transakcji", f'{robustness["return_median_pct"]:+.2f}%' if robustness["return_median_pct"] is not None else "n/d")
+        r6.metric("Rozrzut wyników (IQR)", f'{robustness["return_q25_pct"]:+.2f}% do {robustness["return_q75_pct"]:+.2f}%' if robustness["return_q25_pct"] is not None else "n/d")
+        r7.metric("Tickery ze średnią na plusie", f'{robustness["positive_ticker_count"]}/{robustness["ticker_count"]}' if robustness["ticker_count"] else "n/d")
         if robustness["mean_change_pp"] is not None:
             st.write(
                 f'Średni zwrot: pierwsza połowa **{robustness["first_half_mean_pct"]:+.2f}%**, '
