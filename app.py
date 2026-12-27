@@ -9,6 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from ticker_catalog import download_us_catalog, search_yahoo_symbols, filter_catalog
+from market_worker import evaluate_matured
 from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance, assess_strategy_deterioration
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
@@ -1293,28 +1294,9 @@ with tab_ml:
                 if hist.empty:
                     raise ValueError("Brak historii notowań")
 
-                # Najpierw automatycznie rozlicz dojrzałe prognozy ML tego instrumentu.
-                hist_dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True).dt.tz_convert(None)
-                for item in forecasts:
-                    if item.get("source") != "ML Agent" or item.get("ticker") != symbol or item.get("status") != "Oczekuje":
-                        continue
-                    try:
-                        created = pd.to_datetime(item["created"], utc=True).tz_convert(None)
-                        eligible = hist.loc[hist_dates > created]
-                        horizon_days = int(item.get("horizon", 10))
-                        if len(eligible) < horizon_days:
-                            continue
-                        exit_price = float(eligible.iloc[horizon_days - 1]["Close"])
-                        pct = (exit_price / float(item["entry_price"]) - 1) * 100
-                        item["result_pct"] = round(pct, 3)
-                        item["exit_price"] = exit_price
-                        item["ml_target"] = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
-                        predicted_target = 1 if str(item.get("direction", "")).startswith("Wzrost") else 0
-                        item["status"] = "Trafna" if item["ml_target"] == predicted_target else "Nietrafna"
-                        item["evaluated"] = pd.Timestamp.now().isoformat(timespec="seconds")
-                        forecasts_changed = True
-                    except (KeyError, TypeError, ValueError, ZeroDivisionError):
-                        continue
+                # Shared scoring convention: enter at the next session Open.
+                if evaluate_matured(forecasts, symbol, hist):
+                    forecasts_changed = True
 
                 result = train_and_signal(hist, horizon=10)
                 raw_probability = result["probability_up"]
@@ -1347,7 +1329,10 @@ with tab_ml:
                             "ticker": symbol, "market": market, "source": "ML Agent",
                             "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
                             "horizon": 10, "created": pd.Timestamp.now().isoformat(timespec="seconds"),
-                            "entry_price": float(hist.iloc[-1]["Close"]),
+                            "entry_mode": "next_session_open",
+                            "signal_date": pd.Timestamp(hist.iloc[-1]["Date"]).isoformat(),
+                            "entry_reference_price": float(hist.iloc[-1]["Close"]),
+                            "entry_price": None, "entry_date": None, "exit_date": None,
                             "raw_probability": float(raw_probability),
                             "probability_up": float(probability),
                             "ml_target": None, "signal": signal, "status": "Oczekuje",
