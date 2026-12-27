@@ -25,6 +25,7 @@ def load_pure_function(name):
 assess = load_pure_function("assess")
 risk_snapshot = load_pure_function("risk_snapshot")
 learning_profile = load_pure_function("learning_profile")
+wilson_lower_bound = load_pure_function("wilson_lower_bound")
 holdings_from_trades = load_pure_function("holdings_from_trades")
 
 
@@ -61,6 +62,23 @@ class RiskTests(unittest.TestCase):
         self.assertGreater(result["Wielkość pozycji"], 0)
         self.assertGreater(result["Cel"], 129.0)
         self.assertLess(result["Stop"], 129.0)
+
+
+class ForecastStatisticsTests(unittest.TestCase):
+    def test_wilson_lower_bound_is_conservative_for_small_perfect_sample(self):
+        lower = wilson_lower_bound(3, 3)
+        self.assertIsNotNone(lower)
+        self.assertGreater(lower, 0)
+        self.assertLess(lower, 100)
+        self.assertAlmostEqual(lower, 43.85, places=1)
+
+    def test_wilson_lower_bound_increases_with_sample_at_same_accuracy(self):
+        self.assertGreater(wilson_lower_bound(30, 40), wilson_lower_bound(3, 4))
+
+    def test_wilson_lower_bound_rejects_invalid_counts(self):
+        self.assertIsNone(wilson_lower_bound(0, 0))
+        self.assertIsNone(wilson_lower_bound(4, 3))
+        self.assertIsNone(wilson_lower_bound(-1, 3))
 
 
 class PortfolioAndLearningTests(unittest.TestCase):
