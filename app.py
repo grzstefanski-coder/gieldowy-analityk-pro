@@ -14,7 +14,7 @@ st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout
 DATA_DIR = Path("data")
 PORTFOLIO_FILE = DATA_DIR / "paper_portfolio.json"
 FORECAST_FILE = DATA_DIR / "forecast_log.json"
-STARTING_CASH = 2200.0
+STARTING_CASH = 2000.0
 WATCHLIST = ["PKN.WA", "KGH.WA", "ALE.WA", "AAPL", "MSFT", "8031.T", "SXR8.DE"]
 MARKET_UNIVERSE = {
     "GPW": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"],
@@ -700,7 +700,7 @@ with tab_backtest:
         st.caption("Powyższe wskaźniki opisują pojedyncze transakcje. Poniżej znajduje się osobna symulacja portfela z jednoczesnymi pozycjami i ograniczeniem gotówki.")
         st.markdown("#### Symulacja portfela z pozycjami równoległymi")
         pc1, pc2, pc3 = st.columns(3)
-        portfolio_start = pc1.number_input("Kapitał startowy (PLN)", min_value=100.0, max_value=1000000.0, value=2200.0, step=100.0, key="bt_portfolio_cash")
+        portfolio_start = pc1.number_input("Kapitał startowy (PLN)", min_value=100.0, max_value=1000000.0, value=2000.0, step=100.0, key="bt_portfolio_cash")
         portfolio_slots = pc2.number_input("Maks. jednoczesnych pozycji", min_value=1, max_value=20, value=5, step=1, key="bt_portfolio_slots")
         portfolio_allocation = pc3.number_input("Maks. alokacja na pozycję (%)", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="bt_portfolio_allocation")
         portfolio_market_cap = st.slider("Maks. ekspozycja na jeden rynek (%)", min_value=10, max_value=100, value=40, step=5, key="bt_portfolio_market_cap")
