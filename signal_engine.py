@@ -992,7 +992,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
           & (d["_return"] >= -100)]
     d = d.sort_values(["_entry", "_exit"], kind="stable")
     if "Ticker" in d.columns:
-        d["Ticker"] = d["Ticker"].astype(str).str.strip().str.upper()
+        d["Ticker"] = d["Ticker"].where(d["Ticker"].notna(), "").astype(str).str.strip().str.upper()
     prices = {}
     if isinstance(market_data, dict):
         for ticker, frame in market_data.items():
