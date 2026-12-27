@@ -84,17 +84,24 @@ def _model() -> Pipeline:
 
 
 def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
+                              baseline_brier: float | None = None,
                               min_balanced_accuracy: float = 0.52,
                               max_brier_score: float = 0.25) -> bool:
-    """Require useful out-of-sample discrimination and better-than-random probability error."""
+    """Require useful discrimination and Brier improvement over the training-prior baseline."""
     try:
         balanced, brier = float(balanced_accuracy), float(brier_score)
         minimum, maximum = float(min_balanced_accuracy), float(max_brier_score)
+        baseline = None if baseline_brier is None else float(baseline_brier)
     except (TypeError, ValueError):
         return False
-    if not all(np.isfinite(v) for v in (balanced, brier, minimum, maximum)):
+    values = (balanced, brier, minimum, maximum) + (() if baseline is None else (baseline,))
+    if not all(np.isfinite(v) for v in values):
         return False
-    return 0 <= balanced <= 1 and 0 <= brier <= 1 and balanced >= minimum and brier < maximum
+    if baseline is not None and not 0 <= baseline <= 1:
+        return False
+    return (0 <= balanced <= 1 and 0 <= brier <= 1
+            and balanced >= minimum and brier < maximum
+            and (baseline is None or brier < baseline))
 
 
 def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dict:
@@ -190,12 +197,16 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     ])
     balanced_score = mean("balanced")
     brier_score = mean("brier")
-    quality_gate_passed = passes_signal_quality_gate(balanced_score, brier_score)
+    baseline_brier_score = mean("baseline_brier")
+    quality_gate_passed = passes_signal_quality_gate(
+        balanced_score, brier_score, baseline_brier_score
+    )
     if not quality_gate_passed:
         signal = "OMIŃ / NISKA JAKOŚĆ"
         reason = (
             f"Blokada jakości: balanced accuracy {balanced_score:.3f} "
-            f"(wymagane ≥0.520) lub Brier {brier_score:.3f} (wymagane <0.250)."
+            f"(wymagane ≥0.520) lub Brier {brier_score:.3f} nie pokonuje baseline "
+            f"{baseline_brier_score:.3f} albo przekracza 0.250."
         )
     elif probability >= 0.62:
         signal, reason = "KUP", "Model ocenia prawdopodobieństwo dodatniego ruchu jako podwyższone; walidacja przeszła bramkę jakości."
@@ -213,7 +224,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "validation_brier": brier_score,
         "baseline_accuracy": mean("baseline"),
         "baseline_balanced_accuracy": mean("baseline_balanced"),
-        "baseline_brier": mean("baseline_brier"),
+        "baseline_brier": baseline_brier_score,
         "training_rows": len(labelled), "validation_rows": validation_count,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon_value, "reason": reason,
