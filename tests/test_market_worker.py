@@ -405,3 +405,26 @@ class ForecastEvaluationIndexRobustnessTests(unittest.TestCase):
         }
         self.assertTrue(evaluate_matured([forecast], "AAPL", history))
         self.assertEqual(forecast["entry_date"], dates[1].isoformat())
+
+
+class MarketHistoryTypeAndSchemaTests(unittest.TestCase):
+    def test_freshness_and_validation_reject_non_dataframe_inputs(self):
+        self.assertFalse(history_is_fresh([{"Date": "2026-12-28"}]))
+        self.assertFalse(validate_signal_history([{"Close": 100}] )["valid"])
+
+    def test_freshness_and_validation_reject_duplicate_columns(self):
+        duplicate = pd.DataFrame([[100, 101]], columns=["Date", "Date"])
+        self.assertFalse(history_is_fresh(duplicate))
+        self.assertFalse(validate_signal_history(duplicate)["valid"])
+
+    def test_normalize_rejects_case_colliding_duplicate_columns(self):
+        raw = pd.DataFrame(
+            [[100.0, 101.0]], columns=["Close", "close"],
+            index=pd.to_datetime(["2026-12-28"]),
+        )
+        self.assertTrue(normalize_history(raw, "AAPL").empty)
+
+    def test_current_session_guard_rejects_non_dataframe(self):
+        from market_worker import has_current_session_bar
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+        self.assertFalse(has_current_session_bar([{"Date": "2026-12-28"}], "GPW", now))
