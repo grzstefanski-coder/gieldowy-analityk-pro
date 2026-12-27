@@ -605,3 +605,43 @@ class SupabaseNotificationStateCompatibilityTests(unittest.TestCase):
             save_forecasts("https://example.supabase.co", "secret", [],
                            "2026-12-28T00:00:00+00:00", notification_state=state)
         self.assertEqual(request.call_args.kwargs["json"]["notification_state"], state)
+
+
+class OOSStrategyBenchmarkWorkerTests(unittest.TestCase):
+    def test_builds_compact_diagnostic_benchmark_without_raw_trades(self):
+        from market_worker import build_oos_strategy_benchmark
+        import numpy as np
+
+        rows = 360
+        rng = np.random.default_rng(77)
+        returns = rng.normal(0.001, 0.008, rows)
+        close = 100 * np.cumprod(1 + returns)
+        opens = np.r_[close[0], close[:-1]]
+        history = pd.DataFrame({
+            "Date": pd.bdate_range("2025-01-01", periods=rows, tz="UTC"),
+            "Open": opens,
+            "High": np.maximum(opens, close) * 1.01,
+            "Low": np.minimum(opens, close) * 0.99,
+            "Close": close,
+            "Volume": [100000] * rows,
+        })
+        predictions = [{
+            "signal_date": history.loc[i, "Date"].isoformat(),
+            "probability_up": 0.90,
+            "target": 1,
+        } for i in range(230, 300, 10)]
+        result = build_oos_strategy_benchmark("AAPL", history, predictions)
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["paper_trading_eligible"])
+        self.assertEqual(result["round_trip_cost_pct"], 0.20)
+        self.assertEqual(set(result["strategies"]), {"ml", "momentum", "buy_and_hold"})
+        self.assertNotIn("trades", result)
+        self.assertGreater(result["oos_signal_count"], 0)
+
+    def test_benchmark_without_predictions_is_non_actionable(self):
+        from market_worker import build_oos_strategy_benchmark
+
+        result = build_oos_strategy_benchmark("AAPL", pd.DataFrame(), [])
+        self.assertNotEqual(result["status"], "ok")
+        self.assertFalse(result["paper_trading_eligible"])
+        self.assertEqual(result["oos_signal_count"], 0)
