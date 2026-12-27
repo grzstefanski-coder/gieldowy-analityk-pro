@@ -405,13 +405,13 @@ with tab_analysis:
             fig.add_trace(go.Scatter(x=df["Date"], y=df["SMA20"], name="SMA20"))
             fig.add_trace(go.Scatter(x=df["Date"], y=df["SMA50"], name="SMA50"))
             fig.update_layout(height=460, hovermode="x unified", yaxis_title="Cena")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
             st.subheader("Ocena techniczna – reguły prototypu")
             st.write(f"**{label}** — {score}/3 punktów")
             st.write(explanation)
             st.caption("Jawna punktacja wskaźników, nie wytrenowany model AI ani sygnał transakcyjny.")
             with st.expander("Dane historyczne"):
-                st.dataframe(df.tail(30).sort_values("Date", ascending=False), use_container_width=True)
+                st.dataframe(df.tail(30).sort_values("Date", ascending=False), width="stretch")
 
 with tab_portfolio:
     st.subheader("💼 Portfel testowy")
@@ -498,14 +498,14 @@ with tab_portfolio:
     if holdings:
         st.markdown("#### Aktualne pozycje")
         rows = [{"Ticker": k, "Jednostki": round(v, 4)} for k, v in holdings.items()]
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     else:
         st.write("Portfel jest pusty. Możesz dodać pierwszą symulowaną transakcję.")
     if portfolio["trades"]:
         st.markdown("#### Dziennik transakcji")
         history = pd.DataFrame(portfolio["trades"])
         history = history.rename(columns={"side":"Typ", "ticker":"Ticker", "quantity":"Jednostki", "price_pln":"Cena PLN", "date":"Data"})
-        st.dataframe(history.sort_values("Data", ascending=False), use_container_width=True, hide_index=True)
+        st.dataframe(history.sort_values("Data", ascending=False), width="stretch", hide_index=True)
     if st.button("Resetuj portfel do 2 000 zł", type="secondary"):
         save_portfolio({"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []})
         st.rerun()
@@ -513,7 +513,7 @@ with tab_portfolio:
 with tab_watchlist:
     st.subheader("Watchlista – szybki podgląd")
     st.caption("Lista obserwacyjna. Dane pobierane są po wybraniu symbolu w zakładce Analiza spółki.")
-    st.dataframe(pd.DataFrame({"Ticker": WATCHLIST}), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame({"Ticker": WATCHLIST}), width="stretch", hide_index=True)
 
 
 with tab_scanner:
@@ -550,7 +550,7 @@ with tab_scanner:
         st.markdown("#### TOP 10 według punktacji")
         top10 = ranking.head(10).copy()
         top10.insert(0, "Miejsce", range(1, len(top10) + 1))
-        st.dataframe(top10, use_container_width=True, hide_index=True)
+        st.dataframe(top10, width="stretch", hide_index=True)
         st.download_button(
             "Pobierz pełny ranking skanera CSV",
             data=ranking.to_csv(index=False).encode("utf-8-sig"),
@@ -558,7 +558,7 @@ with tab_scanner:
             mime="text/csv"
         )
         with st.expander("Pokaż wszystkie przeskanowane instrumenty"):
-            st.dataframe(ranking, use_container_width=True, hide_index=True)
+            st.dataframe(ranking, width="stretch", hide_index=True)
         st.caption("Ranking porządkuje sygnały techniczne, a nie przewiduje zysków. 3/3 oznacza zgodność trzech reguł, nie rekomendację kupna.")
         st.markdown("#### Automatyczne przekazanie TOP 10 do dziennika")
         st.write("Możesz zapisać najlepsze wyniki jako prognozy wzrostowe na 10 sesji. Agent pobierze cenę referencyjną, dopisze punktację i pominie aktywne duplikaty.")
@@ -672,14 +672,14 @@ with tab_backtest:
         else:
             st.warning("Nie znaleziono wystarczających danych lub transakcji dla wybranych instrumentów.")
             if data_quality_issues:
-                st.dataframe(pd.DataFrame(data_quality_issues), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(data_quality_issues), width="stretch", hide_index=True)
     if "backtest_results" in st.session_state:
         bt = st.session_state["backtest_results"]
         h = st.session_state.get("backtest_horizon", horizon)
         comparison_table = st.session_state.get("backtest_horizon_comparison", pd.DataFrame())
         st.markdown("#### Porównanie horyzontów: 5 / 10 / 20 sesji")
         if not comparison_table.empty:
-            st.dataframe(comparison_table.round(2), use_container_width=True, hide_index=True)
+            st.dataframe(comparison_table.round(2), width="stretch", hide_index=True)
             st.caption("Wszystkie horyzonty używają tych samych historii tickerów i kosztu transakcji. To porównanie wyników pojedynczych, niepokrywających się transakcji — nie ranking portfeli ani dowód przewagi. Różne horyzonty tworzą różną liczbę i strukturę obserwacji.")
         else:
             st.info("Brak transakcji do porównania horyzontów.")
@@ -689,7 +689,7 @@ with tab_backtest:
             st.warning(f"Pominięto {rejected_quality} instrumentów z powodu błędów jakości danych lub pobierania. Szczegóły poniżej.")
             quality_rows = st.session_state.get("backtest_data_quality", [])
             if quality_rows:
-                st.dataframe(pd.DataFrame(quality_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(quality_rows), width="stretch", hide_index=True)
         else:
             st.success("Kontrola danych: brak wykrytych błędów krytycznych i błędów pobierania dla analizowanych instrumentów.")
         net = pd.to_numeric(bt["net_return_pct"], errors="coerce")
@@ -752,7 +752,7 @@ with tab_backtest:
             st.caption(f"Wyłącznik obsunięcia: {portfolio_drawdown_stop}% — próg nie został osiągnięty.")
         st.caption(("Kapitał portfela jest wyceniany codziennie po kursach zamknięcia; obsunięcie obejmuje także niezrealizowane straty. Nowe pozycje podlegają limitowi ekspozycji na pojedynczy rynek." if portfolio_result.get("mark_to_market") else "Brak kompletnych notowań dziennych dla wyceny; obsunięcie może obejmować tylko zrealizowane wyniki.") + " Symulacja nie uwzględnia przewalutowania, podatków ani rzeczywistych zleceń; wynik pozostaje przybliżeniem.")
         if not portfolio_result["trades"].empty:
-            st.dataframe(portfolio_result["trades"].round(3), use_container_width=True, hide_index=True)
+            st.dataframe(portfolio_result["trades"].round(3), width="stretch", hide_index=True)
 
         # Osobna symulacja kapitału wyłącznie na późniejszym, niewidzianym fragmencie transakcji.
         oos_trades = split_result["out_of_sample"]
@@ -818,7 +818,7 @@ with tab_backtest:
                                            "Waluta notowań": currency,
                                            "Błąd": f"{type(exc).__name__}: {str(exc)[:150]}"})
         if oos_benchmark_rows:
-            st.dataframe(pd.DataFrame(oos_benchmark_rows).round(2), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(oos_benchmark_rows).round(2), width="stretch", hide_index=True)
             st.caption("Każdy rynek liczony osobno w jednostkach kapitału startowego; strategia i indeks mają ten sam kapitał, okno dat, początkową alokację i modelowy koszt rundy. Pozostały kapitał benchmarku pozostaje w gotówce. Wyniki różnych rynków nie są sumowane, a waluty lokalne nie są przeliczane na PLN.")
         else:
             st.info("Brak wystarczających transakcji OOS do porównania z benchmarkiem.")
@@ -827,7 +827,7 @@ with tab_backtest:
         summary.columns = ["Rynek", "Ticker", "Transakcje", "Średni zwrot netto (%)", "Mediana netto (%)", "Zyskowne netto (%)"]
         summary = summary.sort_values(["Średni zwrot netto (%)", "Zyskowne netto (%)"], ascending=False)
         st.markdown("#### Wyniki według instrumentu")
-        st.dataframe(summary.round(2), use_container_width=True, hide_index=True)
+        st.dataframe(summary.round(2), width="stretch", hide_index=True)
         st.markdown("#### Porównanie z indeksami rynkowymi")
         st.caption("Porównanie diagnostyczne: średni zwrot netto pojedynczej transakcji strategii zestawiamy ze skumulowanym zwrotem indeksu w tym samym oknie dat. To nie jest porównanie identycznych portfeli ani kapitału; bez przeliczenia FX, podatków i dywidend.")
         benchmark_map = {
@@ -863,7 +863,7 @@ with tab_backtest:
                     "Zwrot indeksu w oknie (%)": None, "Okres indeksu": f"Błąd pobrania: {type(exc).__name__}",
                 })
         if benchmark_rows:
-            st.dataframe(pd.DataFrame(benchmark_rows).round(2), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(benchmark_rows).round(2), width="stretch", hide_index=True)
         else:
             st.info("Brak transakcji dla rynków z przypisanymi benchmarkami.")
         st.markdown("#### Odporność strategii: hossa, bessa i rynek boczny")
@@ -909,7 +909,7 @@ with tab_backtest:
             st.markdown("**Cała historia**")
             regime_all_summary = regime_summary(regime_all)
             if not regime_all_summary.empty:
-                st.dataframe(regime_all_summary.round(2), use_container_width=True, hide_index=True)
+                st.dataframe(regime_all_summary.round(2), width="stretch", hide_index=True)
             else:
                 st.info("Brak wystarczającej historii benchmarków do klasyfikacji reżimów.")
             oos_regime_frames = []
@@ -926,7 +926,7 @@ with tab_backtest:
                 st.markdown("**Późniejszy okres poza próbą (OOS)**")
                 regime_oos_summary = regime_summary(pd.concat(oos_regime_frames, ignore_index=True))
                 if not regime_oos_summary.empty:
-                    st.dataframe(regime_oos_summary.round(2), use_container_width=True, hide_index=True)
+                    st.dataframe(regime_oos_summary.round(2), width="stretch", hide_index=True)
                 else:
                     st.info("Za mało transakcji OOS z dostępną klasyfikacją reżimu.")
             st.caption("Zestawienia łączą transakcje z różnych rynków i walut, więc służą do porównania zachowania strategii w reżimach, a nie do wyliczenia jednego portfela PLN. Małe próby transakcji mogą dawać niestabilne wyniki.")
@@ -960,7 +960,7 @@ with tab_backtest:
             )
         if not robustness["by_ticker"].empty:
             st.markdown("**Wyniki według instrumentu**")
-            st.dataframe(robustness["by_ticker"].round(2), use_container_width=True, hide_index=True)
+            st.dataframe(robustness["by_ticker"].round(2), width="stretch", hide_index=True)
 
         oos_robustness = assess_backtest_robustness(oos_trades)
         st.markdown("**Kontrola późniejszego okresu OOS**")
@@ -975,7 +975,7 @@ with tab_backtest:
             st.warning("OOS: " + warning)
 
         st.markdown("#### Dziennik transakcji testowych")
-        st.dataframe(bt[["Rynek", "Ticker", "signal_date", "entry_date", "exit_date", "entry_price", "exit_price", "gross_return_pct", "net_return_pct"]].round(3), use_container_width=True, hide_index=True)
+        st.dataframe(bt[["Rynek", "Ticker", "signal_date", "entry_date", "exit_date", "entry_price", "exit_price", "gross_return_pct", "net_return_pct"]].round(3), width="stretch", hide_index=True)
         st.download_button("Pobierz wyniki testu CSV", data=bt.to_csv(index=False).encode("utf-8-sig"), file_name="giełdowy_analityk_test_strategii.csv", mime="text/csv")
         st.caption("Ograniczenia: test jest long-only, nie modeluje dywidend, podatków, przewalutowania ani częściowych realizacji. Wynik zależy od przyjętego kosztu transakcyjnego; wyniki historyczne nie gwarantują przyszłych rezultatów.")
     else:
@@ -1006,7 +1006,7 @@ with tab_forecasts:
         rows = []
         for item in forecasts:
             rows.append({"Data": item.get("created", ""), "Ticker": item.get("ticker", ""), "Rynek": item.get("market", "Ręczna / nieoznaczona"), "Źródło": item.get("source", "Ręczna"), "Punkty": item.get("score", None), "Kierunek": item.get("direction", ""), "Horyzont": item.get("horizon", ""), "Cena startowa": item.get("entry_price", None), "Status": item.get("status", "Oczekuje"), "Wynik (%)": item.get("result_pct", None), "Uzasadnienie": item.get("note", "")})
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         if st.button("Sprawdź dojrzałe prognozy"):
             changed = 0
             for item in forecasts:
@@ -1079,7 +1079,7 @@ with tab_forecasts:
                 grouped["Trafność"] = grouped["Trafność"].round(1)
                 grouped["Średni zwrot (%)"] = grouped["Średni zwrot (%)"].round(2)
                 st.markdown(f"**{title}**")
-                st.dataframe(grouped.sort_values("Trafność", ascending=False), use_container_width=True, hide_index=True)
+                st.dataframe(grouped.sort_values("Trafność", ascending=False), width="stretch", hide_index=True)
         st.download_button("Pobierz dziennik prognoz CSV", data=pd.DataFrame(rows).to_csv(index=False).encode("utf-8-sig"), file_name="dziennik_prognoz.csv", mime="text/csv")
         st.download_button("Pobierz kopię dziennika JSON", data=json.dumps(forecasts, ensure_ascii=False, indent=2), file_name="dziennik_prognoz_backup.json", mime="application/json")
     else:
@@ -1098,7 +1098,7 @@ with tab_fundamentals:
     if st.session_state.get("fundamental_ticker") == fticker:
         facts = st.session_state.get("fundamental_result", {})
         if facts:
-            st.dataframe(pd.DataFrame([{"Wskaźnik": k, "Wartość": (f"{v*100:.1f}%" if k in ("Marża netto", "ROE", "Wzrost przychodów", "Wzrost zysku", "Dywidenda") and isinstance(v, (int,float)) and abs(v) < 2 else (f"{v:,.2f}" if isinstance(v,(int,float)) else str(v)))} for k,v in facts.items()]), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame([{"Wskaźnik": k, "Wartość": (f"{v*100:.1f}%" if k in ("Marża netto", "ROE", "Wzrost przychodów", "Wzrost zysku", "Dywidenda") and isinstance(v, (int,float)) and abs(v) < 2 else (f"{v:,.2f}" if isinstance(v,(int,float)) else str(v)))} for k,v in facts.items()]), width="stretch", hide_index=True)
         else:
             st.warning("Dostawca nie zwrócił danych fundamentalnych dla tego instrumentu.")
         hist = st.session_state.get("risk_history", pd.DataFrame())
@@ -1131,12 +1131,12 @@ with tab_report:
             Trafność=("status",lambda s:(s=="Trafna").mean()*100),
             Średni_zwrot=("result_pct","mean")
         ).reset_index().sort_values("Trafność",ascending=False)
-        st.dataframe(by_ticker.round(2), use_container_width=True, hide_index=True)
+        st.dataframe(by_ticker.round(2), width="stretch", hide_index=True)
     else:
         st.info("Brak ocenionych prognoz. Raport skuteczności pojawi się po zamknięciu pierwszych obserwacji.")
     if "market_scan_results" in st.session_state:
         st.markdown("#### Ostatni ranking skanera")
-        st.dataframe(st.session_state["market_scan_results"].head(10), use_container_width=True, hide_index=True)
+        st.dataframe(st.session_state["market_scan_results"].head(10), width="stretch", hide_index=True)
     else:
         st.info("Uruchom skaner rynku, aby dołączyć ranking okazji do raportu.")
     report_text = [
@@ -1297,7 +1297,7 @@ with tab_ml:
     if "ml_signal_results" in st.session_state:
         ml_result = st.session_state["ml_signal_results"]
         st.caption(f"Ostatni trening i skan: {st.session_state.get('ml_signal_time', '—')}")
-        st.dataframe(ml_result, use_container_width=True, hide_index=True)
+        st.dataframe(ml_result, width="stretch", hide_index=True)
         st.download_button("Pobierz sygnały ML CSV", data=ml_result.to_csv(index=False).encode("utf-8-sig"), file_name="sygnaly_ml_gieldowy_analityk.csv", mime="text/csv")
         st.markdown("#### Ranking okazji")
         st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. Kolumna „Przewaga nad baseline” porównuje balanced accuracy modelu z prostym przewidywaniem klasy większościowej na tych samych foldach; wynik ujemny oznacza, że model przegrał z baseline. Bramka jakości wymaga też, by Brier score modelu był lepszy niż baseline oparty na częstości klasy w treningu. W obrębie grupy ranking nadal ma charakter diagnostyczny, nie prognozy zysku.")
