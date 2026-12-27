@@ -286,6 +286,7 @@ def detect_breakout_setup(data: pd.DataFrame, lookback: int = 20,
         return {**empty, "reason": "Niepoprawne lub niekompletne OHLCV."}
 
     resistance_series = high.shift(1).rolling(n, min_periods=n).max()
+    support_series = low.shift(1).rolling(n, min_periods=n).min()
     volume_average = volume.shift(1).rolling(20, min_periods=15).mean()
     previous_close = close.shift(1)
     true_range = pd.concat([
@@ -293,11 +294,15 @@ def detect_breakout_setup(data: pd.DataFrame, lookback: int = 20,
     ], axis=1).max(axis=1)
     atr_series = true_range.rolling(14, min_periods=14).mean()
     resistance = float(resistance_series.iloc[-1]) if pd.notna(resistance_series.iloc[-1]) else np.nan
+    support = float(support_series.iloc[-1]) if pd.notna(support_series.iloc[-1]) else np.nan
     avg_volume = float(volume_average.iloc[-1]) if pd.notna(volume_average.iloc[-1]) else np.nan
     atr = float(atr_series.iloc[-1]) if pd.notna(atr_series.iloc[-1]) else np.nan
     last_close, last_high, last_volume = float(close.iloc[-1]), float(high.iloc[-1]), float(volume.iloc[-1])
-    if not all(np.isfinite(v) and v > 0 for v in (resistance, avg_volume, atr)):
-        return {**empty, "reason": "Nie można wiarygodnie wyznaczyć oporu, średniego wolumenu lub ATR."}
+    if not all(np.isfinite(v) and v > 0 for v in (resistance, support, avg_volume, atr)) or support >= resistance:
+        return {**empty, "reason": "Nie można wiarygodnie wyznaczyć oporu, wsparcia, średniego wolumenu lub ATR."}
+    # Independent measured-move objective: project the prior range above resistance.
+    # Unlike a fixed 2R target, this can fail the R/R gate when the breakout is extended. 
+    projected_target = resistance + (resistance - support)
 
     distance = (resistance / last_close - 1.0) * 100.0
     vol_ratio = last_volume / avg_volume if avg_volume > 0 else np.nan
@@ -308,15 +313,15 @@ def detect_breakout_setup(data: pd.DataFrame, lookback: int = 20,
         status = "WYBICIE POTWIERDZONE"
         reason = "Zamknięcie ponad oporem z wymaganym wzrostem wolumenu; możliwy retest, ryzyko fałszywego wybicia nadal istnieje."
         entry = last_close
-        stop = max(resistance - 0.5 * atr, last_close - 2.0 * atr)
-        target = last_close + 2.0 * (last_close - stop)
+        stop = resistance - atr
+        target = projected_target
         strength = min(100.0, 60.0 + max(0.0, vol_ratio - breakout_vol) * 10.0)
     elif near_level and vol_ratio >= watch_vol:
         status = "PRZED WYBICIEM – OBSERWUJ"
         reason = "Kurs blisko oporu, a wolumen podwyższony; wybicie nie jest jeszcze potwierdzone."
         entry = resistance * (1 + buffer / 100.0)
-        stop = max(0.01, resistance - 1.5 * atr)
-        target = entry + 2.0 * (entry - stop)
+        stop = resistance - atr
+        target = projected_target
         strength = min(59.0, 35.0 + max(0.0, vol_ratio - watch_vol) * 10.0)
     else:
         status = "BRAK SETUPU"
