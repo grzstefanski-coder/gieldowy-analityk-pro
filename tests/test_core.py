@@ -110,6 +110,7 @@ class ApplicationStructureTests(unittest.TestCase):
         self.assertIn("STARTING_CASH = 2000.0", source)
         self.assertIn("Kapitał początkowy: 2 000,00 PLN.", source)
         self.assertNotIn("Kapitał początkowy: 2 200,00 PLN.", source)
+        self.assertNotIn("ryzyko 1% z 2 200 zł", source)
         self.assertNotIn("value=2200.0, step=100.0, key=\"bt_portfolio_cash\"", source)
 
     def test_persistent_storage_functions_exist(self):
