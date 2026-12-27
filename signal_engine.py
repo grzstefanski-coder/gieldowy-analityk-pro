@@ -477,7 +477,7 @@ def analyze_trend_momentum(data: pd.DataFrame) -> dict:
     """Assess trend alignment, momentum and short-term extension using daily OHLC."""
     empty = {
         "trend_state": "BRAK DANYCH", "trend_strength": 0.0,
-        "momentum_20_pct": None, "rsi14": None, "overextended": False,
+        "momentum_20_pct": None, "rsi14": None, "atr14_pct": None, "overextended": False,
         "trend_buy_filter": False, "trend_reason": "Za mało danych do oceny trendu.",
     }
     if data is None or data.empty or not {"Close", "High", "Low"}.issubset(data.columns):
@@ -527,6 +527,7 @@ def analyze_trend_momentum(data: pd.DataFrame) -> dict:
         "momentum_20_pct": round(momentum, 3), "rsi14": round(latest_rsi, 2),
         "sma20": round(v20, 6), "sma50": round(v50, 6), "sma200": round(v200, 6),
         "sma50_slope_20_pct": round(slope50, 3),
+        "atr14_pct": round(latest_atr / latest * 100.0, 3),
         "overextended": bool(overextended),
         "trend_buy_filter": bool(bullish and not overextended),
         "trend_reason": reason,
@@ -540,6 +541,24 @@ def apply_trend_buy_filter(signal: str, trend: dict) -> str:
         return signal
     if not isinstance(trend, dict) or not bool(trend.get("trend_buy_filter", False)):
         return "OMIŃ / FILTR TRENDU"
+    return signal
+
+
+
+def apply_volatility_buy_filter(signal: str, trend: dict,
+                                max_atr_pct: float = 7.5) -> str:
+    """Block fresh buys when daily ATR is too large relative to price or unavailable."""
+    if signal != "KUP":
+        return signal
+    try:
+        limit = float(max_atr_pct)
+        atr_pct = float(trend.get("atr14_pct")) if isinstance(trend, dict) else float("nan")
+    except (TypeError, ValueError, OverflowError):
+        return "OMIŃ / ZMIENNOŚĆ"
+    if not np.isfinite(limit) or limit <= 0 or not np.isfinite(atr_pct) or atr_pct <= 0:
+        return "OMIŃ / ZMIENNOŚĆ"
+    if atr_pct > limit:
+        return "OMIŃ / ZMIENNOŚĆ"
     return signal
 
 
