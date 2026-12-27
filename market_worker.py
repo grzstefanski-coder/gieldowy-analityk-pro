@@ -321,13 +321,12 @@ def run() -> int:
     # Verify Supabase connectivity on every scheduled run, including weekends.
     forecasts = load_forecasts(url, key)
     active = [market for market in UNIVERSE if market_is_open(market)]
-    if not active:
-        print(f"Supabase OK; zapisanych prognoz: {len(forecasts)}.")
-        print("Brak otwartej sesji w obsługiwanych rynkach; skan rynkowy pominięty.")
-        return 0
+    active_set = set(active)
+    # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
+    # New signals are generated only while the corresponding exchange is open.
     added = updated = evaluated = errors = 0
     today = datetime.now(timezone.utc).date().isoformat()
-    for market in active:
+    for market in UNIVERSE:
         benchmark_trend = {}
         benchmark_symbol = UNIVERSE[market].get("benchmark")
         if benchmark_symbol:
@@ -357,6 +356,8 @@ def run() -> int:
                     continue
                 if evaluate_matured(forecasts, symbol, hist):
                     evaluated += 1
+                if market not in active_set:
+                    continue
                 quality = validate_signal_history(hist)
                 if not quality.get("valid", False):
                     print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
@@ -458,7 +459,7 @@ def run() -> int:
         if not isinstance(forecasts, list) or any(not isinstance(item, dict) for item in forecasts):
             raise RuntimeError("Odmowa zapisu: dziennik prognoz zawiera nieprawidłowe rekordy.")
         save_forecasts(url, key, forecasts)
-    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active)}")
+    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active) or 'brak'}")
     return 1 if errors and not (added or evaluated) else 0
 
 
