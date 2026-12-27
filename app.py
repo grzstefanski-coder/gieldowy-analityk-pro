@@ -1082,11 +1082,15 @@ with tab_forecasts:
                 "R/R": breakout.get("reward_risk_ratio"),
                 "Odległość stop (%)": breakout.get("stop_distance_pct"),
                 "Filtr R/R": breakout.get("risk_reward_label", ""),
+                "Płynność": breakout.get("liquidity_label", ""),
+                "Mediana obrotu": breakout.get("median_turnover"),
+                "Dni bez wolumenu (%)": breakout.get("zero_volume_days_pct"),
+                "Zakres High-Low (%)": breakout.get("median_intraday_range_pct"),
                 "Ostatni skan": item.get("last_scanned", item.get("created", "")),
             })
         if breakout_rows:
             st.markdown("#### Ranking wykrytych wybić")
-            st.caption("Ranking 0-100 łączy siłę setupu, wolumen, bliskość oporu i ocenę ML. To filtr obserwacyjny, nie rekomendacja kupna; poziomy są orientacyjne i w walucie notowania.")
+            st.caption("Ranking 0-100 uwzględnia siłę setupu, wolumen, bliskość oporu, ocenę ML, trend, R/R i płynność. Obrót podawany jest w walucie notowania. Zakres High-Low jest tylko przybliżeniem zmienności, nie rzeczywistym spreadem. To filtr obserwacyjny, nie rekomendacja kupna.")
             breakout_df = pd.DataFrame(breakout_rows).sort_values("Ranking", ascending=False)
             st.dataframe(breakout_df, width="stretch", hide_index=True)
             st.download_button("Pobierz ranking wybić CSV", data=breakout_df.to_csv(index=False).encode("utf-8-sig"),
