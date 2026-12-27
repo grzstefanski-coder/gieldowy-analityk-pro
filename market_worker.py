@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context
 
 HORIZON = 10
 UNIVERSE = {
@@ -170,6 +170,7 @@ def run() -> int:
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
                 breakout = detect_breakout_setup(hist)
+                breakout.update(analyze_breakout_context(hist))
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
                     print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
@@ -192,6 +193,9 @@ def run() -> int:
                     result.get("validation_balanced_accuracy"),
                 )
                 breakout.update(breakout_rank)
+                if breakout.get('failed_breakout'):
+                    breakout['breakout_rank_score'] = 0.0
+                    breakout['breakout_rank_label'] = 'ZABLOKOWANY – FAŁSZYWE WYBICIE'
                 if existing:
                     # Keep the first entry/probability for honest scoring; refresh the live signal separately.
                     existing["latest_probability_up"] = float(probability)
