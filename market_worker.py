@@ -16,6 +16,7 @@ import requests
 import yfinance as yf
 
 from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
+from notifications import email_settings, send_email, reserve_instant_alert, reserve_daily_report, format_opportunity_alert, format_daily_report
 
 HORIZON = 10
 UNIVERSE = {
@@ -115,18 +116,25 @@ def supabase_headers(key: str) -> dict:
 
 
 def load_forecast_state(url: str, key: str) -> dict:
+    notification_column_available = True
+    params = {"id": "eq.1", "select": "forecasts,updated_at,notification_state"}
     response = requests.get(
-        f"{url}/rest/v1/app_state",
-        params={"id": "eq.1", "select": "forecasts,updated_at"},
+        f"{url}/rest/v1/app_state", params=params,
         headers=supabase_headers(key), timeout=25,
     )
+    if response.status_code == 400 and "notification_state" in (response.text or ""):
+        # Existing Supabase projects can keep scanning without notifications until migration is applied.
+        notification_column_available = False
+        response = requests.get(
+            f"{url}/rest/v1/app_state",
+            params={"id": "eq.1", "select": "forecasts,updated_at"},
+            headers=supabase_headers(key), timeout=25,
+        )
     response.raise_for_status()
     rows = response.json()
     if not isinstance(rows, list):
         raise RuntimeError("Supabase zwrócił nieprawidłowy format rekordu app_state.")
     if not rows:
-        # Bootstrap an empty single-user state if the app has not created it yet.
-        # This is idempotent and never overwrites an existing portfolio.
         bootstrap = requests.post(
             f"{url}/rest/v1/app_state",
             params={"on_conflict": "id"},
@@ -138,9 +146,18 @@ def load_forecast_state(url: str, key: str) -> dict:
         bootstrap.raise_for_status()
         response = requests.get(
             f"{url}/rest/v1/app_state",
-            params={"id": "eq.1", "select": "forecasts,updated_at"},
+            params={"id": "eq.1", "select": "forecasts,updated_at,notification_state"}
+            if notification_column_available else
+            {"id": "eq.1", "select": "forecasts,updated_at"},
             headers=supabase_headers(key), timeout=25,
         )
+        if response.status_code == 400 and "notification_state" in (response.text or ""):
+            notification_column_available = False
+            response = requests.get(
+                f"{url}/rest/v1/app_state",
+                params={"id": "eq.1", "select": "forecasts,updated_at"},
+                headers=supabase_headers(key), timeout=25,
+            )
         response.raise_for_status()
         rows = response.json()
         if not isinstance(rows, list):
@@ -153,7 +170,16 @@ def load_forecast_state(url: str, key: str) -> dict:
     revision = rows[0].get("updated_at")
     if not isinstance(revision, str) or not revision.strip():
         raise RuntimeError("Rekord app_state nie zawiera wersji updated_at; odmowa niezabezpieczonego zapisu.")
-    return {"forecasts": forecasts, "updated_at": revision}
+    notification_state = rows[0].get("notification_state") or {
+        "alert_date": None, "alerts_sent": 0, "daily_report_date": None
+    }
+    if not isinstance(notification_state, dict):
+        notification_state = {"alert_date": None, "alerts_sent": 0, "daily_report_date": None}
+    return {
+        "forecasts": forecasts, "updated_at": revision,
+        "notification_state": notification_state,
+        "notifications_enabled": notification_column_available,
+    }
 
 
 def load_forecasts(url: str, key: str) -> list[dict]:
@@ -161,16 +187,22 @@ def load_forecasts(url: str, key: str) -> list[dict]:
 
 
 def save_forecasts(url: str, key: str, forecasts: list[dict],
-                   expected_updated_at: str) -> None:
+                   expected_updated_at: str,
+                   notification_state: dict | None = None) -> None:
     # Compare-and-swap prevents a stale scheduled run from overwriting a newer app/scanner write.
     if not isinstance(expected_updated_at, str) or not expected_updated_at.strip():
         raise RuntimeError("Brak wersji updated_at; odmowa niezabezpieczonego zapisu prognoz.")
     params = {"id": "eq.1", "updated_at": f"eq.{expected_updated_at}"}
+    payload = {"forecasts": forecasts, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if notification_state is not None:
+        if not isinstance(notification_state, dict):
+            raise RuntimeError("Nieprawidłowy stan powiadomień; odmowa zapisu.")
+        payload["notification_state"] = notification_state
     response = requests.patch(
         f"{url}/rest/v1/app_state",
         params=params,
         headers={**supabase_headers(key), "Prefer": "return=representation"},
-        json={"forecasts": forecasts, "updated_at": datetime.now(timezone.utc).isoformat()},
+        json=payload,
         timeout=25,
     )
     response.raise_for_status()
@@ -410,6 +442,18 @@ def run() -> int:
     stored_state = load_forecast_state(url, key)
     forecasts = stored_state["forecasts"]
     expected_updated_at = stored_state.get("updated_at")
+    notification_state = stored_state.get("notification_state", {})
+    notifications_enabled = bool(stored_state.get("notifications_enabled", False))
+    smtp_configured = email_settings() is not None
+    alert_emails = []
+    daily_report_email = None
+    notifications_changed = False
+    today_utc = datetime.now(timezone.utc).date().isoformat()
+    if notifications_enabled and smtp_configured:
+        if notification_state.get("alert_date") != today_utc:
+            notification_state["alert_date"] = today_utc
+            notification_state["alerts_sent"] = 0
+            notifications_changed = True
     active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
@@ -534,7 +578,7 @@ def run() -> int:
                     existing["breakout"] = breakout
                     updated += 1
                 else:
-                    forecasts.append({
+                    new_forecast = {
                         "id": datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f") + symbol,
                         "ticker": symbol, "market": market, "source": "ML Agent",
                         "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
@@ -552,17 +596,50 @@ def run() -> int:
                         "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
                         "breakout": breakout,
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
-                    })
+                    }
+                    forecasts.append(new_forecast)
+                    if (notifications_enabled and smtp_configured
+                            and signal == "KUP"
+                            and bool(result.get("quality_gate_passed", False))
+                            and float(probability) >= 0.70
+                            and float(breakout.get("breakout_rank_score", 0) or 0) >= 75
+                            and reserve_instant_alert(notification_state, today_utc, limit=2)):
+                        new_forecast["alert_attempted"] = True
+                        new_forecast["alert_attempted_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                        alert_emails.append(format_opportunity_alert(new_forecast))
+                        notifications_changed = True
                     added += 1
                 print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | ranking={breakout.get('breakout_rank_score', 0)} | płynność={liquidity.get('liquidity_label')} | obrót_med={liquidity.get('median_turnover')} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
-    if added or updated or evaluated:
+    if (notifications_enabled and smtp_configured
+            and datetime.now(timezone.utc).hour >= 22
+            and reserve_daily_report(notification_state, today_utc)):
+        daily_report_email = format_daily_report(
+            forecasts, today_utc, added=added, evaluated=evaluated, errors=errors
+        )
+        notifications_changed = True
+    elif smtp_configured and not notifications_enabled:
+        print("E-mail wyłączony: uruchom supabase_notifications_migration.sql, aby aktywować limit alertów i raport dzienny.")
+    if added or updated or evaluated or notifications_changed:
         if not isinstance(forecasts, list) or any(not isinstance(item, dict) for item in forecasts):
             raise RuntimeError("Odmowa zapisu: dziennik prognoz zawiera nieprawidłowe rekordy.")
-        save_forecasts(url, key, forecasts, expected_updated_at=expected_updated_at)
-    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active) or 'brak'}")
+        save_forecasts(
+            url, key, forecasts, expected_updated_at=expected_updated_at,
+            notification_state=notification_state if notifications_enabled and notifications_changed else None,
+        )
+        # Reserve the daily limit in Supabase before sending: retries cannot exceed two attempts.
+        for subject, body in alert_emails:
+            sent, reason = send_email(subject, body)
+            print(f"ALERT EMAIL {subject}: {'SENT' if sent else 'FAILED'} — {reason}")
+        if daily_report_email:
+            subject, body = daily_report_email
+            sent, reason = send_email(subject, body)
+            print(f"DAILY REPORT EMAIL: {'SENT' if sent else 'FAILED'} — {reason}")
+    elif smtp_configured and not notifications_enabled:
+        print("E-mail wyłączony: brak kolumny notification_state w Supabase.")
+    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, okna skanowania={','.join(active) or 'brak'}")
     return 1 if errors and not (added or evaluated) else 0
 
 
