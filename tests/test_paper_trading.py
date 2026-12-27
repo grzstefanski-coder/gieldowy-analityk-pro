@@ -83,6 +83,7 @@ class ForwardPaperTradingTests(unittest.TestCase):
         history.loc[16, "Open"] = 85.0
         history.loc[16, "Low"] = 80.0
         history.loc[16, "High"] = 90.0
+        history.loc[16, "Close"] = 88.0
         state, _ = advance_paper_portfolio(
             state, [self._forecast(history)], {"AAPL": history},
             {"USD": 4.0}, as_of=history.iloc[16]["Date"],
