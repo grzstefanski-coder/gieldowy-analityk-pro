@@ -15,7 +15,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, train_horizon_suite, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
 from notifications import email_settings, send_email, reserve_instant_alert, reserve_daily_report, format_opportunity_alert, format_daily_report
 from paper_trading import empty_paper_state, advance_paper_portfolio
 
@@ -642,6 +642,7 @@ def run() -> int:
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
+                horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
                 trend = analyze_trend_momentum(hist)
@@ -701,6 +702,7 @@ def run() -> int:
                     existing["market_regime"] = benchmark_trend.get("trend_state", "BRAK DANYCH")
                     existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
+                    existing["horizon_models"] = horizon_models
                     existing["breakout"] = breakout
                     updated += 1
                 else:
@@ -720,6 +722,7 @@ def run() -> int:
                         "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
                         "validation_brier": result.get("validation_brier"),
                         "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
+                        "horizon_models": horizon_models,
                         "breakout": breakout,
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
                     }
@@ -735,7 +738,12 @@ def run() -> int:
                         alert_emails.append(format_opportunity_alert(new_forecast))
                         notifications_changed = True
                     added += 1
-                print(f"{market} {symbol}: {signal} ({probability:.1%}) | {breakout.get('breakout_status')} | ranking={breakout.get('breakout_rank_score', 0)} | płynność={liquidity.get('liquidity_label')} | obrót_med={liquidity.get('median_turnover')} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
+                horizon_summary = ", ".join(
+                    f"{h}d={item.get('probability_up'):.0%}" if item.get("probability_up") is not None
+                    else f"{h}d=n/d"
+                    for h, item in horizon_models.get("models", {}).items()
+                )
+                print(f"{market} {symbol}: {signal} ({probability:.1%}) | modele: {horizon_summary} | {breakout.get('breakout_status')} | ranking={breakout.get('breakout_rank_score', 0)} | płynność={liquidity.get('liquidity_label')} | obrót_med={liquidity.get('median_turnover')} | opor={breakout.get('resistance')} | wolumen={breakout.get('volume_ratio')}x")
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
