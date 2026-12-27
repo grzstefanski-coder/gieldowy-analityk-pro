@@ -350,3 +350,21 @@ class ForecastSessionDeduplicationTests(unittest.TestCase):
             "created": "2026-12-27T18:00:00Z", "horizon": 10,
         }]
         self.assertTrue(has_forecast_for_session(forecasts, "AAPL", "2026-12-27", 10))
+
+
+class CurrentExchangeSessionBarTests(unittest.TestCase):
+    def test_requires_bar_on_exchange_local_date(self):
+        from market_worker import has_current_session_bar
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+        today_bar = pd.DataFrame({"Date": [pd.Timestamp("2026-12-28T00:00:00Z")]})
+        previous_bar = pd.DataFrame({"Date": [pd.Timestamp("2026-12-24T00:00:00Z")]})
+        self.assertTrue(has_current_session_bar(today_bar, "GPW", now))
+        self.assertFalse(has_current_session_bar(previous_bar, "GPW", now))
+
+    def test_rejects_unknown_market_and_invalid_history(self):
+        from market_worker import has_current_session_bar
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+        today_bar = pd.DataFrame({"Date": [pd.Timestamp("2026-12-28T00:00:00Z")]})
+        self.assertFalse(has_current_session_bar(today_bar, "UNKNOWN", now))
+        self.assertFalse(has_current_session_bar(pd.DataFrame(), "GPW", now))
+        self.assertFalse(has_current_session_bar(pd.DataFrame({"Date": ["bad"]}), "GPW", now))
