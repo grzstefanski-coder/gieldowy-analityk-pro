@@ -786,6 +786,35 @@ class BreakoutDetectionTests(unittest.TestCase):
         result = detect_breakout_setup(self.make_history(last_volume=1100))
         self.assertEqual(result["breakout_status"], "BRAK SETUPU")
 
+
+    def test_breakout_ranking_prioritizes_confirmed_high_quality_setup(self):
+        from signal_engine import score_breakout_candidate
+        confirmed = {
+            "breakout_status": "WYBICIE POTWIERDZONE",
+            "breakout_strength": 90, "volume_ratio": 2.2,
+            "distance_to_resistance_pct": -1.0,
+        }
+        watch = {
+            "breakout_status": "PRZED WYBICIEM – OBSERWUJ",
+            "breakout_strength": 45, "volume_ratio": 1.3,
+            "distance_to_resistance_pct": 1.0,
+        }
+        high = score_breakout_candidate(confirmed, 0.75, True, 0.60)
+        low = score_breakout_candidate(watch, 0.55, False, 0.53)
+        self.assertGreater(high["breakout_rank_score"], low["breakout_rank_score"])
+        self.assertEqual(high["breakout_rank_label"], "A – WYSOKI")
+
+    def test_breakout_ranking_excludes_no_setup_and_invalid_probability(self):
+        from signal_engine import score_breakout_candidate
+        none = score_breakout_candidate({"breakout_status": "BRAK SETUPU"})
+        invalid = score_breakout_candidate({
+            "breakout_status": "WYBICIE POTWIERDZONE",
+            "breakout_strength": 80, "volume_ratio": 2,
+            "distance_to_resistance_pct": 0,
+        }, float("nan"), True, 0.6)
+        self.assertEqual(none["breakout_rank_score"], 0.0)
+        self.assertEqual(invalid["breakout_rank_score"], 0.0)
+
     def test_rejects_missing_or_invalid_ohlcv(self):
         from signal_engine import detect_breakout_setup
         self.assertEqual(detect_breakout_setup(pd.DataFrame())["breakout_status"], "BRAK DANYCH")
