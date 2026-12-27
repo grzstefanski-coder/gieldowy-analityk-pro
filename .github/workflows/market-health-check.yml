@@ -1,6 +1,11 @@
 name: Market agent health check
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'market_worker.py'
+      - '.github/workflows/market-health-check.yml'
   workflow_dispatch:
 
 permissions:
