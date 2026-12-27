@@ -1786,7 +1786,8 @@ def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker:
     for ticker, predictions in predictions_by_ticker.items():
         symbol = str(ticker).strip().upper()
         history = data_by_ticker.get(ticker)
-        if not symbol or not isinstance(history, pd.DataFrame) or history.empty:
+        if (not symbol or not isinstance(history, pd.DataFrame) or history.empty
+                or not {"Date", "Open", "Close"}.issubset(history.columns)):
             continue
         if not isinstance(predictions, (list, pd.DataFrame)):
             continue
@@ -1809,10 +1810,13 @@ def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker:
         if not valid_rows:
             continue
         valid_rows.sort(key=lambda row: row["signal_date"])
-        dates = pd.to_datetime(history.reset_index(drop=True).get("Date"), errors="coerce", utc=True)
+        dates = pd.to_datetime(history.reset_index(drop=True)["Date"], errors="coerce", utc=True)
         if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
             continue
         date_positions = {stamp.normalize(): idx for idx, stamp in enumerate(dates)}
+        valid_rows = [row for row in valid_rows if row["signal_date"].normalize() in date_positions]
+        if not valid_rows:
+            continue
         oos_dates = {row["signal_date"].normalize() for row in valid_rows}
         signal_count += len(oos_dates)
         window_dates.extend(oos_dates)
