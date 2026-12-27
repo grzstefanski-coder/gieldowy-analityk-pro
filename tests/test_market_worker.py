@@ -368,3 +368,23 @@ class CurrentExchangeSessionBarTests(unittest.TestCase):
         self.assertFalse(has_current_session_bar(today_bar, "UNKNOWN", now))
         self.assertFalse(has_current_session_bar(pd.DataFrame(), "GPW", now))
         self.assertFalse(has_current_session_bar(pd.DataFrame({"Date": ["bad"]}), "GPW", now))
+
+
+class ForecastUtcDateBoundaryTests(unittest.TestCase):
+    def test_next_open_scoring_uses_signal_session_not_utc_created_date(self):
+        dates = pd.bdate_range("2026-12-24", periods=7, tz="UTC")
+        history = pd.DataFrame({
+            "Date": dates, "Open": [100.0] * 7, "Close": [101.0] * 7,
+        })
+        forecast = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            # UTC timestamp crosses into the next calendar date, but the
+            # signal was generated from the prior exchange session.
+            "created": "2026-12-25T00:30:00Z",
+            "signal_date": dates[0].isoformat(),
+            "entry_mode": "next_session_open", "entry_price": None,
+            "probability_up": 0.8, "horizon": 5,
+        }
+        self.assertTrue(evaluate_matured([forecast], "AAPL", history))
+        self.assertEqual(forecast["entry_price"], 100.0)
+        self.assertEqual(forecast["status"], "Trafna")
