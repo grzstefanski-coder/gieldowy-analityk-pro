@@ -94,6 +94,8 @@ def load_forecast_state(url: str, key: str) -> dict:
     )
     response.raise_for_status()
     rows = response.json()
+    if not isinstance(rows, list):
+        raise RuntimeError("Supabase zwrócił nieprawidłowy format rekordu app_state.")
     if not rows:
         # Bootstrap an empty single-user state if the app has not created it yet.
         # This is idempotent and never overwrites an existing portfolio.
@@ -113,12 +115,17 @@ def load_forecast_state(url: str, key: str) -> dict:
         )
         response.raise_for_status()
         rows = response.json()
+        if not isinstance(rows, list):
+            raise RuntimeError("Supabase zwrócił nieprawidłowy format rekordu app_state po inicjalizacji.")
         if not rows:
             raise RuntimeError("Nie udało się utworzyć ani odczytać rekordu app_state w Supabase.")
     forecasts = rows[0].get("forecasts") or []
     if not isinstance(forecasts, list):
         raise RuntimeError("Pole forecasts w Supabase nie jest listą.")
-    return {"forecasts": forecasts, "updated_at": rows[0].get("updated_at")}
+    revision = rows[0].get("updated_at")
+    if not isinstance(revision, str) or not revision.strip():
+        raise RuntimeError("Rekord app_state nie zawiera wersji updated_at; odmowa niezabezpieczonego zapisu.")
+    return {"forecasts": forecasts, "updated_at": revision}
 
 
 def load_forecasts(url: str, key: str) -> list[dict]:
@@ -126,11 +133,11 @@ def load_forecasts(url: str, key: str) -> list[dict]:
 
 
 def save_forecasts(url: str, key: str, forecasts: list[dict],
-                   expected_updated_at: str | None = None) -> None:
+                   expected_updated_at: str) -> None:
     # Compare-and-swap prevents a stale scheduled run from overwriting a newer app/scanner write.
-    params = {"id": "eq.1"}
-    if expected_updated_at:
-        params["updated_at"] = f"eq.{expected_updated_at}"
+    if not isinstance(expected_updated_at, str) or not expected_updated_at.strip():
+        raise RuntimeError("Brak wersji updated_at; odmowa niezabezpieczonego zapisu prognoz.")
+    params = {"id": "eq.1", "updated_at": f"eq.{expected_updated_at}"}
     response = requests.patch(
         f"{url}/rest/v1/app_state",
         params=params,
