@@ -244,9 +244,6 @@ def run() -> int:
                 breakout.update(breakout_rank)
                 risk_reward = assess_breakout_risk_reward(breakout)
                 breakout.update(risk_reward)
-                if breakout.get('breakout_status') in ('WYBICIE POTWIERDZONE', 'PRZED WYBICIEM – OBSERWUJ') and not risk_reward.get('risk_reward_passed'):
-                    breakout['breakout_rank_score'] = round(float(breakout.get('breakout_rank_score', 0)) * 0.50, 1)
-                    breakout['breakout_rank_label'] = 'ODRZUĆ – RYZYKO'
                 trend_factor = 1.0 if trend.get('trend_state') == 'TREND WZROSTOWY' else 0.75 if trend.get('trend_state') == 'TREND SPADKOWY' else 0.90
                 if trend.get('overextended'):
                     trend_factor *= 0.70
@@ -261,6 +258,10 @@ def run() -> int:
                 if breakout.get('failed_breakout'):
                     breakout['breakout_rank_score'] = 0.0
                     breakout['breakout_rank_label'] = 'ZABLOKOWANY – FAŁSZYWE WYBICIE'
+                elif breakout.get('breakout_status') in ('WYBICIE POTWIERDZONE', 'PRZED WYBICIEM – OBSERWUJ') and not risk_reward.get('risk_reward_passed'):
+                    # Apply this hard block last so trend/liquidity ranking cannot undo it.
+                    breakout['breakout_rank_score'] = 0.0
+                    breakout['breakout_rank_label'] = 'ZABLOKOWANY – RYZYKO/RR'
                 if existing:
                     # Keep the first entry/probability for honest scoring; refresh the live signal separately.
                     existing["latest_probability_up"] = float(probability)
