@@ -37,6 +37,17 @@ class ForwardPaperTradingTests(unittest.TestCase):
         self.assertLess(state["cash"], 2000.0)
         self.assertTrue(any("otwarcie paper" in event for event in events))
 
+    def test_checks_stop_on_the_entry_session_after_open_fill(self):
+        history = self._history()
+        history.loc[15, "Low"] = 90.0
+        state, events = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        self.assertEqual(state["closed_trades"][-1]["exit_reason"], "STOP")
+        self.assertTrue(any("świecy wejścia" in event for event in events))
+
     def test_missing_fx_skips_instead_of_mixing_currencies(self):
         history = self._history()
         state, events = advance_paper_portfolio(
