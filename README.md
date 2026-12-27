@@ -74,6 +74,20 @@ APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
 
 5. Zapisz Secrets i zrestartuj aplikację. Od tej chwili aplikacja poprosi o hasło, a portfel i prognozy będzie odczytywać oraz zapisywać w Supabase.
 
+### Raporty e-mail i alerty
+
+Skaner obsługuje opcjonalne powiadomienia SMTP. Aby je włączyć:
+
+1. W Supabase uruchom również plik `supabase_notifications_migration.sql` (dodaje bezpieczny stan limitów alertów).
+2. W GitHub → Settings → Secrets and variables → Actions dodaj:
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`,
+   - `SMTP_FROM` (opcjonalnie; domyślnie nazwa użytkownika SMTP),
+   - `REPORT_EMAIL` (adres odbiorcy).
+3. Skaner wysyła alerty tylko dla mocnych sygnałów ML: bramka jakości zaliczona, prawdopodobieństwo co najmniej 70% i ranking wybicia co najmniej 75. Limit to maksymalnie **2 próby alertów na dzień UTC**. Raport dzienny jest planowany po zakończeniu głównych sesji rynków.
+4. Jeżeli SMTP lub migracja Supabase nie są skonfigurowane, powiadomienia pozostają wyłączone; skaner i zapisy prognoz działają dalej.
+
+Hasło SMTP przechowuj wyłącznie w GitHub Secrets. W przypadku Gmail użyj hasła aplikacji, nie zwykłego hasła do konta.
+
 **Bezpieczeństwo:** repozytorium nie zawiera kluczy ani haseł. Klucz `sb_secret_` (lub starszy `service_role`) ma szerokie uprawnienia i omija RLS — przechowuj go wyłącznie w Streamlit Secrets, nigdy w kodzie, GitHubie ani czacie. Dostęp do aplikacji chroni ustawione przez Ciebie `APP_PASSWORD`. Nie udostępniaj go innym osobom.
 
 ### Migracja i kopie
