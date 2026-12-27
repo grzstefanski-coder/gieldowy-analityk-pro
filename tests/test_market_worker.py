@@ -526,3 +526,17 @@ class ExchangeLocalDateNormalizationTests(unittest.TestCase):
         from market_worker import has_current_session_bar
         now = datetime(2026, 12, 28, 15, 0, tzinfo=timezone.utc)
         self.assertTrue(has_current_session_bar(normalized, "USA", now))
+
+
+class ExchangeSessionHoursTests(unittest.TestCase):
+    def test_japan_session_includes_extended_close_and_lunch_break(self):
+        from market_worker import market_is_open
+        self.assertTrue(market_is_open("Japonia", datetime(2026, 12, 28, 6, 20, tzinfo=timezone.utc)))
+        self.assertFalse(market_is_open("Japonia", datetime(2026, 12, 28, 3, 0, tzinfo=timezone.utc)))
+        self.assertTrue(market_is_open("Japonia", datetime(2026, 12, 28, 6, 29, tzinfo=timezone.utc)))
+        self.assertFalse(market_is_open("Japonia", datetime(2026, 12, 28, 6, 30, tzinfo=timezone.utc)))
+
+    def test_gpw_session_ends_at_1705_local(self):
+        from market_worker import market_is_open
+        self.assertTrue(market_is_open("GPW", datetime(2026, 12, 28, 16, 4, tzinfo=timezone.utc)))
+        self.assertFalse(market_is_open("GPW", datetime(2026, 12, 28, 16, 5, tzinfo=timezone.utc)))
