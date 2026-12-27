@@ -71,7 +71,11 @@ def load_fx_to_pln(currency: str) -> float | None:
 
 def quote_currency_for_ticker(ticker: str) -> str | None:
     """Map the supported universe suffixes to their normal quote currencies."""
+    if ticker is None:
+        return None
     symbol = str(ticker).upper().strip()
+    if not symbol:
+        return None
     if symbol.endswith(".WA"):
         return "PLN"
     if symbol.endswith(".T"):
@@ -82,7 +86,7 @@ def quote_currency_for_ticker(ticker: str) -> str | None:
         return "GBP"
     if symbol.endswith(".SW"):
         return "CHF"
-    if symbol and "." not in symbol:
+    if "." not in symbol:
         return "USD"
     return None
 
