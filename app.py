@@ -322,7 +322,7 @@ def load_state():
     try:
         response = requests.get(
             endpoint,
-            params={"id": "eq.1", "select": "portfolio,forecasts"},
+            params={"id": "eq.1", "select": "portfolio,forecasts,updated_at"},
             headers=_supabase_headers(),
             timeout=15,
         )
@@ -344,6 +344,7 @@ def load_state():
             return {
                 "portfolio": row.get("portfolio") or {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []},
                 "forecasts": row.get("forecasts") or [],
+                "_updated_at": row.get("updated_at"),
             }
         # Jednorazowe przeniesienie istniejących danych plikowych do bazy.
         state = _local_state()
@@ -359,23 +360,43 @@ def save_state(state):
         _write_local_state(state)
         return
     endpoint = f"{STORAGE['url']}/rest/v1/app_state"
+    new_updated_at = pd.Timestamp.now(tz="UTC").isoformat()
     payload = {
-        "id": 1,
         "portfolio": state["portfolio"],
         "forecasts": state["forecasts"],
-        "updated_at": pd.Timestamp.now(tz="UTC").isoformat(),
+        "updated_at": new_updated_at,
     }
     try:
-        response = requests.post(
-            endpoint,
-            params={"on_conflict": "id"},
-            headers=_supabase_headers(),
-            json=payload,
-            timeout=15,
-        )
+        expected_updated_at = state.get("_updated_at")
+        if expected_updated_at:
+            # Optimistic concurrency: never overwrite a newer scanner/UI update
+            # with a stale snapshot loaded earlier in this Streamlit session.
+            response = requests.patch(
+                endpoint,
+                params={"id": "eq.1", "updated_at": f"eq.{expected_updated_at}"},
+                headers={**_supabase_headers(), "Prefer": "return=representation"},
+                json=payload,
+                timeout=15,
+            )
+        else:
+            # First-run bootstrap is insert-only; a racing existing row is not overwritten.
+            response = requests.post(
+                endpoint,
+                params={"on_conflict": "id"},
+                headers={**_supabase_headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
+                json={"id": 1, **payload},
+                timeout=15,
+            )
         response.raise_for_status()
-    except requests.RequestException as exc:
-        st.error(f"Nie udało się zapisać danych w Supabase. Zmiana nie została potwierdzona: {exc}")
+        try:
+            rows = response.json()
+        except ValueError:
+            rows = []
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("Konflikt zapisu: stan w bazie zmienił się od ostatniego odczytu. Odśwież aplikację i ponów operację.")
+        state["_updated_at"] = new_updated_at
+    except (requests.RequestException, RuntimeError) as exc:
+        st.error(f"Nie udało się bezpiecznie zapisać danych w Supabase. Nie nadpisano nowszego stanu. Szczegóły: {exc}")
         st.stop()
 
 
