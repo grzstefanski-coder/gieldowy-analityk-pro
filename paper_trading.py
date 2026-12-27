@@ -300,7 +300,7 @@ def advance_paper_portfolio(
             events.append(f"{ticker}: pominięto — nieprawidłowe poziomy lub kapitał")
             continue
         current["cash"] = round(float(current["cash"]) - total_cost, 4)
-        current["positions"].append({
+        position = {
             "forecast_id": forecast_id, "ticker": ticker, "market": market,
             "currency": currency, "quantity": round(qty, 8),
             "entry_date": pd.Timestamp(entry_bar["Date"]).isoformat(),
@@ -309,8 +309,27 @@ def advance_paper_portfolio(
             "stop_price": stop, "target_price": target, "atr_at_entry": atr,
             "last_processed_date": pd.Timestamp(entry_bar["Date"]).isoformat(),
             "market_value_pln": round(notional, 4), "status": "OPEN",
-        })
-        events.append(f"{ticker}: otwarcie paper {qty:.6f} po {entry:.4f} {currency}")
+        }
+        # The entry-day candle occurs after the modeled Open fill and must be checked too.
+        entry_low, entry_high = float(entry_bar["Low"]), float(entry_bar["High"])
+        immediate_exit = stop if entry_low <= stop else (target if entry_high >= target else None)
+        if immediate_exit is not None:
+            reason = "STOP" if entry_low <= stop else "TARGET"
+            proceeds = qty * immediate_exit * fx
+            exit_fee = proceeds * FEE_RATE
+            pnl = proceeds - exit_fee - total_cost
+            current["cash"] = round(float(current["cash"]) + proceeds - exit_fee, 4)
+            current["closed_trades"].append({
+                **position, "exit_date": pd.Timestamp(entry_bar["Date"]).isoformat(),
+                "exit_price": immediate_exit, "exit_fx_pln": fx,
+                "exit_fee_pln": round(exit_fee, 4), "pnl_pln": round(pnl, 4),
+                "return_pct": round(pnl / total_cost * 100, 4),
+                "exit_reason": reason, "status": "CLOSED",
+            })
+            events.append(f"{ticker}: wejście i zamknięcie {reason} na świecy wejścia, wynik {pnl:.2f} PLN")
+        else:
+            current["positions"].append(position)
+            events.append(f"{ticker}: otwarcie paper {qty:.6f} po {entry:.4f} {currency}")
     equity = _equity(current, marks)
     current["peak_equity"] = max(float(current.get("peak_equity", equity)), equity)
     drawdown = (equity / current["peak_equity"] - 1) if current["peak_equity"] > 0 else 0
