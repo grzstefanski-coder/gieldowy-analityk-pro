@@ -1046,3 +1046,22 @@ class VolatilityBuyFilterTests(unittest.TestCase):
         from signal_engine import apply_volatility_buy_filter
         self.assertEqual(apply_volatility_buy_filter("TRZYMAJ / CZEKAJ", {}), "TRZYMAJ / CZEKAJ")
         self.assertEqual(apply_volatility_buy_filter("SPRZEDAJ / UNIKAJ", {}), "SPRZEDAJ / UNIKAJ")
+
+
+class MarketRegimeBuyFilterTests(unittest.TestCase):
+    def test_blocks_buy_only_in_confirmed_bear_market(self):
+        from signal_engine import apply_market_regime_buy_filter
+        self.assertEqual(apply_market_regime_buy_filter(
+            "KUP", {"trend_state": "TREND SPADKOWY"}), "OMIŃ / REŻIM RYNKU")
+        self.assertEqual(apply_market_regime_buy_filter(
+            "KUP", {"trend_state": "TREND WZROSTOWY"}), "KUP")
+        self.assertEqual(apply_market_regime_buy_filter(
+            "KUP", {"trend_state": "TREND MIESZANY / BOCZNY"}), "KUP")
+        self.assertEqual(apply_market_regime_buy_filter("KUP", {}), "KUP")
+
+    def test_preserves_non_buy_signals_in_bear_market(self):
+        from signal_engine import apply_market_regime_buy_filter
+        self.assertEqual(apply_market_regime_buy_filter(
+            "TRZYMAJ / CZEKAJ", {"trend_state": "TREND SPADKOWY"}), "TRZYMAJ / CZEKAJ")
+        self.assertEqual(apply_market_regime_buy_filter(
+            "SPRZEDAJ / UNIKAJ", {"trend_state": "TREND SPADKOWY"}), "SPRZEDAJ / UNIKAJ")
