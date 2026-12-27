@@ -19,6 +19,8 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - raport agenta z podsumowaniem prognoz i ostatniego skanowania,
 - trwały zapis portfela i prognoz w Supabase (po konfiguracji sekretów),
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
+- osobny backtest ML OOS z wejściem na następnym otwarciu, kosztami i symulacją kapitału;
+- opcjonalne alerty SMTP (maks. 2 próby dziennie) i raport dzienny po konfiguracji migracji Supabase oraz sekretów GitHub.
 
 ## Uruchomienie w Windows
 1. Zainstaluj Python 3.11 lub nowszy z https://www.python.org/downloads/ (zaznacz „Add Python to PATH”).
@@ -114,6 +116,7 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 
 ## Ograniczenia analizy
 
+- Skaner forward zapisuje i rozlicza prognozy, ale nie otwiera jeszcze autonomicznych pozycji w odrębnym, trwałym portfelu paper trading. Backtest OOS i symulacja historycznego kapitału nie są tym samym co bieżące prowadzenie pozycji; ten moduł wymaga osobnego dziennika pozycji i kontroli walut między rynkami.
 - Model Random Forest jest ponownie trenowany na historycznych danych cenowych przy uruchomieniu skanera ML. To automatyczne dopasowywanie do danych historycznych, nie ciągłe uczenie w tle ani samodzielna optymalizacja strategii na rzeczywistych transakcjach.
 - Walidacja ML wykorzystuje trzy chronologiczne foldy expanding-window z przerwą (purge) równą horyzontowi prognozy. Raportuje accuracy, balanced accuracy, precision, Brier score oraz baseline oparty na klasie większościowej i częstości klasy w danych treningowych. Sygnał przechodzi bramkę jakości tylko wtedy, gdy balanced accuracy wynosi co najmniej 0,52, Brier score jest niższy niż 0,25 i jednocześnie pokonuje baseline Brier. Nie jest to dowód przewagi strategii.
 - Agent automatycznie zapisuje własne prognozy ML, ocenia je po 10 sesjach przy kolejnym skanowaniu ML i wykorzystuje wyłącznie zamknięte prognozy ML do kalibracji prawdopodobieństw. Kalibracja wymaga minimum 40 obserwacji (co najmniej 10 na klasę) i jest wdrażana tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. To adaptacja kalibracji, a nie ciągłe trenowanie Random Forest na danych online.
