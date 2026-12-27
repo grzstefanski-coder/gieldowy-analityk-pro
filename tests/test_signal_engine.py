@@ -931,5 +931,34 @@ class BreakoutRiskRewardTests(unittest.TestCase):
         result = assess_breakout_risk_reward({"entry_reference": 100, "stop_reference": 101, "target_reference": 110})
         self.assertFalse(result["risk_reward_passed"])
 
+
+class LiquidityQualityTests(unittest.TestCase):
+    def make_data(self, volume, rows=20):
+        close = np.full(rows, 100.0)
+        return pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(rows, volume)})
+
+    def test_classifies_high_and_low_turnover(self):
+        from signal_engine import assess_liquidity_quality
+        high = assess_liquidity_quality(self.make_data(100_000), market="USA")
+        low = assess_liquidity_quality(self.make_data(100), market="USA")
+        self.assertEqual(high["liquidity_label"], "WYSOKA PŁYNNOŚĆ")
+        self.assertEqual(low["liquidity_label"], "NISKA PŁYNNOŚĆ")
+        self.assertEqual(low["liquidity_factor"], 0.5)
+
+    def test_zero_volume_sessions_reduce_liquidity(self):
+        from signal_engine import assess_liquidity_quality
+        data = self.make_data(100_000)
+        data.loc[:2, "Volume"] = 0
+        result = assess_liquidity_quality(data, market="USA")
+        self.assertGreater(result["zero_volume_days_pct"], 0)
+        self.assertNotEqual(result["liquidity_label"], "WYSOKA PŁYNNOŚĆ")
+
+    def test_rejects_insufficient_and_invalid_data(self):
+        from signal_engine import assess_liquidity_quality
+        data = self.make_data(100_000)
+        self.assertEqual(assess_liquidity_quality(data.head(5))["liquidity_label"], "BRAK DANYCH")
+        data.loc[0, "Close"] = np.nan
+        self.assertEqual(assess_liquidity_quality(data)["liquidity_label"], "BRAK DANYCH")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
