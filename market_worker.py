@@ -520,10 +520,20 @@ def has_forecast_for_session(forecasts: list[dict], symbol: str,
 
 
 def self_test() -> int:
-    """Read-only health check for Supabase and one Yahoo Finance symbol per market."""
+    """Read-only health check for Supabase tables and one Yahoo Finance symbol per market."""
     url, key = supabase_config()
-    forecasts = load_forecasts(url, key)
-    print(f"SUPABASE: OK; rekord prognoz odczytany; liczba prognoz={len(forecasts)}")
+    forecast_state = load_forecast_state(url, key)
+    print(
+        f"SUPABASE app_state: OK; prognozy={len(forecast_state['forecasts'])}; "
+        f"powiadomienia_migracja={'OK' if forecast_state['notifications_enabled'] else 'BRAK'}"
+    )
+    paper_state, _paper_revision, paper_enabled = load_paper_state(url, key)
+    print(
+        f"SUPABASE paper_portfolio: {'OK' if paper_enabled else 'BRAK MIGRACJI'}; "
+        f"gotówka={float(paper_state.get('cash', 0)):.2f} PLN; "
+        f"otwarte={len(paper_state.get('positions', []))}; "
+        f"zamknięte={len(paper_state.get('closed_trades', []))}"
+    )
     probes = {"GPW": "PKN.WA", "USA": "AAPL", "Europa": "SAP.DE", "Japonia": "8031.T"}
     successes = 0
     for market, symbol in probes.items():
@@ -535,12 +545,16 @@ def self_test() -> int:
                 print(f"YAHOO {market} {symbol}: BRAK / NIEAKTUALNE / NIEPRAWIDŁOWE DANE")
             else:
                 last = hist.iloc[-1]
-                print(f"YAHOO {market} {symbol}: OK; świec={len(hist)}; ostatnie zamknięcie={float(last['Close']):.4f}; data={last['Date']}")
+                print(f"YAHOO {market} {symbol}: OK; świec={len(hist)}; data={last['Date']}")
                 successes += 1
         except Exception as exc:
             print(f"YAHOO {market} {symbol}: BŁĄD {type(exc).__name__}: {exc}")
-    print(f"SELF-TEST: {successes}/4 rynki pobrały notowania; baza Supabase działa; bez zapisu i bez transakcji.")
-    return 0 if successes >= 3 else 1
+    ok = forecast_state["notifications_enabled"] and paper_enabled and successes >= 3
+    print(
+        f"SELF-TEST: {'PASS' if ok else 'FAIL'}; rynki={successes}/4; "
+        "odczyt Supabase bez zapisu i bez transakcji."
+    )
+    return 0 if ok else 1
 
 
 def run() -> int:
