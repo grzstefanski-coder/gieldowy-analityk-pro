@@ -1318,3 +1318,56 @@ class CriticalHardeningRoundTwoTests(unittest.TestCase):
         result=validate_market_data([{"Open":1}])
         self.assertFalse(result["valid"])
 
+
+
+class OOSProbabilityBacktestTests(unittest.TestCase):
+    def _history(self, rows=30):
+        dates = pd.bdate_range("2026-01-05", periods=rows, tz="UTC")
+        close = np.linspace(100.0, 120.0, rows)
+        return pd.DataFrame({
+            "Date": dates, "Open": close - 0.5, "High": close + 1.0,
+            "Low": close - 1.0, "Close": close,
+        })
+
+    def test_oos_probabilities_enter_next_open_and_exit_after_horizon(self):
+        from signal_engine import backtest_oos_probabilities
+        history = self._history()
+        predictions = [{"signal_date": history.loc[2, "Date"].isoformat(),
+                        "probability_up": 0.8, "target": 1}]
+        result = backtest_oos_probabilities(history, predictions, horizon=5, round_trip_cost_pct=0.2)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result.iloc[0]["entry_date"], history.loc[3, "Date"])
+        self.assertEqual(result.iloc[0]["exit_date"], history.loc[7, "Date"])
+        self.assertAlmostEqual(result.iloc[0]["net_return_pct"],
+                               result.iloc[0]["gross_return_pct"] - 0.2)
+
+    def test_oos_backtest_rejects_bad_probabilities_and_thresholds(self):
+        from signal_engine import backtest_oos_probabilities
+        history = self._history()
+        predictions = [
+            {"signal_date": history.loc[2, "Date"], "probability_up": True},
+            {"signal_date": history.loc[3, "Date"], "probability_up": float("nan")},
+        ]
+        self.assertTrue(backtest_oos_probabilities(history, predictions).empty)
+        self.assertTrue(backtest_oos_probabilities(history, predictions, entry_threshold=0.5).empty)
+        self.assertTrue(backtest_oos_probabilities(history, predictions, horizon=True).empty)
+
+    def test_oos_backtest_prevents_overlapping_positions(self):
+        from signal_engine import backtest_oos_probabilities
+        history = self._history()
+        predictions = [
+            {"signal_date": history.loc[2, "Date"], "probability_up": 0.9},
+            {"signal_date": history.loc[3, "Date"], "probability_up": 0.95},
+            {"signal_date": history.loc[15, "Date"], "probability_up": 0.9},
+        ]
+        result = backtest_oos_probabilities(history, predictions, horizon=5)
+        self.assertEqual(len(result), 2)
+        self.assertGreater(pd.Timestamp(result.iloc[1]["entry_date"]),
+                           pd.Timestamp(result.iloc[0]["exit_date"]))
+
+    def test_oos_backtest_rejects_invalid_history(self):
+        from signal_engine import backtest_oos_probabilities
+        history = self._history()
+        history.loc[5, "High"] = history.loc[5, "Low"] - 1
+        predictions = [{"signal_date": history.loc[2, "Date"], "probability_up": 0.9}]
+        self.assertTrue(backtest_oos_probabilities(history, predictions).empty)
