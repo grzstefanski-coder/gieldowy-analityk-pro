@@ -445,3 +445,29 @@ class ScannerWorkloadControlTests(unittest.TestCase):
         import market_worker
         source = inspect.getsource(market_worker.run) + inspect.getsource(market_worker.self_test)
         self.assertGreaterEqual(source.count("timeout=20"), 2)
+
+
+class SupabaseOptimisticConcurrencyTests(unittest.TestCase):
+    def test_worker_patch_uses_expected_updated_at_and_checks_returned_row(self):
+        from unittest.mock import Mock, patch
+        from market_worker import save_forecasts
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = [{"id": 1}]
+        with patch("market_worker.requests.patch", return_value=response) as request:
+            save_forecasts("https://example.supabase.co", "secret", [], 
+                           expected_updated_at="2026-12-27T10:00:00+00:00")
+        self.assertEqual(request.call_args.kwargs["params"]["updated_at"],
+                         "eq.2026-12-27T10:00:00+00:00")
+        self.assertEqual(request.call_args.kwargs["headers"]["Prefer"], "return=representation")
+
+    def test_worker_detects_concurrent_write_instead_of_silent_overwrite(self):
+        from unittest.mock import Mock, patch
+        from market_worker import save_forecasts
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = []
+        with patch("market_worker.requests.patch", return_value=response):
+            with self.assertRaises(RuntimeError):
+                save_forecasts("https://example.supabase.co", "secret", [],
+                               expected_updated_at="2026-12-27T10:00:00+00:00")
