@@ -8,7 +8,7 @@ import requests
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
 DATA_DIR = Path("data")
@@ -630,6 +630,7 @@ with tab_backtest:
     if st.button("Uruchom test strategii", type="primary", disabled=not bt_tickers):
         all_returns = []
         backtest_market_data = {}
+        horizon_comparison_data = {}
         data_quality_issues = []
         rejected_data = 0
         progress = st.progress(0, text="Przygotowuję test...")
@@ -642,6 +643,7 @@ with tab_backtest:
                     data_quality_issues.append({"Ticker": symbol, "Problemy": " ".join(quality["issues"])})
                     progress.progress((index + 1) / len(bt_tickers), text=f"Odrzucam błędne dane {symbol} ({index + 1}/{len(bt_tickers)})")
                     continue
+                horizon_comparison_data[symbol] = hist.copy()
                 backtest_market_data[symbol] = hist[["Date", "Close"]].copy() if "Date" in hist.columns else hist.reset_index()[["Date", "Close"]].copy()
                 trades = backtest_long_signals(hist, horizon=int(horizon), round_trip_cost_pct=float(round_trip_cost))
                 if not trades.empty:
@@ -665,6 +667,8 @@ with tab_backtest:
             st.session_state["backtest_time"] = pd.Timestamp.now().strftime("%Y-%m-%d %H:%M")
             st.session_state["backtest_horizon"] = int(horizon)
             st.session_state["backtest_cost"] = float(round_trip_cost)
+            comparison = compare_backtest_horizons(horizon_comparison_data, (5, 10, 20), float(round_trip_cost))
+            st.session_state["backtest_horizon_comparison"] = comparison["summary"]
         else:
             st.warning("Nie znaleziono wystarczających danych lub transakcji dla wybranych instrumentów.")
             if data_quality_issues:
@@ -672,6 +676,13 @@ with tab_backtest:
     if "backtest_results" in st.session_state:
         bt = st.session_state["backtest_results"]
         h = st.session_state.get("backtest_horizon", horizon)
+        comparison_table = st.session_state.get("backtest_horizon_comparison", pd.DataFrame())
+        st.markdown("#### Porównanie horyzontów: 5 / 10 / 20 sesji")
+        if not comparison_table.empty:
+            st.dataframe(comparison_table.round(2), use_container_width=True, hide_index=True)
+            st.caption("Wszystkie horyzonty używają tych samych historii tickerów i kosztu transakcji. To porównanie wyników pojedynczych, niepokrywających się transakcji — nie ranking portfeli ani dowód przewagi. Różne horyzonty tworzą różną liczbę i strukturę obserwacji.")
+        else:
+            st.info("Brak transakcji do porównania horyzontów.")
         st.caption(f"Ostatni test: {st.session_state.get('backtest_time', '—')} • horyzont: {h} sesji • koszt rundy: {st.session_state.get('backtest_cost', round_trip_cost):.2f}%")
         rejected_quality = st.session_state.get("backtest_rejected_data", 0)
         if rejected_quality:
