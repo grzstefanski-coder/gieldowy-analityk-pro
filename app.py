@@ -2,6 +2,7 @@ import hmac
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 import plotly.graph_objects as go
