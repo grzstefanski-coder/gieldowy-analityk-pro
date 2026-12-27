@@ -146,3 +146,8 @@ Dodatkowe kontrole danych i portfela: cechy ATR/volume maskują niefinitywne war
 ## Katalog spółek i instrumentów
 
 Zakładka „Katalog spółek” umożliwia wyszukiwanie po tickerze lub nazwie. Dla USA aplikacja pobiera publiczne katalogi Nasdaq Trader (`nasdaqlisted.txt` i `otherlisted.txt`), obejmujące notowania Nasdaq, NYSE, NYSE American i NYSE Arca; katalog jest buforowany przez 24 godziny. Można uwzględnić lub wykluczyć ETF-y. Dla GPW, Europy, Japonii i wyszukiwania globalnego aplikacja korzysta z wyszukiwarki Yahoo Finance na żądanie. Wyniki można przekazać do zakładki analizy spółki lub dodać do watchlisty. Zakres poza USA zależy od pokrycia wyszukiwarki Yahoo Finance; nie jest to gwarantowana kompletna lista wszystkich giełd świata ani wyłącznie akcji zwykłych.
+
+
+## Automatyczne wykrywanie wybić
+
+Niezależny skaner `market_worker.py` uruchamia `detect_breakout_setup` na dziennych danych OHLCV. Opór jest wyznaczany jako najwyższy High z poprzednich 20 sesji (bez bieżącej świecy). „WYBICIE POTWIERDZONE” wymaga zamknięcia co najmniej 0,5% ponad oporem oraz wolumenu co najmniej 1,5× średniej z poprzednich 20 sesji. „PRZED WYBICIEM – OBSERWUJ” oznacza kurs maksymalnie 2% od oporu i wolumen co najmniej 1,2× średniej. Dla obu stanów zapisywane są poziomy referencyjne wejścia, stopu (ATR) i celu (modelowo 2R). Są to filtry do dalszej oceny, nie gwarancja wybicia ani automatyczna rekomendacja zakupu. Sygnały bazują na świecach dziennych Yahoo Finance, więc nie są alertami intraday w czasie rzeczywistym.
