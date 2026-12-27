@@ -69,6 +69,11 @@ class SignalEngineTests(unittest.TestCase):
         self.assertGreater(result["validation_rows"], 0)
         self.assertEqual(result["validation_folds"], 3)
         self.assertEqual(result["validation_method"], "3-fold expanding window; purged gap = forecast horizon")
+        self.assertIsInstance(result.get("oos_predictions"), list)
+        self.assertGreater(len(result["oos_predictions"]), 0)
+        self.assertTrue(all(0 <= row["probability_up"] <= 1 for row in result["oos_predictions"]))
+        self.assertTrue(all("signal_date" in row and row["target"] in (0, 1)
+                            for row in result["oos_predictions"]))
         for metric in ("validation_accuracy", "validation_balanced_accuracy",
                        "validation_precision", "validation_brier", "baseline_accuracy",
                        "baseline_balanced_accuracy", "baseline_brier"):
