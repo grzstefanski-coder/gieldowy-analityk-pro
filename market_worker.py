@@ -45,6 +45,29 @@ def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
     return time(9, 0) <= current < time(17, 30)
 
 
+def has_current_session_bar(hist: pd.DataFrame, market: str,
+                           now_utc: datetime | None = None) -> bool:
+    """Require a bar dated today in the exchange's local calendar before creating signals.
+
+    This conservative check also suppresses signal creation on exchange holidays
+    without relying on a hand-maintained holiday list.
+    """
+    cfg = UNIVERSE.get(market)
+    if cfg is None or hist is None or hist.empty or "Date" not in hist:
+        return False
+    try:
+        instant = now_utc or datetime.now(timezone.utc)
+        if instant.tzinfo is None:
+            instant = instant.replace(tzinfo=timezone.utc)
+        local_date = instant.astimezone(ZoneInfo(cfg["tz"])).date()
+        parsed = pd.to_datetime(hist["Date"], errors="coerce", utc=True)
+        if parsed.empty or parsed.isna().any():
+            return False
+        return parsed.iloc[-1].date() == local_date
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def supabase_config() -> tuple[str, str]:
     url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
     key = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
@@ -358,7 +381,7 @@ def run() -> int:
                     continue
                 if evaluate_matured(forecasts, symbol, hist):
                     evaluated += 1
-                if market not in active_set:
+                if market not in active_set or not has_current_session_bar(hist, market):
                     continue
                 quality = validate_signal_history(hist)
                 if not quality.get("valid", False):
