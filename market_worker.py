@@ -14,14 +14,14 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, apply_trend_buy_filter, apply_volatility_buy_filter
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
 
 HORIZON = 10
 UNIVERSE = {
-    "GPW": {"tz": "Europe/Warsaw", "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"]},
-    "USA": {"tz": "America/New_York", "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA"]},
-    "Europa": {"tz": "Europe/Berlin", "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA"]},
-    "Japonia": {"tz": "Asia/Tokyo", "symbols": ["8031.T", "8058.T", "7203.T", "6758.T"]},
+    "GPW": {"benchmark": "WIG20.WA", "tz": "Europe/Warsaw", "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"]},
+    "USA": {"benchmark": "^GSPC", "tz": "America/New_York", "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA"]},
+    "Europa": {"benchmark": "^STOXX50E", "tz": "Europe/Berlin", "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA"]},
+    "Japonia": {"benchmark": "^N225", "tz": "Asia/Tokyo", "symbols": ["8031.T", "8058.T", "7203.T", "6758.T"]},
 }
 
 
@@ -196,6 +196,17 @@ def run() -> int:
     added = updated = evaluated = errors = 0
     today = datetime.now(timezone.utc).date().isoformat()
     for market in active:
+        benchmark_trend = {}
+        benchmark_symbol = UNIVERSE[market].get("benchmark")
+        if benchmark_symbol:
+            try:
+                benchmark_raw = yf.download(benchmark_symbol, period="3y", interval="1d",
+                                            auto_adjust=True, progress=False, threads=False)
+                benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
+                benchmark_trend = analyze_trend_momentum(benchmark_hist)
+                print(f"{market} benchmark {benchmark_symbol}: {benchmark_trend.get('trend_state', 'BRAK DANYCH')}")
+            except Exception as exc:
+                print(f"{market} benchmark {benchmark_symbol}: błąd {type(exc).__name__}: {exc}")
         for symbol in UNIVERSE[market]["symbols"]:
             try:
                 raw = yf.download(symbol, period="3y", interval="1d", auto_adjust=True,
@@ -238,6 +249,7 @@ def run() -> int:
                     signal = "TRZYMAJ / CZEKAJ"
                 signal = apply_trend_buy_filter(signal, trend)
                 signal = apply_volatility_buy_filter(signal, trend)
+                signal = apply_market_regime_buy_filter(signal, benchmark_trend)
                 breakout_rank = score_breakout_candidate(
                     breakout, probability,
                     bool(result.get("quality_gate_passed", False)),
@@ -269,6 +281,7 @@ def run() -> int:
                     existing["latest_probability_up"] = float(probability)
                     existing["latest_raw_probability"] = float(raw_probability)
                     existing["latest_signal"] = signal
+                    existing["market_regime"] = benchmark_trend.get("trend_state", "BRAK DANYCH")
                     existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
                     existing["breakout"] = breakout
@@ -282,7 +295,7 @@ def run() -> int:
                         "entry_price": float(hist.iloc[-1]["Close"]),
                         "raw_probability": float(raw_probability), "probability_up": float(probability),
                         "latest_probability_up": float(probability), "latest_raw_probability": float(raw_probability),
-                        "latest_signal": signal, "last_scanned": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "latest_signal": signal, "market_regime": benchmark_trend.get("trend_state", "BRAK DANYCH"), "last_scanned": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                         "ml_target": None, "signal": signal, "status": "Oczekuje",
                         "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
                         "validation_brier": result.get("validation_brier"),
