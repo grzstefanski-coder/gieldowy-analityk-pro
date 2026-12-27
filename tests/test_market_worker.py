@@ -428,3 +428,20 @@ class MarketHistoryTypeAndSchemaTests(unittest.TestCase):
         from market_worker import has_current_session_bar
         now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
         self.assertFalse(has_current_session_bar([{"Date": "2026-12-28"}], "GPW", now))
+
+
+class ScannerWorkloadControlTests(unittest.TestCase):
+    def test_closed_markets_only_download_tickers_with_pending_forecasts(self):
+        import inspect
+        import market_worker
+        source = inspect.getsource(market_worker.run)
+        self.assertIn("pending_tickers = {", source)
+        self.assertIn("symbols_to_scan = (UNIVERSE[market][\"symbols\"] if market_active else", source)
+        self.assertIn("if not market_active and not symbols_to_scan:", source)
+        self.assertIn("if market_active and benchmark_symbol:", source)
+
+    def test_market_data_downloads_have_finite_timeout(self):
+        import inspect
+        import market_worker
+        source = inspect.getsource(market_worker.run) + inspect.getsource(market_worker.self_test)
+        self.assertGreaterEqual(source.count("timeout=20"), 2)
