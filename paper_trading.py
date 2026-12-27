@@ -228,7 +228,9 @@ def advance_paper_portfolio(
             continue
         if forecast.get("source") != "ML Agent" or forecast.get("status", "Oczekuje") != "Oczekuje":
             continue
-        if forecast.get("signal") != "KUP" or forecast.get("latest_signal", "KUP") != "KUP":
+        # Entry follows the original close-of-session decision; a later refresh
+        # must not rewrite the signal that was scheduled for the next Open.
+        if forecast.get("signal") != "KUP":
             continue
         if forecast.get("quality_gate_passed") is not True:
             continue
