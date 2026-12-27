@@ -24,6 +24,8 @@ class NotificationConfigurationTests(unittest.TestCase):
         settings = email_settings(env)
         self.assertEqual(settings["sender"], "agent@example.com")
         self.assertEqual(settings["recipient"], "owner@example.com")
+        env["SMTP_PORT"] = ""
+        self.assertEqual(email_settings(env)["port"], 587)
         env["SMTP_PORT"] = "99999"
         self.assertIsNone(email_settings(env))
 
