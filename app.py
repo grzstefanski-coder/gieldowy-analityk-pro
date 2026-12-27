@@ -577,6 +577,61 @@ with tab_portfolio:
         save_portfolio({"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []})
         st.rerun()
 
+
+    st.divider()
+    st.markdown("### 🤖 Autonomiczny portfel paper trading")
+    st.caption("Oddzielny portfel prowadzony przez skaner. Nie jest połączony z ręcznym portfelem powyżej ani z rachunkiem maklerskim.")
+    if REMOTE_STORAGE:
+        try:
+            paper_response = requests.get(
+                f"{STORAGE['url']}/rest/v1/paper_portfolio",
+                params={"id": "eq.1", "select": "state,updated_at"},
+                headers=_supabase_headers(),
+                timeout=15,
+            )
+            paper_response.raise_for_status()
+            paper_rows = paper_response.json()
+            if isinstance(paper_rows, list) and paper_rows:
+                forward_state = paper_rows[0].get("state") or {}
+                forward_cash = float(forward_state.get("cash", 0) or 0)
+                forward_equity = float(forward_state.get("equity_pln", forward_cash) or 0)
+                forward_positions = forward_state.get("positions", [])
+                forward_closed = forward_state.get("closed_trades", [])
+                f1, f2, f3, f4 = st.columns(4)
+                f1.metric("Kapitał netto", f"{forward_equity:,.2f} zł")
+                f2.metric("Gotówka", f"{forward_cash:,.2f} zł")
+                f3.metric("Otwarte pozycje", str(len(forward_positions)))
+                f4.metric("Zamknięte transakcje", str(len(forward_closed)))
+                f5, f6 = st.columns(2)
+                f5.metric("Wynik od startu", f"{forward_equity - float(forward_state.get('starting_cash', 2000)):+,.2f} zł")
+                f6.metric("Obsunięcie od szczytu", f"{float(forward_state.get('drawdown_pct', 0) or 0):.2f}%")
+                if forward_state.get("halted"):
+                    st.error("Blokada nowych wejść aktywna: osiągnięto limit obsunięcia 15%.")
+                if forward_positions:
+                    st.markdown("**Otwarte pozycje**")
+                    st.dataframe(pd.DataFrame(forward_positions), width="stretch", hide_index=True)
+                else:
+                    st.info("Brak otwartych pozycji paper trading.")
+                if forward_closed:
+                    st.markdown("**Ostatnie zamknięte transakcje**")
+                    closed_frame = pd.DataFrame(forward_closed)
+                    if "exit_date" in closed_frame:
+                        closed_frame = closed_frame.sort_values("exit_date", ascending=False)
+                    st.dataframe(closed_frame.head(50), width="stretch", hide_index=True)
+                st.download_button(
+                    "Pobierz kopię autonomicznego portfela JSON",
+                    data=json.dumps(forward_state, ensure_ascii=False, indent=2),
+                    file_name="autonomiczny_paper_trading_backup.json",
+                    mime="application/json",
+                )
+                st.caption(f"Ostatni zapis: {paper_rows[0].get('updated_at', '—')} • limity: maks. 5 pozycji, 20% na pozycję, 40% na rynek, ryzyko 1% kapitału na transakcję.")
+            else:
+                st.info("Portfel autonomiczny zostanie utworzony przez skaner po wykonaniu migracji Supabase.")
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            st.warning("Autonomiczny portfel nie jest jeszcze dostępny. Wykonaj w Supabase plik supabase_paper_trading_migration.sql. Szczegóły: " + type(exc).__name__)
+    else:
+        st.info("Autonomiczny portfel wymaga trwałego połączenia Supabase i migracji supabase_paper_trading_migration.sql.")
+
 with tab_watchlist:
     st.subheader("Watchlista – szybki podgląd")
     st.caption("Lista obserwacyjna. Dane pobierane są po wybraniu symbolu w zakładce Analiza spółki.")
