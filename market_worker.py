@@ -196,11 +196,15 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
                 or item.get("status", "Oczekuje") != "Oczekuje"):
             continue
         try:
-            created = pd.Timestamp(item["created"])
-            created = created.tz_localize("UTC") if created.tzinfo is None else created.tz_convert("UTC")
+            created = pd.to_datetime(item.get("created"), errors="coerce", utc=True)
+            if pd.isna(created):
+                continue
             entry_raw = item.get("entry_price")
+            probability_raw = item.get("probability_up")
+            if isinstance(entry_raw, bool) or isinstance(probability_raw, bool):
+                continue
             entry = None if entry_raw is None else float(entry_raw)
-            probability = float(item["probability_up"])
+            probability = float(probability_raw)
             horizon_raw = item.get("horizon", HORIZON)
             horizon = int(horizon_raw)
             if (isinstance(horizon_raw, bool) or float(horizon_raw) != horizon or horizon < 1
