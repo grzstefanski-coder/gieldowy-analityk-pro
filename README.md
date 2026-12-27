@@ -13,9 +13,9 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - eksport i przywracanie kopii zapasowej portfela testowego,
 - analiza podstawowych danych fundamentalnych z Yahoo Finance (jeśli są dostępne),
 - orientacyjna ocena ryzyka na podstawie ATR(14) oraz kalkulator wielkości pozycji ograniczający ryzyko na transakcję i maksymalną alokację gotówki,
-- adaptacyjna korekta punktacji na podstawie co najmniej trzech zamkniętych prognoz danego instrumentu,
-- model ML Random Forest trenowany na cechach technicznych i historycznych zmianach cen, z chronologiczną walidacją poza próbą,
-- sygnały modelu: KUP / TRZYMAJ-CZEKAJ / SPRZEDAJ-UNIKAJ / BRAK DANYCH, wraz z prawdopodobieństwem wzrostu i metrykami walidacji,
+- ostrożna adaptacyjna korekta punktacji: wynik widoczny od 3 prognoz, ale zmiana rankingu dopiero od 20 prognoz i po spełnieniu kryterium przedziału Wilsona,
+- model ML Random Forest trenowany na cechach technicznych i celu: zwrot powyżej 0,5% po 10 sesjach, z chronologiczną walidacją poza próbą i przerwą purging równą horyzontowi,
+- sygnały modelu: KUP / TRZYMAJ-CZEKAJ / SPRZEDAJ-UNIKAJ / OMIŃ / BRAK DANYCH, wraz z prawdopodobieństwem, balanced accuracy, Brier score i porównaniem z baseline,
 - raport agenta z podsumowaniem prognoz i ostatniego skanowania,
 - trwały zapis portfela i prognoz w Supabase (po konfiguracji sekretów),
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
@@ -101,7 +101,7 @@ Test uruchomieniowy korzysta z pustej odpowiedzi Yahoo Finance, więc sprawdza p
 ## Ograniczenia analizy
 
 - Model Random Forest jest ponownie trenowany na historycznych danych cenowych przy uruchomieniu skanera ML. To automatyczne dopasowywanie do danych historycznych, nie ciągłe uczenie w tle ani samodzielna optymalizacja strategii na rzeczywistych transakcjach.
-- Walidacja ML wykorzystuje trzy chronologiczne foldy expanding-window z przerwą (purge) równą horyzontowi prognozy. Raportuje accuracy, balanced accuracy, precision, Brier score oraz baseline accuracy. Nie oznacza to jeszcze kalibracji prawdopodobieństw ani potwierdzonej przewagi strategii.
+- Walidacja ML wykorzystuje trzy chronologiczne foldy expanding-window z przerwą (purge) równą horyzontowi prognozy. Raportuje accuracy, balanced accuracy, precision, Brier score oraz baseline oparty na klasie większościowej i częstości klasy w danych treningowych. Sygnał przechodzi bramkę jakości tylko wtedy, gdy balanced accuracy wynosi co najmniej 0,52, Brier score jest niższy niż 0,25 i jednocześnie pokonuje baseline Brier. Nie jest to dowód przewagi strategii.
 - Agent automatycznie zapisuje własne prognozy ML, ocenia je po 10 sesjach przy kolejnym skanowaniu ML i wykorzystuje wyłącznie zamknięte prognozy ML do kalibracji prawdopodobieństw. Kalibracja wymaga minimum 40 obserwacji (co najmniej 10 na klasę) i jest wdrażana tylko wtedy, gdy poprawia Brier score na chronologicznym holdoucie. To adaptacja kalibracji, a nie ciągłe trenowanie Random Forest na danych online.
 - Fundamenty zależą od zakresu i jakości danych udostępnianych przez Yahoo Finance.
 - Model ATR jest orientacyjny; kalkulator wielkości pozycji przelicza obsługiwane waluty notowań (USD, EUR, JPY, GBP, CHF) na PLN na podstawie kursu Yahoo Finance. Gdy kurs walutowy jest niedostępny, kalkulator nie wylicza pozycji. Nadal nie modeluje poślizgu ani gwarancji realizacji zlecenia stop.
@@ -119,10 +119,10 @@ Symulacja portfela pozwala także ustawić maksymalną ekspozycję na pojedynczy
 Wyłącznik obsunięcia portfela pozwala ustawić próg 5–40% (domyślnie 15%). Po osiągnięciu maksymalnego obsunięcia mierzonego od szczytu kapitału symulacja blokuje nowe wejścia do końca testu i raportuje datę blokady oraz liczbę pominiętych sygnałów. Nie zamyka automatycznie już otwartych pozycji.
 
 
-Sygnały ML przechodzą bramkę jakości na podstawie purged expanding-window OOS: balanced accuracy musi wynosić co najmniej 0,52, a Brier score musi być niższy niż 0,25. Jeśli którykolwiek warunek nie jest spełniony, agent pokazuje „OMIŃ / NISKA JAKOŚĆ” zamiast KUP/SPRZEDAJ. Prognoza nadal trafia do dziennika do późniejszej oceny, ale nie jest traktowana jako sygnał transakcyjny. Progi są konserwatywnym filtrem operacyjnym, nie gwarancją przewagi ani zysku.
+Sygnały ML przechodzą bramkę jakości na podstawie purged expanding-window OOS: balanced accuracy musi wynosić co najmniej 0,52, Brier score musi być niższy niż 0,25 oraz musi być lepszy od Brier score prostego baseline opartego na częstości klasy w treningu. Jeśli którykolwiek warunek nie jest spełniony, agent pokazuje „OMIŃ / NISKA JAKOŚĆ” zamiast KUP/SPRZEDAJ. Prognoza nadal trafia do dziennika do późniejszej oceny, ale nie jest traktowana jako sygnał transakcyjny. Progi są konserwatywnym filtrem operacyjnym, nie gwarancją przewagi ani zysku.
 
 
-Skaner ML szereguje wyniki według grupy sygnału (KUP, TRZYMAJ, SPRZEDAJ, OMIŃ, BRAK DANYCH), a następnie według diagnostycznego wyniku jakości modelu: 60% balanced accuracy i 40% (1 − Brier score). Ranking nie jest prognozą stopy zwrotu i nie zastępuje oceny ryzyka ani płynności.
+Skaner ML szereguje wyniki według grupy sygnału (KUP, TRZYMAJ, SPRZEDAJ, OMIŃ, BRAK DANYCH), a następnie według diagnostycznego wyniku jakości modelu: 60% balanced accuracy i 40% (1 − Brier score). Dodatnia/ujemna różnica balanced accuracy względem baseline jest pokazywana osobno; kalibracja nie jest automatycznie uznawana za przewagę. Ranking nie jest prognozą stopy zwrotu i nie zastępuje oceny ryzyka ani płynności.
 
 
 Test historyczny pokazuje teraz również oddzielną symulację portfela dla późniejszego fragmentu OOS. Symulacja zaczyna ten fragment od nowego kapitału początkowego i ponownie stosuje limity liczby pozycji, alokacji, ekspozycji rynkowej oraz wyłącznik obsunięcia. Pozwala to odróżnić wynik całej historii od wyniku na późniejszych danych, których nie użyto w części wcześniejszej. Nadal jest to test historyczny stałych reguł, a nie gwarancja skuteczności w przyszłości.
