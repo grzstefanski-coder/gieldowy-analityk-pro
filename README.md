@@ -141,3 +141,8 @@ Warstwa bezpieczeństwa symulacji została rozszerzona: odrzuca ułamkowe horyzo
 
 
 Dodatkowe kontrole danych i portfela: cechy ATR/volume maskują niefinitywne wartości i błędne zakresy High/Low; symulacja normalizuje tickery (wielkość liter i spacje), odrzuca puste tickery oraz nie przyjmuje nieskończonych kursów do wyceny. Kalkulator wielkości pozycji ogranicza parametr ryzyka pojedynczej transakcji do maksymalnie 5% kapitału. Benchmarki i klasyfikacja reżimu odrzucają niefinitywne ceny, a nieprawidłowe parametry okien reżimu skutkują brakiem klasyfikacji. Zabezpieczenia nie są dowodem skuteczności strategii.
+
+
+## Katalog spółek i instrumentów
+
+Zakładka „Katalog spółek” umożliwia wyszukiwanie po tickerze lub nazwie. Dla USA aplikacja pobiera publiczne katalogi Nasdaq Trader (`nasdaqlisted.txt` i `otherlisted.txt`), obejmujące notowania Nasdaq, NYSE, NYSE American i NYSE Arca; katalog jest buforowany przez 24 godziny. Można uwzględnić lub wykluczyć ETF-y. Dla GPW, Europy, Japonii i wyszukiwania globalnego aplikacja korzysta z wyszukiwarki Yahoo Finance na żądanie. Wyniki można przekazać do zakładki analizy spółki lub dodać do watchlisty. Zakres poza USA zależy od pokrycia wyszukiwarki Yahoo Finance; nie jest to gwarantowana kompletna lista wszystkich giełd świata ani wyłącznie akcji zwykłych.
