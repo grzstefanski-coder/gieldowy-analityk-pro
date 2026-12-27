@@ -1107,7 +1107,20 @@ def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0
         return empty
     d = trades.copy()
     d["_date"] = pd.to_datetime(d["signal_date"], errors="coerce", utc=True)
-    d = d.dropna(subset=["_date"]).sort_values("_date", kind="stable")
+    if d["_date"].isna().any():
+        return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty sygnału."}
+    if {"entry_date", "exit_date"}.issubset(d.columns):
+        d["_entry_check"] = pd.to_datetime(d["entry_date"], errors="coerce", utc=True)
+        d["_exit_check"] = pd.to_datetime(d["exit_date"], errors="coerce", utc=True)
+        if (d["_entry_check"].isna().any() or d["_exit_check"].isna().any()
+                or (d["_exit_check"] < d["_entry_check"]).any()):
+            return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty wejścia lub wyjścia."}
+        d = d.drop(columns=["_entry_check", "_exit_check"])
+    if "net_return_pct" in d.columns:
+        returns = pd.to_numeric(d["net_return_pct"], errors="coerce")
+        if returns.isna().any() or not np.isfinite(returns).all() or (returns < -100).any():
+            return {**empty, "reason": "Transakcje zawierają nieprawidłowe zwroty netto."}
+    d = d.sort_values("_date", kind="stable")
     if len(d) < 4:
         return {**empty, "reason": "Potrzeba co najmniej czterech poprawnych transakcji."}
     split_at = int(np.floor(len(d) * fraction))
