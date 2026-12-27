@@ -920,6 +920,22 @@ class TrendMomentumTests(unittest.TestCase):
 
 
 
+class TrendBuyFilterTests(unittest.TestCase):
+    def test_blocks_buy_when_trend_is_not_confirmed(self):
+        from signal_engine import apply_trend_buy_filter
+        self.assertEqual(apply_trend_buy_filter("KUP", {"trend_buy_filter": False}), "OMIŃ / FILTR TRENDU")
+        self.assertEqual(apply_trend_buy_filter("KUP", {}), "OMIŃ / FILTR TRENDU")
+
+    def test_allows_buy_only_when_bullish_filter_passes(self):
+        from signal_engine import apply_trend_buy_filter
+        self.assertEqual(apply_trend_buy_filter("KUP", {"trend_buy_filter": True}), "KUP")
+
+    def test_does_not_change_non_buy_signals(self):
+        from signal_engine import apply_trend_buy_filter
+        self.assertEqual(apply_trend_buy_filter("TRZYMAJ / CZEKAJ", {"trend_buy_filter": False}), "TRZYMAJ / CZEKAJ")
+        self.assertEqual(apply_trend_buy_filter("SPRZEDAJ / UNIKAJ", {}), "SPRZEDAJ / UNIKAJ")
+
+
 class BreakoutRiskRewardTests(unittest.TestCase):
     def test_accepts_reasonable_reward_risk_and_stop_distance(self):
         from signal_engine import assess_breakout_risk_reward
