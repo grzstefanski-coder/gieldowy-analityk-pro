@@ -728,6 +728,32 @@ class BacktestHorizonComparisonTests(unittest.TestCase):
         self.assertEqual(result["summary"].iloc[0]["Transakcje"], 0)
         self.assertTrue(result["trades"][5].empty)
 
+    
+class ExpandedRobustnessDiagnosticsTests(unittest.TestCase):
+    def test_robustness_reports_dispersion_and_positive_ticker_breadth(self):
+        from signal_engine import assess_backtest_robustness
+        trades = pd.DataFrame({
+            "Ticker": ["AAA", "AAA", "BBB", "BBB", "CCC", "CCC"],
+            "net_return_pct": [2.0, -1.0, 1.0, 3.0, -2.0, -1.0],
+            "exit_date": pd.date_range("2026-01-01", periods=6, freq="D"),
+        })
+        result = assess_backtest_robustness(trades, min_trades=6, min_tickers=3)
+        self.assertAlmostEqual(result["return_median_pct"], 0.0)
+        self.assertAlmostEqual(result["return_q25_pct"], -1.0)
+        self.assertAlmostEqual(result["return_q75_pct"], 1.75)
+        self.assertEqual(result["positive_ticker_count"], 2)
+        self.assertAlmostEqual(result["positive_ticker_share_pct"], 200 / 3)
+        self.assertGreater(result["return_std_pct"], 0)
+        self.assertIn("Mediana netto (%)", result["by_ticker"].columns)
+
+    def test_robustness_handles_single_trade_without_nan_dispersion(self):
+        from signal_engine import assess_backtest_robustness
+        result = assess_backtest_robustness(pd.DataFrame({"Ticker": ["AAA"], "net_return_pct": [1.25]}))
+        self.assertEqual(result["return_std_pct"], 0.0)
+        self.assertEqual(result["return_median_pct"], 1.25)
+        self.assertEqual(result["positive_ticker_count"], 1)
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
