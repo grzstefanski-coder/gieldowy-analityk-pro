@@ -15,7 +15,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, train_horizon_suite, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, train_horizon_suite, compare_oos_strategy_benchmarks, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
 from notifications import email_settings, send_email, reserve_instant_alert, reserve_daily_report, format_opportunity_alert, format_daily_report
 from paper_trading import empty_paper_state, advance_paper_portfolio
 
@@ -373,6 +373,39 @@ def validate_signal_history(hist: pd.DataFrame) -> dict:
     return {"valid": True, "issues": [], "rows": result.get("rows", len(hist))}
 
 
+def build_oos_strategy_benchmark(symbol: str, hist: pd.DataFrame,
+                                 predictions: list[dict],
+                                 horizon: int = HORIZON,
+                                 round_trip_cost_pct: float = 0.20) -> dict:
+    """Create a compact, diagnostic-only benchmark summary for one ticker."""
+    try:
+        comparison = compare_oos_strategy_benchmarks(
+            {str(symbol).upper(): hist},
+            {str(symbol).upper(): predictions},
+            horizon=horizon,
+            round_trip_cost_pct=round_trip_cost_pct,
+        )
+        return {
+            "status": comparison.get("status", "unavailable"),
+            "horizon": comparison.get("horizon", horizon),
+            "round_trip_cost_pct": comparison.get("round_trip_cost_pct", round_trip_cost_pct),
+            "oos_signal_count": comparison.get("oos_signal_count", 0),
+            "oos_window_start": comparison.get("oos_window_start"),
+            "oos_window_end": comparison.get("oos_window_end"),
+            "strategies": comparison.get("strategies", {}),
+            "reason": comparison.get("reason"),
+            "paper_trading_eligible": False,
+        }
+    except Exception as exc:
+        return {
+            "status": "error", "horizon": horizon,
+            "round_trip_cost_pct": round_trip_cost_pct,
+            "oos_signal_count": 0, "strategies": {},
+            "reason": f"Benchmark niedostępny: {type(exc).__name__}.",
+            "paper_trading_eligible": False,
+        }
+
+
 def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
                      max_age_days: int = 7) -> bool:
     """Reject missing, future-dated, or stale daily bars before generating signals."""
@@ -642,6 +675,10 @@ def run() -> int:
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
+                oos_benchmark = build_oos_strategy_benchmark(
+                    symbol, hist, result.get("oos_predictions", []),
+                    horizon=HORIZON, round_trip_cost_pct=0.20,
+                )
                 horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
@@ -738,6 +775,8 @@ def run() -> int:
                         alert_emails.append(format_opportunity_alert(new_forecast))
                         notifications_changed = True
                     added += 1
+                forecast_record = existing if existing else new_forecast
+                forecast_record["oos_strategy_benchmark"] = oos_benchmark
                 horizon_summary = ", ".join(
                     f"{h}d={item.get('probability_up'):.0%}" if item.get("probability_up") is not None
                     else f"{h}d=n/d"
