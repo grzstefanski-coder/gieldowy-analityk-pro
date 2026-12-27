@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from market_worker import history_is_fresh, normalize_history, validate_signal_history
+from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured
 
 
 class MarketHistoryQualityTests(unittest.TestCase):
@@ -65,3 +65,50 @@ class MarketHistoryQualityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class MaturedForecastEvaluationTests(unittest.TestCase):
+    def _history(self, sessions=10, final_close=101.0):
+        closes = [100.0] * sessions
+        closes[-1] = final_close
+        return pd.DataFrame({
+            "Date": pd.bdate_range("2026-01-05", periods=sessions, tz="UTC"),
+            "Close": closes,
+        })
+
+    def _forecast(self, **overrides):
+        item = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            "created": "2026-01-02T18:00:00Z", "entry_price": 100.0,
+            "probability_up": 0.8, "horizon": 10,
+        }
+        item.update(overrides)
+        return item
+
+    def test_scores_only_after_full_configured_horizon(self):
+        forecast = self._forecast()
+        self.assertFalse(evaluate_matured([forecast], "AAPL", self._history(9)))
+        self.assertEqual(forecast["status"], "Oczekuje")
+        self.assertTrue(evaluate_matured([forecast], "AAPL", self._history(10, 101.0)))
+        self.assertEqual(forecast["status"], "Trafna")
+        self.assertEqual(forecast["ml_target"], 1)
+
+    def test_rejects_missing_or_invalid_probability_instead_of_defaulting(self):
+        for probability in (None, float("nan"), float("inf"), -0.1, 1.1):
+            forecast = self._forecast(probability_up=probability)
+            self.assertFalse(evaluate_matured([forecast], "AAPL", self._history()))
+            self.assertEqual(forecast["status"], "Oczekuje")
+
+    def test_uses_forecast_horizon_and_skips_malformed_horizon(self):
+        forecast = self._forecast(horizon=5)
+        self.assertTrue(evaluate_matured([forecast], "AAPL", self._history(10, 101.0)))
+        malformed = self._forecast(horizon=2.5)
+        self.assertFalse(evaluate_matured([malformed], "AAPL", self._history()))
+        self.assertEqual(malformed["status"], "Oczekuje")
+
+    def test_rejects_unsorted_or_duplicate_history_before_scoring(self):
+        forecast = self._forecast()
+        history = self._history()
+        history.loc[1, "Date"] = history.loc[0, "Date"]
+        self.assertFalse(evaluate_matured([forecast], "AAPL", history))
+        self.assertEqual(forecast["status"], "Oczekuje")
