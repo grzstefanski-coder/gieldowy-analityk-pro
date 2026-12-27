@@ -37,7 +37,7 @@ class NotificationConfigurationTests(unittest.TestCase):
         }
         manager = Mock()
         server = manager.__enter__.return_value
-        ok, reason = send_email("Subject", "Body", env)
+        ok, reason = send_email("Subject", "Body", {})
         self.assertFalse(ok)
         self.assertIn("wyłączone", reason.lower())
         with patch("notifications.smtplib.SMTP", return_value=manager):
