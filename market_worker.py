@@ -148,7 +148,7 @@ def run() -> int:
         print("Brak otwartej sesji w obsługiwanych rynkach; skan pominięty.")
         return 0
     forecasts = load_forecasts(url, key)
-    added = evaluated = errors = 0
+    added = updated = evaluated = errors = 0
     today = datetime.now(timezone.utc).date().isoformat()
     for market in active:
         for symbol in UNIVERSE[market]["symbols"]:
@@ -162,14 +162,12 @@ def run() -> int:
                     continue
                 if evaluate_matured(forecasts, symbol, hist):
                     evaluated += 1
-                duplicate = any(
-                    x.get("source") == "ML Agent" and x.get("ticker") == symbol
+                existing = next((
+                    x for x in reversed(forecasts)
+                    if x.get("source") == "ML Agent" and x.get("ticker") == symbol
                     and str(x.get("created", ""))[:10] == today
                     and int(x.get("horizon", 0)) == HORIZON
-                    for x in forecasts
-                )
-                if duplicate:
-                    continue
+                ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
@@ -187,27 +185,38 @@ def run() -> int:
                     signal = "SPRZEDAJ / UNIKAJ"
                 else:
                     signal = "TRZYMAJ / CZEKAJ"
-                forecasts.append({
-                    "id": datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f") + symbol,
-                    "ticker": symbol, "market": market, "source": "ML Agent",
-                    "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
-                    "horizon": HORIZON, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "entry_price": float(hist.iloc[-1]["Close"]),
-                    "raw_probability": float(raw_probability), "probability_up": float(probability),
-                    "ml_target": None, "signal": signal, "status": "Oczekuje",
-                    "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
-                    "validation_brier": result.get("validation_brier"),
-                    "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
-                    "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Dane dzienne Yahoo Finance.",
-                })
-                added += 1
+                if existing:
+                    # Keep the first entry/probability for honest scoring; refresh the live signal separately.
+                    existing["latest_probability_up"] = float(probability)
+                    existing["latest_raw_probability"] = float(raw_probability)
+                    existing["latest_signal"] = signal
+                    existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
+                    updated += 1
+                else:
+                    forecasts.append({
+                        "id": datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f") + symbol,
+                        "ticker": symbol, "market": market, "source": "ML Agent",
+                        "direction": "Wzrost >0,5%" if probability >= 0.5 else "Nie osiągnie +0,5%",
+                        "horizon": HORIZON, "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "entry_price": float(hist.iloc[-1]["Close"]),
+                        "raw_probability": float(raw_probability), "probability_up": float(probability),
+                        "latest_probability_up": float(probability), "latest_raw_probability": float(raw_probability),
+                        "latest_signal": signal, "last_scanned": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "ml_target": None, "signal": signal, "status": "Oczekuje",
+                        "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
+                        "validation_brier": result.get("validation_brier"),
+                        "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
+                        "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Dane dzienne Yahoo Finance.",
+                    })
+                    added += 1
                 print(f"{market} {symbol}: {signal} ({probability:.1%})")
             except Exception as exc:
                 errors += 1
                 print(f"{market} {symbol}: błąd {type(exc).__name__}: {exc}")
-    if added or evaluated:
+    if added or updated or evaluated:
         save_forecasts(url, key, forecasts)
-    print(f"Podsumowanie: nowe prognozy={added}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active)}")
+    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, aktywne rynki={','.join(active)}")
     return 1 if errors and not (added or evaluated) else 0
 
 
