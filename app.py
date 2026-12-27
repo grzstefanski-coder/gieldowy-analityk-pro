@@ -714,11 +714,12 @@ with tab_backtest:
                 horizon_comparison_data[symbol] = hist.copy()
                 backtest_market_data[symbol] = hist[["Date", "Close"]].copy() if "Date" in hist.columns else hist.reset_index()[["Date", "Close"]].copy()
                 ml_result = train_and_signal(hist, horizon=int(horizon))
-                ml_trades = (backtest_oos_probabilities(
+                ml_trades = backtest_oos_probabilities(
                     hist, ml_result.get("oos_predictions", []), horizon=int(horizon),
                     entry_threshold=0.62, round_trip_cost_pct=float(round_trip_cost)
-                ) if ml_result.get("quality_gate_passed", False) else pd.DataFrame())
+                )
                 if not ml_trades.empty:
+                    ml_trades["quality_gate_passed"] = bool(ml_result.get("quality_gate_passed", False))
                     ml_trades["Rynek"] = market
                     ml_trades["Ticker"] = symbol
                     ml_oos_returns.append(ml_trades)
@@ -774,7 +775,7 @@ with tab_backtest:
             m3.metric("Zyskowne transakcje", f"{ml_win:.1f}%")
             m4.metric("Profit factor", f"{ml_pf:.2f}" if ml_pf is not None else "n/d")
             st.dataframe(ml_oos.round(3), width="stretch", hide_index=True)
-            st.caption("Model OOS: predykcje z purged expanding-window, wejście na następnym Open, wyjście po wybranym horyzoncie. Koszt rundy taki sam jak w teście technicznym. To oddzielny wynik od reguły SMA/RSI.")
+            st.caption("Model OOS: predykcje z purged expanding-window, wejście na następnym Open, wyjście po wybranym horyzoncie. Kolumna quality_gate_passed pokazuje, czy model spełnił bramkę jakości; przy wartości False agent nie powinien używać tych sygnałów na żywo. To test diagnostyczny, oddzielny od reguły SMA/RSI.")
             ml_portfolio = simulate_portfolio_backtest(
                 ml_oos, starting_cash=2000.0, max_positions=5,
                 max_allocation_pct=20.0,
