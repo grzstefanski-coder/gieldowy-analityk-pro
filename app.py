@@ -394,7 +394,7 @@ def save_state(state):
             rows = []
         if not isinstance(rows, list) or not rows:
             raise RuntimeError("Konflikt zapisu: stan w bazie zmienił się od ostatniego odczytu. Odśwież aplikację i ponów operację.")
-        state["_updated_at"] = new_updated_at
+        state["_updated_at"] = rows[0].get("updated_at") or new_updated_at
     except (requests.RequestException, RuntimeError) as exc:
         st.error(f"Nie udało się bezpiecznie zapisać danych w Supabase. Nie nadpisano nowszego stanu. Szczegóły: {exc}")
         st.stop()
