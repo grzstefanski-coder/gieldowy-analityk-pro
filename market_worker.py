@@ -160,6 +160,30 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
     return changed
 
 
+def self_test() -> int:
+    """Read-only health check for Supabase and one Yahoo Finance symbol per market."""
+    url, key = supabase_config()
+    forecasts = load_forecasts(url, key)
+    print(f"SUPABASE: OK; rekord prognoz odczytany; liczba prognoz={len(forecasts)}")
+    probes = {"GPW": "PKN.WA", "USA": "AAPL", "Europa": "SAP.DE", "Japonia": "8031.T"}
+    successes = 0
+    for market, symbol in probes.items():
+        try:
+            raw = yf.download(symbol, period="10d", interval="1d", auto_adjust=True,
+                              progress=False, threads=False)
+            hist = normalize_history(raw, symbol)
+            if hist.empty:
+                print(f"YAHOO {market} {symbol}: BRAK DANYCH")
+            else:
+                last = hist.iloc[-1]
+                print(f"YAHOO {market} {symbol}: OK; świec={len(hist)}; ostatnie zamknięcie={float(last['Close']):.4f}; data={last['Date']}")
+                successes += 1
+        except Exception as exc:
+            print(f"YAHOO {market} {symbol}: BŁĄD {type(exc).__name__}: {exc}")
+    print(f"SELF-TEST: {successes}/4 rynki pobrały notowania; baza Supabase działa; bez zapisu i bez transakcji.")
+    return 0 if successes >= 3 else 1
+
+
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
@@ -276,7 +300,7 @@ def run() -> int:
 
 if __name__ == "__main__":
     try:
-        sys.exit(run())
+        sys.exit(self_test() if "--self-test" in sys.argv else run())
     except Exception as exc:
         print(f"FATAL: {type(exc).__name__}: {exc}")
         sys.exit(1)
