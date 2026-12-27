@@ -129,7 +129,8 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
             return {**empty, "reason": "Daty notowań muszą być poprawne, unikalne i rosnące."}
 
     features = build_features(data)
-    forward_return = close.shift(-horizon) / close - 1
+    empty["horizon"] = horizon_value
+    forward_return = close.shift(-horizon_value) / close - 1
     labelled = features.copy()
     labelled["target"] = (forward_return > TARGET_RETURN_THRESHOLD).astype(float)
     labelled.loc[forward_return.isna(), "target"] = np.nan
@@ -137,10 +138,10 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     if len(labelled) < MIN_TRAIN_ROWS + 90 or labelled["target"].nunique() < 2:
         return {**empty, "reason": "Za mało zróżnicowanych obserwacji do walidacji kroczącej."}
 
-    # Expanding-window validation. gap=horizon purges training observations
+    # Expanding-window validation. gap=horizon_value purges training observations
     # whose forward-return labels would otherwise overlap the validation set.
     test_size = max(30, len(labelled) // 8)
-    splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon)
+    splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon_value)
     fold_metrics = []
     validation_count = 0
     last_train_count = 0
@@ -215,7 +216,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         "baseline_brier": mean("baseline_brier"),
         "training_rows": len(labelled), "validation_rows": validation_count,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
-        "horizon": horizon, "reason": reason,
+        "horizon": horizon_value, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
         "validation_method": "3-fold expanding window; purged gap = forecast horizon",
     }
