@@ -1355,6 +1355,51 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
 
 
 
+
+def summarize_forecast_performance(forecasts, min_samples: int = 10) -> pd.DataFrame:
+    """Summarize matured ML forecast quality by market; small samples stay explicitly provisional."""
+    columns = ["Rynek", "Ocenione", "Trafność (%)", "Średni zwrot (%)",
+               "Brier", "Średnie P(wzrost)", "Próba"]
+    try:
+        minimum = int(min_samples)
+        if isinstance(min_samples, bool) or float(min_samples) != minimum or minimum < 1:
+            return pd.DataFrame(columns=columns)
+    except (TypeError, ValueError, OverflowError):
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for item in forecasts if isinstance(forecasts, list) else []:
+        if not isinstance(item, dict) or item.get("source") != "ML Agent":
+            continue
+        if item.get("status") not in ("Trafna", "Nietrafna"):
+            continue
+        market = str(item.get("market") or "Nieznany").strip()
+        if not market:
+            market = "Nieznany"
+        try:
+            probability = float(item.get("probability_up"))
+            target = int(item.get("ml_target"))
+            result_pct = float(item.get("result_pct"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (not np.isfinite(probability) or not 0 <= probability <= 1
+                or target not in (0, 1) or not np.isfinite(result_pct)):
+            continue
+        rows.append({"Rynek": market, "Trafna": item["status"] == "Trafna",
+                     "Zwrot": result_pct, "Brier": (probability - target) ** 2,
+                     "P": probability})
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    d = pd.DataFrame(rows)
+    out = d.groupby("Rynek", sort=True).agg(
+        Ocenione=("Trafna", "size"),
+        **{"Trafność (%)": ("Trafna", lambda values: float(values.mean() * 100)),
+           "Średni zwrot (%)": ("Zwrot", "mean"),
+           "Brier": ("Brier", "mean"),
+           "Średnie P(wzrost)": ("P", "mean")}
+    ).reset_index()
+    out["Próba"] = np.where(out["Ocenione"] >= minimum, "Wstępnie użyteczna", "Za mała")
+    return out[columns].sort_values(["Ocenione", "Rynek"], ascending=[False, True]).reset_index(drop=True)
+
 def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
     """Compound each ticker's sequential net trades, then equal-weight ticker returns."""
     empty = {"return_pct": None, "tickers": 0, "reason": "Brak transakcji strategii."}
