@@ -34,7 +34,7 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     if data is None or data.empty or "Close" not in data:
         return pd.DataFrame(columns=FEATURES)
     d = data.copy()
-    close = pd.to_numeric(d["Close"], errors="coerce")
+    close = pd.to_numeric(d["Close"], errors="coerce").where(lambda values: values > 0)
     sma20 = close.rolling(20).mean()
     sma50 = close.rolling(50).mean()
     delta = close.diff()
@@ -51,11 +51,12 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
         low = pd.to_numeric(d["Low"], errors="coerce")
         prev = close.shift(1)
         tr = pd.concat([(high-low), (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
+        tr = tr.mask((high <= 0) | (low <= 0) | (high < low))
         atr = tr.rolling(14).mean()
     else:
         atr = close * np.nan
     if "Volume" in d.columns:
-        volume = pd.to_numeric(d["Volume"], errors="coerce")
+        volume = pd.to_numeric(d["Volume"], errors="coerce").where(lambda values: values >= 0)
         volume_ratio = volume / volume.rolling(20).mean().replace(0, np.nan)
     else:
         volume_ratio = close * np.nan
@@ -332,7 +333,16 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
     """
     columns = ["signal_date", "entry_date", "exit_date", "entry_price",
                "exit_price", "gross_return_pct", "net_return_pct"]
-    if data is None or data.empty or horizon < 1 or round_trip_cost_pct < 0:
+    try:
+        horizon_value = int(horizon)
+        cost_value = float(round_trip_cost_pct)
+        valid_params = (not isinstance(horizon, bool) and float(horizon) == horizon_value
+                        and horizon_value >= 1 and np.isfinite(cost_value)
+                        and 0 <= cost_value < 100)
+    except (TypeError, ValueError, OverflowError):
+        valid_params = False
+        horizon_value, cost_value = 0, 0.0
+    if data is None or data.empty or not valid_params:
         return pd.DataFrame(columns=columns)
     required = {"Close", "Open"}
     if not required.issubset(data.columns):
@@ -340,6 +350,13 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
     d = data.reset_index(drop=True).copy()
     close = pd.to_numeric(d["Close"], errors="coerce")
     open_price = pd.to_numeric(d["Open"], errors="coerce")
+    valid_prices = np.isfinite(close) & np.isfinite(open_price) & (close > 0) & (open_price > 0)
+    if not valid_prices.all():
+        return pd.DataFrame(columns=columns)
+    if "Date" in d:
+        parsed_dates = pd.to_datetime(d["Date"], errors="coerce", utc=True)
+        if parsed_dates.isna().any() or parsed_dates.duplicated().any() or not parsed_dates.is_monotonic_increasing:
+            return pd.DataFrame(columns=columns)
     sma20 = close.rolling(20).mean()
     sma50 = close.rolling(50).mean()
     delta = close.diff()
@@ -349,12 +366,13 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
     rsi = 100 - 100 / (1 + rs)
     rsi = rsi.mask((loss == 0) & (gain > 0), 100)
     rsi = rsi.mask((gain == 0) & (loss > 0), 0)
+    rsi = rsi.mask((gain == 0) & (loss == 0), 50)
     signal = (close > sma20) & (sma20 > sma50) & rsi.between(50, 70)
     date_values = pd.to_datetime(d["Date"], errors="coerce") if "Date" in d else pd.Series(d.index)
     trades = []
     last_exit = -1
     for i in np.flatnonzero(signal.fillna(False).to_numpy()):
-        entry_i, exit_i = int(i) + 1, int(i) + int(horizon)
+        entry_i, exit_i = int(i) + 1, int(i) + horizon_value
         if entry_i <= last_exit or exit_i >= len(d):
             continue
         entry = float(open_price.iloc[entry_i]) if pd.notna(open_price.iloc[entry_i]) else np.nan
@@ -369,7 +387,7 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
             "entry_price": entry,
             "exit_price": exit_price,
             "gross_return_pct": gross,
-            "net_return_pct": gross - float(round_trip_cost_pct),
+            "net_return_pct": gross - cost_value,
         })
         last_exit = exit_i
     return pd.DataFrame(trades, columns=columns)
@@ -389,7 +407,8 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
     if any(isinstance(v, bool) for v in values) or not all(np.isfinite(v) for v in (entry, volatility, capital, risk, multiple, allocation)):
         return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
                 "position_value": 0.0, "risk_amount": 0.0, "reason": "Dane muszą być skończonymi liczbami."}
-    if entry <= 0 or volatility <= 0 or capital <= 0 or risk <= 0 or multiple <= 0 or not 0 < allocation <= 100:
+    if (entry <= 0 or volatility <= 0 or capital <= 0 or not 0 < risk <= 100
+            or multiple <= 0 or not 0 < allocation <= 100):
         return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
                 "position_value": 0.0, "risk_amount": 0.0, "reason": "Parametry muszą być dodatnie, a limit alokacji <=100%."}
     stop = max(0.0, entry - multiple * volatility)
@@ -424,7 +443,10 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
     Without it, drawdown falls back to realized-only equity.
     """
     try:
-        cash0, allocation, slots = float(starting_cash), float(max_allocation_pct), int(max_positions)
+        cash0, allocation = float(starting_cash), float(max_allocation_pct)
+        slots = int(max_positions)
+        if isinstance(max_positions, bool) or float(max_positions) != slots:
+            raise ValueError("Liczba pozycji musi być całkowita.")
         market_cap = float(max_market_exposure_pct)
         drawdown_stop = float(max_drawdown_stop_pct)
     except (TypeError, ValueError):
@@ -453,7 +475,9 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
     d["_entry_price"] = pd.to_numeric(d["entry_price"], errors="coerce")
     d["_exit_price"] = pd.to_numeric(d["exit_price"], errors="coerce")
     d = d.dropna(subset=["_entry", "_exit", "_return", "_entry_price", "_exit_price"])
-    d = d[(d["_exit"] >= d["_entry"]) & (d["_entry_price"] > 0) & (d["_exit_price"] > 0)]
+    d = d[(d["_exit"] >= d["_entry"]) & (d["_entry_price"] > 0) & (d["_exit_price"] > 0)
+          & np.isfinite(d["_return"]) & np.isfinite(d["_entry_price"]) & np.isfinite(d["_exit_price"])
+          & (d["_return"] >= -100)]
     d = d.sort_values(["_entry", "_exit"], kind="stable")
     prices = {}
     if isinstance(market_data, dict):
@@ -463,7 +487,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             q = frame[["Date", "Close"]].copy()
             q["Date"] = pd.to_datetime(q["Date"], errors="coerce", utc=True).dt.normalize()
             q["Close"] = pd.to_numeric(q["Close"], errors="coerce")
-            q = q.dropna().drop_duplicates("Date").sort_values("Date")
+            q = q.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
             prices[str(ticker)] = {row.Date: float(row.Close) for row in q.itertuples(index=False) if row.Close > 0}
     rows = [row for _, row in d.iterrows()]
     enforce_market_cap = "Rynek" in d.columns
@@ -480,7 +504,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
     for day in events:
         # Update last known closes before measuring daily equity.
         for ticker, series in prices.items():
-            if day in series:
+            if day in series and np.isfinite(series[day]) and series[day] > 0:
                 last_prices[ticker] = series[day]
         # Close positions at the day's close before admitting new entries.
         remaining = []
@@ -515,6 +539,10 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             if len(active) >= slots or cash <= 0:
                 rejected += 1
                 continue
+            candidate_ticker = str(trade.get("Ticker", "")).strip()
+            if candidate_ticker and any(p["ticker"] == candidate_ticker for p in active):
+                rejected += 1
+                continue
             row = trade.drop(labels=["_entry", "_exit", "_return", "_entry_price", "_exit_price"]).to_dict()
             market = str(row.get("Rynek", "Nieokreślony"))
             market_used = sum(p["capital"] for p in active if p["market"] == market)
@@ -523,7 +551,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             if capital <= 0:
                 rejected += 1
                 continue
-            ticker = str(row.get("Ticker", ""))
+            ticker = str(row.get("Ticker", "")).strip()
             active.append({"exit": trade["_exit"], "capital": capital, "market": market,
                            "return_pct": float(trade["_return"]), "entry_price": float(trade["_entry_price"]),
                            "ticker": ticker, "row": row})
@@ -618,7 +646,7 @@ def validate_market_data(data: pd.DataFrame) -> dict:
     if invalid_ohlc.any():
         issues.append(f"Niespójny zakres OHLC w {int(invalid_ohlc.sum())} wierszach.")
     if "Date" in d:
-        dates = pd.to_datetime(d["Date"], errors="coerce")
+        dates = pd.to_datetime(d["Date"], errors="coerce", utc=True).dt.normalize()
         if dates.isna().any():
             issues.append(f"Nieprawidłowe daty w {int(dates.isna().sum())} wierszach.")
         if dates.duplicated().any():
