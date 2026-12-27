@@ -25,7 +25,7 @@ def _read_pipe_file(text: str) -> pd.DataFrame:
              if line.strip() and not line.startswith("File Creation Time")]
     if len(lines) < 2:
         return pd.DataFrame()
-    return pd.read_csv(StringIO("\\n".join(lines)), sep="|", dtype=str)
+    return pd.read_csv(StringIO("\n".join(lines)), sep="|", dtype=str)
 
 
 def _truthy_flag(value: Any) -> bool:
