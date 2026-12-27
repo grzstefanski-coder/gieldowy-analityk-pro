@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured
+from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured, market_is_open
 
 
 class MarketHistoryQualityTests(unittest.TestCase):
