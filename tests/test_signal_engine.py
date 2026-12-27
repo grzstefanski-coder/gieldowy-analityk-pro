@@ -696,5 +696,38 @@ class MarketDataAndPortfolioEdgeCaseTests(unittest.TestCase):
         self.assertEqual(result["trade_count"], 0)
 
 
+class BacktestHorizonComparisonTests(unittest.TestCase):
+    def test_comparison_returns_each_horizon_and_summary(self):
+        from signal_engine import compare_backtest_horizons
+        dates = pd.date_range("2024-01-01", periods=180, freq="B")
+        close = np.linspace(20, 45, len(dates))
+        history = pd.DataFrame({"Date": dates, "Open": close * 0.999, "Close": close})
+        result = compare_backtest_horizons({"aaa": history, "BBB": history},
+                                           horizons=(5, 10, 20), round_trip_cost_pct=0.2)
+        self.assertEqual(list(result["summary"]["Horyzont (sesje)"]), [5, 10, 20])
+        self.assertEqual(set(result["trades"]), {5, 10, 20})
+        self.assertTrue((result["summary"]["Liczba tickerów"] <= 2).all())
+        for trades in result["trades"].values():
+            if not trades.empty:
+                self.assertTrue(trades["Ticker"].str.isupper().all())
+                self.assertTrue(np.isfinite(trades["net_return_pct"]).all())
+
+    def test_comparison_rejects_invalid_horizons_and_costs(self):
+        from signal_engine import compare_backtest_horizons
+        data = {"AAA": pd.DataFrame()}
+        self.assertIn("nieprawidłowe", compare_backtest_horizons(data, (5, 2.5))["reason"])
+        self.assertIn("nieprawidłowe", compare_backtest_horizons(data, (5,), np.inf)["reason"])
+        self.assertTrue(compare_backtest_horizons(data, ())["summary"].empty)
+
+    def test_comparison_deduplicates_horizons_and_handles_no_trades(self):
+        from signal_engine import compare_backtest_horizons
+        flat = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=90),
+                             "Open": [10.0] * 90, "Close": [10.0] * 90})
+        result = compare_backtest_horizons({" aaa ": flat}, horizons=(5, 5))
+        self.assertEqual(list(result["summary"]["Horyzont (sesje)"]), [5])
+        self.assertEqual(result["summary"].iloc[0]["Transakcje"], 0)
+        self.assertTrue(result["trades"][5].empty)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
