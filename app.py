@@ -166,13 +166,20 @@ def wilson_lower_bound(successes: int, total: int, z: float = 1.96) -> float | N
 
 
 def learning_profile(forecasts: list, ticker: str) -> dict:
-    """Prosta kalibracja statystyczna na zamkniętych prognozach, bez trenowania ML."""
+    """Konserwatywna korekta punktacji na podstawie zamkniętych prognoz."""
     done = [x for x in forecasts if x.get("ticker") == ticker and x.get("status") in ("Trafna", "Nietrafna")]
-    if len(done) < 3:
-        return {"count": len(done), "accuracy": None, "adjustment": 0}
-    accuracy = sum(x.get("status") == "Trafna" for x in done) / len(done)
-    adjustment = 1 if accuracy >= 0.65 else (-1 if accuracy <= 0.35 else 0)
-    return {"count": len(done), "accuracy": accuracy * 100, "adjustment": adjustment}
+    count = len(done)
+    if count < 3:
+        return {"count": count, "accuracy": None, "adjustment": 0}
+    successes = sum(x.get("status") == "Trafna" for x in done)
+    accuracy = successes / count
+    # Przy małej próbie pokazujemy wynik, ale nie pozwalamy mu zmieniać rankingu.
+    if count < 20:
+        return {"count": count, "accuracy": accuracy * 100, "adjustment": 0}
+    lower = wilson_lower_bound(successes, count)
+    upper = 100 - wilson_lower_bound(count - successes, count)
+    adjustment = 1 if lower > 50 else (-1 if upper < 50 else 0)
+    return {"count": count, "accuracy": accuracy * 100, "adjustment": adjustment}
 
 def get_storage_config():
     """Odczytuje konfigurację z Streamlit Secrets; klucze nigdy nie trafiają do repo."""
