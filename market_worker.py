@@ -166,37 +166,48 @@ def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
 
 
 def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> bool:
+    """Score only complete, valid forecasts after their exact forward horizon."""
+    if hist is None or hist.empty or not {"Date", "Close"}.issubset(hist.columns):
+        return False
+    dates = pd.to_datetime(hist["Date"], errors="coerce", utc=True)
+    closes = pd.to_numeric(hist["Close"], errors="coerce")
+    if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
+        return False
+    if closes.isna().any() or not np.isfinite(closes.to_numpy(dtype=float)).all() or (closes <= 0).any():
+        return False
+
     changed = False
-    if len(hist) < HORIZON + 1:
-        return changed
-    latest_date = pd.Timestamp(hist.iloc[-1]["Date"])
     for item in forecasts:
         if (item.get("source") != "ML Agent" or item.get("ticker") != symbol
                 or item.get("status", "Oczekuje") != "Oczekuje"):
             continue
         try:
             created = pd.Timestamp(item["created"])
-            if created.tzinfo is None:
-                created = created.tz_localize("UTC")
-            if (latest_date - created).days < 8:
-                continue
+            created = created.tz_localize("UTC") if created.tzinfo is None else created.tz_convert("UTC")
             entry = float(item["entry_price"])
-            created_day = created.date()
-            later = hist[pd.to_datetime(hist["Date"], utc=True).dt.date > created_day]
-            if len(later) < HORIZON:
+            probability = float(item["probability_up"])
+            horizon_raw = item.get("horizon", HORIZON)
+            horizon = int(horizon_raw)
+            if (isinstance(horizon_raw, bool) or float(horizon_raw) != horizon or horizon < 1
+                    or not np.isfinite(entry) or entry <= 0
+                    or not np.isfinite(probability) or not 0 <= probability <= 1):
                 continue
-            exit_price = float(later.iloc[HORIZON - 1]["Close"])
-            if entry <= 0 or exit_price <= 0:
+            later = hist.loc[dates.dt.date > created.date()].copy()
+            if len(later) < horizon:
+                continue
+            exit_price = float(pd.to_numeric(later.iloc[horizon - 1]["Close"], errors="coerce"))
+            if not np.isfinite(exit_price) or exit_price <= 0:
                 continue
             pct = (exit_price / entry - 1) * 100
+            target = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
+            predicted = 1 if probability >= 0.5 else 0
             item["result_pct"] = round(pct, 3)
             item["exit_price"] = exit_price
-            item["ml_target"] = 1 if pct > TARGET_RETURN_THRESHOLD * 100 else 0
-            predicted = 1 if float(item.get("probability_up", 0.5)) >= 0.5 else 0
-            item["status"] = "Trafna" if item["ml_target"] == predicted else "Nietrafna"
+            item["ml_target"] = target
+            item["status"] = "Trafna" if target == predicted else "Nietrafna"
             item["evaluated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             changed = True
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             continue
     return changed
 
