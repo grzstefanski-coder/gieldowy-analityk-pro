@@ -545,6 +545,16 @@ def apply_trend_buy_filter(signal: str, trend: dict) -> str:
 
 
 
+
+def apply_market_regime_buy_filter(signal: str, benchmark_trend: dict) -> str:
+    """Block fresh buys only when the broad-market benchmark is in a confirmed bear trend."""
+    if signal != "KUP":
+        return signal
+    if isinstance(benchmark_trend, dict) and benchmark_trend.get("trend_state") == "TREND SPADKOWY":
+        return "OMIŃ / REŻIM RYNKU"
+    return signal
+
+
 def apply_volatility_buy_filter(signal: str, trend: dict,
                                 max_atr_pct: float = 7.5) -> str:
     """Block fresh buys when daily ATR is too large relative to price or unavailable."""
