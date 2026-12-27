@@ -213,3 +213,50 @@ class MarketWorkerHardeningTests(unittest.TestCase):
         from market_worker import has_forecast_for_session
         self.assertFalse(has_forecast_for_session([self._forecast()],"AAPL","2026-01-02",True))
 
+
+
+class NextSessionOpenForecastTests(unittest.TestCase):
+    def test_enters_next_open_and_exits_after_horizon_sessions(self):
+        dates = pd.bdate_range("2026-01-05", periods=12, tz="UTC")
+        history = pd.DataFrame({
+            "Date": dates,
+            "Open": [100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0, 108.0, 109.0, 110.0, 111.0],
+            "Close": [100.5, 101.5, 102.5, 103.5, 104.5, 105.5, 106.5, 107.5, 108.5, 109.5, 110.5, 111.5],
+        })
+        forecast = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            "created": "2026-01-05T18:00:00Z", "signal_date": dates[0].isoformat(),
+            "entry_mode": "next_session_open", "entry_reference_price": 100.5,
+            "entry_price": None, "probability_up": 0.8, "horizon": 5,
+        }
+        self.assertTrue(evaluate_matured([forecast], "AAPL", history))
+        self.assertEqual(forecast["entry_price"], 101.0)
+        self.assertEqual(forecast["entry_date"], dates[1].isoformat())
+        self.assertEqual(forecast["exit_date"], dates[5].isoformat())
+        self.assertEqual(forecast["exit_price"], 105.5)
+        self.assertAlmostEqual(forecast["result_pct"], (105.5 / 101.0 - 1) * 100, places=3)
+
+    def test_waits_until_full_horizon_from_entry_session(self):
+        dates = pd.bdate_range("2026-01-05", periods=5, tz="UTC")
+        history = pd.DataFrame({"Date": dates, "Open": [100.0] * 5, "Close": [101.0] * 5})
+        forecast = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            "created": "2026-01-05T18:00:00Z", "signal_date": dates[0].isoformat(),
+            "entry_mode": "next_session_open", "entry_price": None,
+            "probability_up": 0.8, "horizon": 5,
+        }
+        self.assertFalse(evaluate_matured([forecast], "AAPL", history))
+        self.assertEqual(forecast["status"], "Oczekuje")
+
+    def test_rejects_missing_next_open_without_scoring(self):
+        dates = pd.bdate_range("2026-01-05", periods=6, tz="UTC")
+        history = pd.DataFrame({"Date": dates, "Open": [100.0] * 6, "Close": [101.0] * 6})
+        history.loc[1, "Open"] = float("nan")
+        forecast = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            "created": "2026-01-05T18:00:00Z", "signal_date": dates[0].isoformat(),
+            "entry_mode": "next_session_open", "entry_price": None,
+            "probability_up": 0.8, "horizon": 5,
+        }
+        self.assertFalse(evaluate_matured([forecast], "AAPL", history))
+        self.assertEqual(forecast["status"], "Oczekuje")
