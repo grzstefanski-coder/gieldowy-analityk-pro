@@ -138,3 +138,6 @@ Kontrola odporności backtestu raportuje liczbę transakcji i tickerów, udział
 
 
 Warstwa bezpieczeństwa symulacji została rozszerzona: odrzuca ułamkowe horyzonty i limity pozycji, niefinitywne lub niedodatnie ceny, błędne chronologie, nieprawidłowe koszty, zwroty poniżej -100% oraz nakładające się pozycje tego samego tickera. Wskaźniki nie wykorzystują ujemnego wolumenu ani nieprawidłowego zakresu High/Low. Daty benchmarków są normalizowane do dni UTC, a duplikaty i nieprawidłowe ceny są odfiltrowywane. To zabezpieczenia jakości symulacji, nie potwierdzenie skuteczności strategii.
+
+
+Dodatkowe kontrole danych i portfela: cechy ATR/volume maskują niefinitywne wartości i błędne zakresy High/Low; symulacja normalizuje tickery (wielkość liter i spacje), odrzuca puste tickery oraz nie przyjmuje nieskończonych kursów do wyceny. Kalkulator wielkości pozycji ogranicza parametr ryzyka pojedynczej transakcji do maksymalnie 5% kapitału. Benchmarki i klasyfikacja reżimu odrzucają niefinitywne ceny, a nieprawidłowe parametry okien reżimu skutkują brakiem klasyfikacji. Zabezpieczenia nie są dowodem skuteczności strategii.

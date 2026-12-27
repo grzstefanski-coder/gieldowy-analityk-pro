@@ -47,8 +47,10 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     rsi = rsi.mask((gain == 0) & (loss == 0), 50)
     returns = close.pct_change()
     if {"High", "Low"}.issubset(d.columns):
-        high = pd.to_numeric(d["High"], errors="coerce")
-        low = pd.to_numeric(d["Low"], errors="coerce")
+        high = pd.to_numeric(d["High"], errors="coerce").where(lambda v: np.isfinite(v) & (v > 0))
+        low = pd.to_numeric(d["Low"], errors="coerce").where(lambda v: np.isfinite(v) & (v > 0))
+        invalid_range = high < low
+        high, low = high.mask(invalid_range), low.mask(invalid_range)
         prev = close.shift(1)
         tr = pd.concat([(high-low), (high-prev).abs(), (low-prev).abs()], axis=1).max(axis=1)
         tr = tr.mask((high <= 0) | (low <= 0) | (high < low))
@@ -56,7 +58,7 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     else:
         atr = close * np.nan
     if "Volume" in d.columns:
-        volume = pd.to_numeric(d["Volume"], errors="coerce").where(lambda values: values >= 0)
+        volume = pd.to_numeric(d["Volume"], errors="coerce").where(lambda values: np.isfinite(values) & (values >= 0))
         volume_ratio = volume / volume.rolling(20).mean().replace(0, np.nan)
     else:
         volume_ratio = close * np.nan
@@ -407,7 +409,7 @@ def calculate_position_size(entry_price: float, atr: float, equity: float,
     if any(isinstance(v, bool) for v in values) or not all(np.isfinite(v) for v in (entry, volatility, capital, risk, multiple, allocation)):
         return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
                 "position_value": 0.0, "risk_amount": 0.0, "reason": "Dane muszą być skończonymi liczbami."}
-    if (entry <= 0 or volatility <= 0 or capital <= 0 or not 0 < risk <= 100
+    if (entry <= 0 or volatility <= 0 or capital <= 0 or not 0 < risk <= 5
             or multiple <= 0 or not 0 < allocation <= 100):
         return {"quantity": 0.0, "stop_price": None, "risk_budget": 0.0,
                 "position_value": 0.0, "risk_amount": 0.0, "reason": "Parametry muszą być dodatnie, a limit alokacji <=100%."}
@@ -479,6 +481,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
           & np.isfinite(d["_return"]) & np.isfinite(d["_entry_price"]) & np.isfinite(d["_exit_price"])
           & (d["_return"] >= -100)]
     d = d.sort_values(["_entry", "_exit"], kind="stable")
+    if "Ticker" in d.columns:
+        d["Ticker"] = d["Ticker"].astype(str).str.strip().str.upper()
     prices = {}
     if isinstance(market_data, dict):
         for ticker, frame in market_data.items():
@@ -488,7 +492,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             q["Date"] = pd.to_datetime(q["Date"], errors="coerce", utc=True).dt.normalize()
             q["Close"] = pd.to_numeric(q["Close"], errors="coerce")
             q = q.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
-            prices[str(ticker)] = {row.Date: float(row.Close) for row in q.itertuples(index=False) if row.Close > 0}
+            prices[str(ticker).strip().upper()] = {row.Date: float(row.Close) for row in q.itertuples(index=False) if np.isfinite(row.Close) and row.Close > 0}
     rows = [row for _, row in d.iterrows()]
     enforce_market_cap = "Rynek" in d.columns
     effective_market_cap = market_cap if enforce_market_cap else 100.0
@@ -505,7 +509,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
         # Update last known closes before measuring daily equity.
         for ticker, series in prices.items():
             if day in series and np.isfinite(series[day]) and series[day] > 0:
-                last_prices[ticker] = series[day]
+                last_prices[ticker.strip().upper()] = series[day]
         # Close positions at the day's close before admitting new entries.
         remaining = []
         for pos in active:
@@ -539,8 +543,11 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             if len(active) >= slots or cash <= 0:
                 rejected += 1
                 continue
-            candidate_ticker = str(trade.get("Ticker", "")).strip()
-            if candidate_ticker and any(p["ticker"] == candidate_ticker for p in active):
+            candidate_ticker = str(trade.get("Ticker", "")).strip().upper()
+            if "Ticker" in d.columns and not candidate_ticker:
+                rejected += 1
+                continue
+            if candidate_ticker and any(p["ticker"].upper() == candidate_ticker for p in active):
                 rejected += 1
                 continue
             row = trade.drop(labels=["_entry", "_exit", "_return", "_entry_price", "_exit_price"]).to_dict()
@@ -551,7 +558,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             if capital <= 0:
                 rejected += 1
                 continue
-            ticker = str(row.get("Ticker", "")).strip()
+            ticker = str(row.get("Ticker", "")).strip().upper()
             active.append({"exit": trade["_exit"], "capital": capital, "market": market,
                            "return_pct": float(trade["_return"]), "entry_price": float(trade["_entry_price"]),
                            "ticker": ticker, "row": row})
@@ -671,7 +678,7 @@ def benchmark_buy_hold_return(data: pd.DataFrame, start_date, end_date) -> dict:
     d["Date"] = pd.to_datetime(d["Date"], errors="coerce", utc=True).dt.normalize()
     d["Close"] = pd.to_numeric(d["Close"], errors="coerce")
     d = d.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
-    d = d[(d["Close"] > 0)]
+    d = d[np.isfinite(d["Close"]) & (d["Close"] > 0)]
     start = pd.to_datetime(start_date, errors="coerce", utc=True)
     end = pd.to_datetime(end_date, errors="coerce", utc=True)
     if pd.isna(start) or pd.isna(end) or end <= start or d.empty:
@@ -702,6 +709,8 @@ def label_trades_by_market_regime(trades: pd.DataFrame, benchmark_data: pd.DataF
         return pd.DataFrame() if trades is None else trades.copy()
     if (benchmark_data is None or benchmark_data.empty
             or not {"Date", "Close"}.issubset(benchmark_data.columns)
+            or isinstance(sma_days, bool) or isinstance(momentum_days, bool)
+            or not isinstance(sma_days, (int, np.integer)) or not isinstance(momentum_days, (int, np.integer))
             or sma_days < 2 or momentum_days < 1):
         out = trades.copy()
         out["Reżim rynku"] = "Brak klasyfikacji"
@@ -710,13 +719,13 @@ def label_trades_by_market_regime(trades: pd.DataFrame, benchmark_data: pd.DataF
         threshold = float(momentum_threshold_pct)
     except (TypeError, ValueError):
         threshold = 5.0
-    if not np.isfinite(threshold) or threshold < 0:
+    if not np.isfinite(threshold) or threshold < 0 or threshold > 100:
         threshold = 5.0
     prices = benchmark_data[["Date", "Close"]].copy()
     prices["Date"] = pd.to_datetime(prices["Date"], errors="coerce", utc=True).dt.normalize()
     prices["Close"] = pd.to_numeric(prices["Close"], errors="coerce")
-    prices = prices.dropna().drop_duplicates("Date").sort_values("Date")
-    prices = prices[prices["Close"] > 0].copy()
+    prices = prices.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
+    prices = prices[np.isfinite(prices["Close"]) & (prices["Close"] > 0)].copy()
     prices["SMA"] = prices["Close"].rolling(sma_days, min_periods=sma_days).mean()
     prices["Momentum"] = (prices["Close"] / prices["Close"].shift(momentum_days) - 1) * 100
     prices["Reżim rynku"] = "Boczny"
@@ -758,8 +767,8 @@ def simulate_buy_hold_benchmark(data: pd.DataFrame, start_date, end_date,
     d = data[["Date", "Close"]].copy()
     d["Date"] = pd.to_datetime(d["Date"], errors="coerce", utc=True).dt.normalize()
     d["Close"] = pd.to_numeric(d["Close"], errors="coerce")
-    d = d.dropna().drop_duplicates("Date").sort_values("Date")
-    d = d[d["Close"] > 0]
+    d = d.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
+    d = d[np.isfinite(d["Close"]) & (d["Close"] > 0)]
     start = pd.to_datetime(start_date, errors="coerce", utc=True)
     end = pd.to_datetime(end_date, errors="coerce", utc=True)
     if pd.isna(start) or pd.isna(end) or end < start:
@@ -808,7 +817,10 @@ def assess_backtest_robustness(trades: pd.DataFrame, min_trades: int = 30,
     d = d.dropna(subset=["Ticker", "net_return_pct"])
     if d.empty or (d["net_return_pct"] < -100).any() or not np.isfinite(d["net_return_pct"]).all():
         return {**empty, "warnings": ["Brak poprawnych zwrotów transakcji."]}
-    d["Ticker"] = d["Ticker"].astype(str)
+    d["Ticker"] = d["Ticker"].astype(str).str.strip().str.upper()
+    d = d[d["Ticker"] != ""]
+    if d.empty:
+        return {**empty, "warnings": ["Brak poprawnych tickerów do oceny."]}
     by_ticker = d.groupby("Ticker").agg(
         Transakcje=("net_return_pct", "size"),
         Sredni_zwrot=("net_return_pct", "mean"),

@@ -616,5 +616,83 @@ class DefensiveInputRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(result["return_pct"], 1.0)
 
 
+class MarketDataAndPortfolioEdgeCaseTests(unittest.TestCase):
+    def test_features_mask_nonfinite_volume_and_invalid_high_low(self):
+        from signal_engine import build_features
+        data = pd.DataFrame({"Close": [10.0] * 60, "High": [11.0] * 60,
+                             "Low": [9.0] * 60, "Volume": [100.0] * 60})
+        data.loc[59, "Volume"] = np.inf
+        data.loc[59, "High"] = 8.0
+        result = build_features(data)
+        self.assertTrue(pd.isna(result.iloc[-1]["volume_ratio"]))
+        self.assertTrue(pd.isna(result.iloc[-1]["atr14_pct"]))
+
+    def test_position_sizing_caps_risk_percent_at_five(self):
+        from signal_engine import calculate_position_size
+        result = calculate_position_size(100, 2, 2000, risk_pct=5.1)
+        self.assertEqual(result["quantity"], 0)
+
+    def test_portfolio_ticker_comparison_is_case_insensitive(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame({"Ticker": ["aaa", "AAA"],
+                               "entry_date": ["2025-01-01", "2025-01-02"],
+                               "exit_date": ["2025-01-05", "2025-01-06"],
+                               "entry_price": [10.0, 10.0], "exit_price": [11.0, 11.0],
+                               "net_return_pct": [10.0, 10.0]})
+        result = simulate_portfolio_backtest(trades, starting_cash=2000, max_allocation_pct=50)
+        self.assertEqual(result["executed"], 1)
+        self.assertEqual(result["rejected"], 1)
+
+    def test_portfolio_rejects_blank_ticker_when_ticker_column_exists(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame({"Ticker": ["   "], "entry_date": ["2025-01-01"],
+                               "exit_date": ["2025-01-03"], "entry_price": [10.0],
+                               "exit_price": [11.0], "net_return_pct": [10.0]})
+        result = simulate_portfolio_backtest(trades)
+        self.assertEqual(result["executed"], 0)
+        self.assertEqual(result["rejected"], 1)
+
+    def test_portfolio_market_data_ignores_infinite_closes(self):
+        from signal_engine import simulate_portfolio_backtest
+        trades = pd.DataFrame({"Ticker": ["AAA"], "entry_date": ["2025-01-01"],
+                               "exit_date": ["2025-01-04"], "entry_price": [10.0],
+                               "exit_price": [11.0], "net_return_pct": [10.0]})
+        market = {"aaa": pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=4),
+                                       "Close": [10.0, np.inf, 10.5, 11.0]})}
+        result = simulate_portfolio_backtest(trades, market_data=market)
+        self.assertTrue(np.isfinite(result["ending_equity"]))
+        self.assertTrue(result["mark_to_market"])
+
+    def test_benchmark_buy_hold_ignores_infinite_prices(self):
+        from signal_engine import benchmark_buy_hold_return
+        data = pd.DataFrame({"Date": pd.date_range("2025-01-01", periods=3),
+                             "Close": [100.0, np.inf, 110.0]})
+        result = benchmark_buy_hold_return(data, "2025-01-01", "2025-01-03")
+        self.assertAlmostEqual(result["return_pct"], 10.0)
+
+    def test_market_regime_masks_infinite_benchmark_prices(self):
+        from signal_engine import label_trades_by_market_regime
+        dates = pd.date_range("2024-01-01", periods=280)
+        benchmark = pd.DataFrame({"Date": dates, "Close": np.linspace(50, 100, 280)})
+        benchmark.loc[270, "Close"] = np.inf
+        trades = pd.DataFrame({"signal_date": [dates[270]]})
+        result = label_trades_by_market_regime(trades, benchmark)
+        self.assertEqual(result.iloc[0]["Reżim rynku"], "Brak klasyfikacji")
+
+    def test_market_regime_rejects_noninteger_lookback(self):
+        from signal_engine import label_trades_by_market_regime
+        benchmark = pd.DataFrame({"Date": pd.date_range("2024-01-01", periods=250),
+                                  "Close": np.linspace(50, 100, 250)})
+        trades = pd.DataFrame({"signal_date": ["2024-09-01"]})
+        result = label_trades_by_market_regime(trades, benchmark, sma_days=200.5)
+        self.assertEqual(result.iloc[0]["Reżim rynku"], "Brak klasyfikacji")
+
+    def test_robustness_ignores_blank_tickers(self):
+        from signal_engine import assess_backtest_robustness
+        trades = pd.DataFrame({"Ticker": ["  "], "net_return_pct": [2.0]})
+        result = assess_backtest_robustness(trades)
+        self.assertEqual(result["trade_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
