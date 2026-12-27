@@ -1356,6 +1356,8 @@ class OOSProbabilityBacktestTests(unittest.TestCase):
         self.assertTrue(backtest_oos_probabilities(history, predictions).empty)
         self.assertTrue(backtest_oos_probabilities(history, predictions, entry_threshold=0.5).empty)
         self.assertTrue(backtest_oos_probabilities(history, predictions, horizon=True).empty)
+        self.assertTrue(backtest_oos_probabilities(history, [], entry_threshold=True).empty)
+        self.assertTrue(backtest_oos_probabilities(history, [], round_trip_cost_pct=False).empty)
 
     def test_oos_backtest_prevents_overlapping_positions(self):
         from signal_engine import backtest_oos_probabilities
