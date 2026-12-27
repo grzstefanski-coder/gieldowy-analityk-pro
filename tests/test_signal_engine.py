@@ -755,5 +755,43 @@ class ExpandedRobustnessDiagnosticsTests(unittest.TestCase):
 
 
 
+
+class BreakoutDetectionTests(unittest.TestCase):
+    def make_history(self, last_close=105.0, last_high=106.0, last_volume=2000):
+        rows = 60
+        close = np.full(rows, 95.0)
+        high = np.full(rows, 100.0)
+        low = np.full(rows, 90.0)
+        volume = np.full(rows, 1000.0)
+        close[-1], high[-1], volume[-1] = last_close, last_high, last_volume
+        return pd.DataFrame({"High": high, "Low": low, "Close": close, "Volume": volume})
+
+    def test_confirms_breakout_only_above_prior_resistance_with_volume(self):
+        from signal_engine import detect_breakout_setup
+        result = detect_breakout_setup(self.make_history())
+        self.assertEqual(result["breakout_status"], "WYBICIE POTWIERDZONE")
+        self.assertEqual(result["resistance"], 100.0)
+        self.assertGreaterEqual(result["volume_ratio"], 1.5)
+        self.assertGreater(result["target_reference"], result["entry_reference"])
+        self.assertLess(result["stop_reference"], result["entry_reference"])
+
+    def test_flags_pre_breakout_watch_but_not_confirmed(self):
+        from signal_engine import detect_breakout_setup
+        result = detect_breakout_setup(self.make_history(last_close=99.0, last_high=100.0, last_volume=1400))
+        self.assertEqual(result["breakout_status"], "PRZED WYBICIEM – OBSERWUJ")
+        self.assertGreater(result["entry_reference"], 99.0)
+
+    def test_does_not_confirm_breakout_without_volume_confirmation(self):
+        from signal_engine import detect_breakout_setup
+        result = detect_breakout_setup(self.make_history(last_volume=1100))
+        self.assertEqual(result["breakout_status"], "BRAK SETUPU")
+
+    def test_rejects_missing_or_invalid_ohlcv(self):
+        from signal_engine import detect_breakout_setup
+        self.assertEqual(detect_breakout_setup(pd.DataFrame())["breakout_status"], "BRAK DANYCH")
+        data = self.make_history()
+        data.loc[10, "High"] = np.nan
+        self.assertEqual(detect_breakout_setup(data)["breakout_status"], "BRAK DANYCH")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
