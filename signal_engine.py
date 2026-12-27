@@ -1429,6 +1429,77 @@ def summarize_forecast_performance(forecasts, min_samples: int = 10) -> pd.DataF
     out["Próba"] = np.where(out["Ocenione"] >= minimum, "Wstępnie użyteczna", "Za mała")
     return out[columns].sort_values(["Ocenione", "Rynek"], ascending=[False, True]).reset_index(drop=True)
 
+
+def assess_strategy_deterioration(forecasts, min_recent: int = 10,
+                                  min_prior: int = 20,
+                                  brier_worsening: float = 0.05,
+                                  accuracy_drop_pp: float = 10.0) -> pd.DataFrame:
+    """Compare recent matured ML outcomes with the preceding window per market.
+
+    This is an early-warning diagnostic only; it never changes or blocks signals.
+    """
+    columns = ["Rynek", "Starsze n", "Nowsze n", "Trafność starsze (%)",
+               "Trafność nowsze (%)", "Brier starsze", "Brier nowsze",
+               "Zmiana Brier", "Alarm pogorszenia"]
+    try:
+        recent_n, prior_n = int(min_recent), int(min_prior)
+        brier_limit, accuracy_limit = float(brier_worsening), float(accuracy_drop_pp)
+        if (isinstance(min_recent, bool) or isinstance(min_prior, bool)
+                or float(min_recent) != recent_n or float(min_prior) != prior_n
+                or recent_n < 2 or prior_n < 2
+                or not np.isfinite(brier_limit) or brier_limit <= 0
+                or not np.isfinite(accuracy_limit) or accuracy_limit <= 0):
+            return pd.DataFrame(columns=columns)
+    except (TypeError, ValueError, OverflowError):
+        return pd.DataFrame(columns=columns)
+
+    grouped = {}
+    for index, item in enumerate(forecasts if isinstance(forecasts, list) else []):
+        if not isinstance(item, dict) or item.get("source") != "ML Agent":
+            continue
+        if item.get("status") not in ("Trafna", "Nietrafna"):
+            continue
+        try:
+            probability = float(item.get("probability_up"))
+            target = int(item.get("ml_target"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not np.isfinite(probability) or not 0 <= probability <= 1 or target not in (0, 1):
+            continue
+        market = str(item.get("market") or "Nieznany").strip() or "Nieznany"
+        stamp = item.get("created_at", item.get("created", item.get("date", item.get("signal_date"))))
+        parsed = pd.to_datetime(stamp, errors="coerce", utc=True)
+        order = parsed.value if not pd.isna(parsed) else index
+        grouped.setdefault(market, []).append(
+            (order, index, int(item.get("status") == "Trafna"), (probability-target)**2)
+        )
+
+    rows = []
+    for market, observations in grouped.items():
+        observations.sort(key=lambda row: (row[0], row[1]))
+        if len(observations) < recent_n + prior_n:
+            rows.append({"Rynek": market, "Starsze n": max(0, len(observations)-recent_n),
+                         "Nowsze n": min(len(observations), recent_n),
+                         "Trafność starsze (%)": np.nan, "Trafność nowsze (%)": np.nan,
+                         "Brier starsze": np.nan, "Brier nowsze": np.nan,
+                         "Zmiana Brier": np.nan, "Alarm pogorszenia": "ZA MAŁO DANYCH"})
+            continue
+        prior = observations[-(recent_n+prior_n):-recent_n]
+        recent = observations[-recent_n:]
+        prior_accuracy = float(np.mean([x[2] for x in prior]) * 100)
+        recent_accuracy = float(np.mean([x[2] for x in recent]) * 100)
+        prior_brier = float(np.mean([x[3] for x in prior]))
+        recent_brier = float(np.mean([x[3] for x in recent]))
+        delta = recent_brier - prior_brier
+        alarm = ("ALARM" if delta >= brier_limit
+                 and prior_accuracy - recent_accuracy >= accuracy_limit else "BRAK ALARMU")
+        rows.append({"Rynek": market, "Starsze n": len(prior), "Nowsze n": len(recent),
+                     "Trafność starsze (%)": prior_accuracy,
+                     "Trafność nowsze (%)": recent_accuracy,
+                     "Brier starsze": prior_brier, "Brier nowsze": recent_brier,
+                     "Zmiana Brier": delta, "Alarm pogorszenia": alarm})
+    return pd.DataFrame(rows, columns=columns).sort_values("Rynek").reset_index(drop=True)
+
 def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
     """Compound each ticker's sequential net trades, then equal-weight ticker returns."""
     empty = {"return_pct": None, "tickers": 0, "reason": "Brak transakcji strategii."}
