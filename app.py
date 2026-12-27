@@ -395,7 +395,7 @@ with tab_analysis:
 
 with tab_portfolio:
     st.subheader("💼 Portfel testowy")
-    st.info("Kapitał początkowy: 2 200,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
+    st.info("Kapitał początkowy: 2 000,00 PLN. To wyłącznie symulacja – nie łączy się z rachunkiem maklerskim i nie składa zleceń.")
     if not REMOTE_STORAGE:
         st.warning("Bez podłączonego Supabase pliki na Streamlit Cloud mogą zniknąć po restarcie. Pobieraj kopie JSON.")
     st.download_button("Pobierz kopię zapasową portfela", data=json.dumps(portfolio, ensure_ascii=False, indent=2), file_name="portfel_testowy_backup.json", mime="application/json")
