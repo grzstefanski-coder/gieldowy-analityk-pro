@@ -1097,3 +1097,40 @@ class StrategyDeteriorationTests(unittest.TestCase):
         result=assess_strategy_deterioration(rows)
         self.assertEqual(len(result),1)
         self.assertEqual(result.iloc[0]["Alarm pogorszenia"],"BRAK ALARMU")
+
+
+class BacktestIntegrityTests(unittest.TestCase):
+    def _history(self, rows=360):
+        rng = np.random.default_rng(91)
+        close = 100 * np.cumprod(1 + rng.normal(0.001, 0.012, rows))
+        return pd.DataFrame({
+            "Date": pd.bdate_range("2025-01-01", periods=rows),
+            "Open": np.r_[close[0], close[:-1]],
+            "Close": close,
+            "High": close * 1.015,
+            "Low": close * 0.985,
+        })
+
+    def test_backtest_rejects_duplicate_and_unordered_dates(self):
+        from signal_engine import backtest_long_signals
+        data = self._history()
+        data.loc[20, "Date"] = data.loc[19, "Date"]
+        self.assertTrue(backtest_long_signals(data).empty)
+        data = self._history()
+        data.loc[20, "Date"] = data.loc[19, "Date"] - pd.Timedelta(days=1)
+        self.assertTrue(backtest_long_signals(data).empty)
+
+    def test_future_price_changes_do_not_rewrite_completed_past_trades(self):
+        from signal_engine import backtest_long_signals
+        original = self._history()
+        changed = original.copy()
+        cutoff = 280
+        changed.loc[cutoff + 1:, ["Open", "High", "Low", "Close"]] *= 3.0
+        baseline_trades = backtest_long_signals(original, horizon=10)
+        changed_trades = backtest_long_signals(changed, horizon=10)
+        baseline_past = baseline_trades[pd.to_datetime(baseline_trades["exit_date"]) <= original.loc[cutoff, "Date"]]
+        changed_past = changed_trades[pd.to_datetime(changed_trades["exit_date"]) <= original.loc[cutoff, "Date"]]
+        pd.testing.assert_frame_equal(
+            baseline_past.reset_index(drop=True),
+            changed_past.reset_index(drop=True),
+        )
