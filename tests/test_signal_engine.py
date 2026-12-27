@@ -442,7 +442,9 @@ class SignalEngineTests(unittest.TestCase):
 
         trades = pd.DataFrame({"signal_date": ["2026-01-01"], "net_return_pct": [1.0]})
         result = label_trades_by_market_regime(trades, pd.DataFrame())
-        self.assertEqual(result.iloc[0]["Reżim rynku"], "Brak klasyfikacji")
+        # The invalid current close is excluded; point-in-time as-of mapping uses the
+        # last earlier valid benchmark observation rather than the infinite value.
+        self.assertEqual(result.iloc[0]["Reżim rynku"], "Hossa")
 
     def test_fixed_allocation_buy_hold_benchmark_uses_same_capital_and_cost(self):
         from signal_engine import simulate_buy_hold_benchmark
@@ -670,7 +672,7 @@ class MarketDataAndPortfolioEdgeCaseTests(unittest.TestCase):
         result = benchmark_buy_hold_return(data, "2025-01-01", "2025-01-03")
         self.assertAlmostEqual(result["return_pct"], 10.0)
 
-    def test_market_regime_masks_infinite_benchmark_prices(self):
+    def test_market_regime_falls_back_to_last_finite_benchmark_price(self):
         from signal_engine import label_trades_by_market_regime
         dates = pd.date_range("2024-01-01", periods=280)
         benchmark = pd.DataFrame({"Date": dates, "Close": np.linspace(50, 100, 280)})
