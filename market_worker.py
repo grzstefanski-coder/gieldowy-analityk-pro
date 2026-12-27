@@ -241,11 +241,9 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
                         and (entry is None or not np.isfinite(entry) or entry <= 0))
                     or not np.isfinite(probability) or not 0 <= probability <= 1):
                 continue
-            if created.normalize() > dates.iloc[-1].normalize():
-                continue
             if entry_mode == "next_session_open":
                 signal_date = pd.to_datetime(item.get("signal_date"), errors="coerce", utc=True)
-                if pd.isna(signal_date):
+                if pd.isna(signal_date) or signal_date.normalize() > dates.iloc[-1].normalize():
                     continue
                 later = hist.loc[dates.dt.normalize() > signal_date.normalize()].copy()
                 if len(later) < horizon or not {"Open", "Close"}.issubset(later.columns):
@@ -264,6 +262,8 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
                 pct = (exit_price / actual_entry - 1) * 100
             else:
                 # Preserve the scoring convention of already-recorded legacy forecasts.
+                if created.normalize() > dates.iloc[-1].normalize():
+                    continue
                 later = hist.loc[dates.dt.date > created.date()].copy()
                 if len(later) < horizon:
                     continue
