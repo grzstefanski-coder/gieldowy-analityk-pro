@@ -260,3 +260,61 @@ class NextSessionOpenForecastTests(unittest.TestCase):
         }
         self.assertFalse(evaluate_matured([forecast], "AAPL", history))
         self.assertEqual(forecast["status"], "Oczekuje")
+
+
+class ForecastEvaluationInputHardeningTests(unittest.TestCase):
+    def _forecast(self, **overrides):
+        dates = pd.bdate_range("2026-02-02", periods=7, tz="UTC")
+        item = {
+            "source": "ML Agent", "ticker": "AAPL", "status": "Oczekuje",
+            "created": "2026-02-02T18:00:00Z", "signal_date": dates[0].isoformat(),
+            "entry_mode": "next_session_open", "entry_price": None,
+            "probability_up": 0.8, "horizon": 5,
+        }
+        item.update(overrides)
+        history = pd.DataFrame({
+            "Date": dates, "Open": [100.0] * len(dates), "Close": [101.0] * len(dates)
+        })
+        return item, history
+
+    def test_rejects_boolean_probability(self):
+        item, history = self._forecast(probability_up=True)
+        self.assertFalse(evaluate_matured([item], "AAPL", history))
+        self.assertEqual(item["status"], "Oczekuje")
+
+    def test_rejects_unknown_entry_mode(self):
+        item, history = self._forecast(entry_mode="future_close")
+        self.assertFalse(evaluate_matured([item], "AAPL", history))
+        self.assertEqual(item["status"], "Oczekuje")
+
+    def test_rejects_invalid_signal_date(self):
+        item, history = self._forecast(signal_date="not-a-date")
+        self.assertFalse(evaluate_matured([item], "AAPL", history))
+        self.assertEqual(item["status"], "Oczekuje")
+
+    def test_rejects_future_signal_date(self):
+        item, history = self._forecast(signal_date="2027-01-01T00:00:00Z")
+        self.assertFalse(evaluate_matured([item], "AAPL", history))
+        self.assertEqual(item["status"], "Oczekuje")
+
+    def test_rejects_non_dataframe_and_duplicate_columns(self):
+        item, history = self._forecast()
+        self.assertFalse(evaluate_matured([item], "AAPL", None))
+        duplicate = pd.concat([history, history[["Close"]]], axis=1)
+        self.assertFalse(evaluate_matured([item], "AAPL", duplicate))
+        self.assertEqual(item["status"], "Oczekuje")
+
+    def test_rejects_non_list_forecasts_and_ignores_other_tickers(self):
+        item, history = self._forecast()
+        self.assertFalse(evaluate_matured({}, "AAPL", history))
+        self.assertFalse(evaluate_matured([item], "MSFT", history))
+        self.assertEqual(item["status"], "Oczekuje")
+
+    def test_does_not_rescore_completed_forecast(self):
+        item, history = self._forecast(status="Trafna")
+        self.assertFalse(evaluate_matured([item], "AAPL", history))
+
+    def test_ticker_matching_is_case_and_whitespace_insensitive(self):
+        item, history = self._forecast(ticker=" aapl ")
+        self.assertTrue(evaluate_matured([item], "AAPL", history))
+        self.assertEqual(item["status"], "Trafna")
