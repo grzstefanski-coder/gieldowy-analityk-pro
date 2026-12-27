@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum
 
 HORIZON = 10
 UNIVERSE = {
@@ -171,6 +171,8 @@ def run() -> int:
                 result = train_and_signal(hist, horizon=HORIZON)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
+                trend = analyze_trend_momentum(hist)
+                breakout.update(trend)
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
                     print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
@@ -193,6 +195,16 @@ def run() -> int:
                     result.get("validation_balanced_accuracy"),
                 )
                 breakout.update(breakout_rank)
+                trend_factor = 1.0 if trend.get('trend_state') == 'TREND WZROSTOWY' else 0.75 if trend.get('trend_state') == 'TREND SPADKOWY' else 0.90
+                if trend.get('overextended'):
+                    trend_factor *= 0.70
+                breakout['breakout_rank_score'] = round(float(breakout.get('breakout_rank_score', 0)) * trend_factor, 1)
+                if breakout.get('breakout_rank_score', 0) >= 75:
+                    breakout['breakout_rank_label'] = 'A – WYSOKI'
+                elif breakout.get('breakout_rank_score', 0) >= 55:
+                    breakout['breakout_rank_label'] = 'B – ŚREDNI'
+                elif breakout.get('breakout_rank_score', 0) > 0:
+                    breakout['breakout_rank_label'] = 'C – NISKI'
                 if breakout.get('failed_breakout'):
                     breakout['breakout_rank_score'] = 0.0
                     breakout['breakout_rank_label'] = 'ZABLOKOWANY – FAŁSZYWE WYBICIE'
