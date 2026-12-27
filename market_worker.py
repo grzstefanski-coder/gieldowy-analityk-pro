@@ -14,7 +14,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
-from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
+from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
 
 HORIZON = 10
 UNIVERSE = {
@@ -130,6 +130,20 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
         data["Volume"] = pd.to_numeric(data["Volume"], errors="coerce")
         data.loc[data["Volume"] < 0, "Volume"] = float("nan")
     return data.reset_index(drop=True)
+
+
+def validate_signal_history(hist: pd.DataFrame) -> dict:
+    """Require complete, internally consistent OHLCV bars before scoring a symbol."""
+    if hist is None or hist.empty:
+        return {"valid": False, "issues": ["Brak historii notowań."]}
+    required = {"Open", "High", "Low", "Close", "Volume"}
+    missing = sorted(required - set(hist.columns))
+    if missing:
+        return {"valid": False, "issues": ["Brak wymaganych kolumn OHLCV: " + ", ".join(missing)]}
+    result = validate_market_data(hist)
+    if not result.get("valid", False):
+        return result
+    return {"valid": True, "issues": [], "rows": result.get("rows", len(hist))}
 
 
 def history_is_fresh(hist: pd.DataFrame, now_utc: datetime | None = None,
@@ -252,6 +266,11 @@ def run() -> int:
                     continue
                 if evaluate_matured(forecasts, symbol, hist):
                     evaluated += 1
+                quality = validate_signal_history(hist)
+                if not quality.get("valid", False):
+                    print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
+                    errors += 1
+                    continue
                 existing = next((
                     x for x in reversed(forecasts)
                     if x.get("source") == "ML Agent" and x.get("ticker") == symbol
