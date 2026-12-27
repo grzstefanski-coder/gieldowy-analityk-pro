@@ -65,7 +65,26 @@ def load_forecasts(url: str, key: str) -> list[dict]:
     response.raise_for_status()
     rows = response.json()
     if not rows:
-        raise RuntimeError("Brak rekordu app_state w Supabase. Najpierw otwórz aplikację i sprawdź połączenie z bazą.")
+        # Bootstrap an empty single-user state if the app has not created it yet.
+        # This is idempotent and never overwrites an existing portfolio.
+        bootstrap = requests.post(
+            f"{url}/rest/v1/app_state",
+            params={"on_conflict": "id"},
+            headers={**supabase_headers(key), "Prefer": "resolution=ignore-duplicates,return=minimal"},
+            json={"id": 1, "portfolio": {"starting_cash": 2000.0, "cash": 2000.0, "trades": []},
+                  "forecasts": [], "updated_at": datetime.now(timezone.utc).isoformat()},
+            timeout=25,
+        )
+        bootstrap.raise_for_status()
+        response = requests.get(
+            f"{url}/rest/v1/app_state",
+            params={"id": "eq.1", "select": "forecasts"},
+            headers=supabase_headers(key), timeout=25,
+        )
+        response.raise_for_status()
+        rows = response.json()
+        if not rows:
+            raise RuntimeError("Nie udało się utworzyć ani odczytać rekordu app_state w Supabase.")
     forecasts = rows[0].get("forecasts") or []
     if not isinstance(forecasts, list):
         raise RuntimeError("Pole forecasts w Supabase nie jest listą.")
@@ -143,11 +162,13 @@ def evaluate_matured(forecasts: list[dict], symbol: str, hist: pd.DataFrame) -> 
 
 def run() -> int:
     url, key = supabase_config()
+    # Verify Supabase connectivity on every scheduled run, including weekends.
+    forecasts = load_forecasts(url, key)
     active = [market for market in UNIVERSE if market_is_open(market)]
     if not active:
-        print("Brak otwartej sesji w obsługiwanych rynkach; skan pominięty.")
+        print(f"Supabase OK; zapisanych prognoz: {len(forecasts)}.")
+        print("Brak otwartej sesji w obsługiwanych rynkach; skan rynkowy pominięty.")
         return 0
-    forecasts = load_forecasts(url, key)
     added = updated = evaluated = errors = 0
     today = datetime.now(timezone.utc).date().isoformat()
     for market in active:
