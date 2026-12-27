@@ -75,11 +75,15 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     return out.replace([np.inf, -np.inf], np.nan)
 
 
-def _model() -> Pipeline:
+def _model(n_estimators: int = 250) -> Pipeline:
+    """Build a reproducible forest; smaller ensembles are used for horizon diagnostics."""
+    trees = int(n_estimators)
+    if isinstance(n_estimators, bool) or trees < 50 or trees > 500 or float(n_estimators) != trees:
+        raise ValueError("n_estimators must be an integer between 50 and 500")
     return Pipeline([
         ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
         ("forest", RandomForestClassifier(
-            n_estimators=250, max_depth=5, min_samples_leaf=8,
+            n_estimators=trees, max_depth=5, min_samples_leaf=8,
             max_features="sqrt", class_weight="balanced_subsample",
             random_state=42, n_jobs=-1,
         )),
@@ -108,7 +112,8 @@ def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
             and (baseline is None or brier < baseline))
 
 
-def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dict:
+def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
+                     n_estimators: int = 250) -> dict:
     """Return a current signal and purged expanding-window out-of-sample metrics."""
     empty = {
         "signal": "BRAK DANYCH", "probability_up": None,
@@ -174,7 +179,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         valid = labelled.iloc[valid_idx]
         if len(train) < MIN_TRAIN_ROWS or train["target"].nunique() < 2 or valid["target"].nunique() < 2:
             continue
-        model = _model()
+        model = _model(n_estimators=n_estimators)
         model.fit(train[FEATURES], train["target"].astype(int))
         y_true = valid["target"].astype(int)
         probabilities = model.predict_proba(valid[FEATURES])[:, list(model.classes_).index(1)]
@@ -208,7 +213,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         return {**empty, "reason": "Nie udało się uzyskać co najmniej dwóch poprawnych, purged foldów."}
 
     mean = lambda key: float(np.mean([m[key] for m in fold_metrics]))
-    final_model = _model()
+    final_model = _model(n_estimators=n_estimators)
     final_model.fit(labelled[FEATURES], labelled["target"].astype(int))
     latest = features.iloc[[-1]]
     if latest[FEATURES].isna().all(axis=None):
@@ -255,6 +260,65 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
     }
 
 
+
+
+def train_horizon_suite(data: pd.DataFrame, primary_result: dict | None = None,
+                       horizons=(1, 5, 10, 20),
+                       diagnostic_estimators: int = 100) -> dict:
+    """Train independent historical models for several forward horizons.
+
+    The primary 10-session result can be reused so the production scanner does
+    not fit the same model twice. Auxiliary horizons use smaller forests and
+    are diagnostic only: they do not create extra paper-trading orders.
+    """
+    try:
+        normalized = tuple(int(value) for value in horizons)
+        if (not normalized or len(set(normalized)) != len(normalized)
+                or any(isinstance(value, bool) or float(value) != int(value)
+                       or int(value) < 1 for value in horizons)):
+            raise ValueError
+        trees = int(diagnostic_estimators)
+        if isinstance(diagnostic_estimators, bool) or float(diagnostic_estimators) != trees or not 50 <= trees <= 500:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {"status": "invalid_configuration", "models": {},
+                "reason": "Nieprawidłowa lista horyzontów lub liczba drzew."}
+
+    models = {}
+    for horizon in normalized:
+        if (isinstance(primary_result, dict)
+                and primary_result.get("horizon") == horizon):
+            result = primary_result
+        else:
+            result = train_and_signal(
+                data, horizon=horizon, n_estimators=trees
+            )
+        models[str(horizon)] = {
+            "horizon": horizon,
+            "signal": result.get("signal", "BRAK DANYCH"),
+            "probability_up": result.get("probability_up"),
+            "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
+            "validation_accuracy": result.get("validation_accuracy"),
+            "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
+            "validation_brier": result.get("validation_brier"),
+            "baseline_brier": result.get("baseline_brier"),
+            "training_rows": result.get("training_rows", 0),
+            "validation_rows": result.get("validation_rows", 0),
+            "validation_folds": result.get("validation_folds", 0),
+            "reason": result.get("reason"),
+            "model": result.get("model", "RandomForestClassifier"),
+            "diagnostic_only": horizon != FORWARD_SESSIONS,
+        }
+    valid_models = [item for item in models.values()
+                    if item.get("probability_up") is not None]
+    return {
+        "status": "trained" if valid_models else "insufficient_history",
+        "models": models,
+        "horizons": list(normalized),
+        "trained_models": len(valid_models),
+        "diagnostic_estimators": trees,
+        "note": "Horyzonty pomocnicze są diagnostyczne; tylko model 10-sesyjny zasila obecny portfel testowy.",
+    }
 
 
 def backtest_oos_probabilities(data: pd.DataFrame, predictions,
