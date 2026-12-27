@@ -31,7 +31,7 @@ MIN_CALIBRATION_CLASS_SAMPLES = 10
 
 def build_features(data: pd.DataFrame) -> pd.DataFrame:
     """Create point-in-time technical features from OHLCV history."""
-    if data is None or data.empty or "Close" not in data:
+    if not isinstance(data, pd.DataFrame) or data.empty or "Close" not in data:
         return pd.DataFrame(columns=FEATURES)
     d = data.copy()
     close = pd.to_numeric(d["Close"], errors="coerce").where(lambda values: values > 0)
@@ -95,7 +95,7 @@ def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
         balanced, brier = float(balanced_accuracy), float(brier_score)
         minimum, maximum = float(min_balanced_accuracy), float(max_brier_score)
         baseline = None if baseline_brier is None else float(baseline_brier)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
     values = (balanced, brier, minimum, maximum) + (() if baseline is None else (baseline,))
     if not all(np.isfinite(v) for v in values):
@@ -103,6 +103,7 @@ def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
     if baseline is not None and not 0 <= baseline <= 1:
         return False
     return (0 <= balanced <= 1 and 0 <= brier <= 1
+            and 0 <= minimum <= 1 and 0 < maximum <= 1
             and balanced >= minimum and brier < maximum
             and (baseline is None or brier < baseline))
 
@@ -126,13 +127,19 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS) -> dic
         horizon_value = FORWARD_SESSIONS
     if not valid_horizon:
         return {**empty, "reason": "Horyzont musi być dodatnią liczbą całkowitą sesji."}
-    if data is None or data.empty or "Close" not in data:
+    if not isinstance(data, pd.DataFrame) or data.empty or "Close" not in data:
         return empty
     if len(data) < MIN_TRAIN_ROWS + horizon_value + 60:
         return empty
     close = pd.to_numeric(data["Close"], errors="coerce")
     if close.isna().any() or not np.isfinite(close).all() or (close <= 0).any():
         return {**empty, "reason": "Ceny zamknięcia muszą być dodatnie i skończone."}
+    required_ohlc = {"Open", "High", "Low", "Close"}
+    if not required_ohlc.issubset(data.columns):
+        return {**empty, "reason": "Model wymaga kompletnych danych OHLC; wolumen może być opcjonalny."}
+    integrity = validate_market_data(data)
+    if not integrity.get("valid", False):
+        return {**empty, "reason": "Nieprawidłowe dane OHLC: " + "; ".join(integrity.get("issues", []))}
     if "Date" in data.columns:
         dates = pd.to_datetime(data["Date"], errors="coerce", utc=True)
         if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
@@ -590,7 +597,11 @@ def assess_breakout_risk_reward(breakout: dict, min_reward_risk: float = 1.5,
         max_stop = float(max_stop_distance_pct)
         if not all(np.isfinite(v) for v in (entry, stop, target, minimum, max_stop)):
             raise ValueError
-        if entry <= 0 or stop <= 0 or target <= entry or stop >= entry or minimum <= 0 or max_stop <= 0:
+        if (any(isinstance(v, bool) for v in
+                (breakout.get("entry_reference"), breakout.get("stop_reference"),
+                 breakout.get("target_reference"), min_reward_risk, max_stop_distance_pct))
+                or entry <= 0 or stop <= 0 or target <= entry or stop >= entry
+                or minimum <= 0 or max_stop <= 0):
             raise ValueError
     except (TypeError, ValueError, OverflowError):
         return empty
@@ -632,8 +643,9 @@ def assess_liquidity_quality(data: pd.DataFrame, market: str = "USA",
         return empty
     try:
         n = int(lookback)
-        if isinstance(lookback, bool) or float(lookback) != n or n < 5 or len(data) < n:
-            return empty
+        if (isinstance(lookback, bool) or float(lookback) != n or n < 5
+                or len(data) < n or market not in {"GPW", "USA", "Europa", "Japonia"}):
+            return {**empty, "liquidity_reason": "Nieprawidłowy rynek lub zakres danych do oceny płynności."}
         recent = data.tail(n)
         high = pd.to_numeric(recent["High"], errors="coerce")
         low = pd.to_numeric(recent["Low"], errors="coerce")
@@ -642,7 +654,8 @@ def assess_liquidity_quality(data: pd.DataFrame, market: str = "USA",
         values = pd.concat([high, low, close, volume], axis=1)
         if not np.isfinite(values.to_numpy(dtype=float)).all():
             return empty
-        if (close <= 0).any() or (low <= 0).any() or (high < low).any() or (volume < 0).any():
+        if ((close <= 0).any() or (low <= 0).any() or (high < low).any()
+                or (close < low).any() or (close > high).any() or (volume < 0).any()):
             return {**empty, "liquidity_reason": "Niepoprawne dane OHLCV."}
         turnover = close * volume
         median_turnover = float(turnover.median())
@@ -699,7 +712,8 @@ def calibrate_probability(raw_probability: float, forecasts: list,
     raw = float(np.clip(raw, 1e-5, 1 - 1e-5))
 
     history = []
-    for item in forecasts or []:
+    records = forecasts if isinstance(forecasts, list) else []
+    for item in records:
         if not isinstance(item, dict) or item.get("source") != "ML Agent":
             continue
         if item.get("status") not in ("Trafna", "Nietrafna"):
@@ -784,7 +798,7 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
     except (TypeError, ValueError, OverflowError):
         valid_params = False
         horizon_value, cost_value = 0, 0.0
-    if data is None or data.empty or not valid_params:
+    if not isinstance(data, pd.DataFrame) or data.empty or not valid_params:
         return pd.DataFrame(columns=columns)
     required = {"Close", "Open"}
     if not required.issubset(data.columns):
@@ -795,6 +809,10 @@ def backtest_long_signals(data: pd.DataFrame, horizon: int = 10,
     valid_prices = np.isfinite(close) & np.isfinite(open_price) & (close > 0) & (open_price > 0)
     if not valid_prices.all():
         return pd.DataFrame(columns=columns)
+    if {"High", "Low"}.issubset(d.columns):
+        integrity = validate_market_data(d)
+        if not integrity.get("valid", False):
+            return pd.DataFrame(columns=columns)
     if "Date" in d:
         parsed_dates = pd.to_datetime(d["Date"], errors="coerce", utc=True)
         if parsed_dates.isna().any() or parsed_dates.duplicated().any() or not parsed_dates.is_monotonic_increasing:
@@ -973,7 +991,7 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             or not 0 < drawdown_stop <= 100):
         return {**empty, "reason": "Kapitał musi być dodatni, liczba pozycji 1–100, limity alokacji 0–100%."}
     required = {"entry_date", "exit_date", "net_return_pct"}
-    if trades is None or trades.empty or not required.issubset(trades.columns):
+    if not isinstance(trades, pd.DataFrame) or trades.empty or not required.issubset(trades.columns):
         return {**empty, "reason": "Brak transakcji lub wymaganych kolumn."}
     d = trades.copy()
     # Legacy test inputs may omit execution prices; only daily MTM requires them.
@@ -1002,8 +1020,14 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
             q = frame[["Date", "Close"]].copy()
             q["Date"] = pd.to_datetime(q["Date"], errors="coerce", utc=True).dt.normalize()
             q["Close"] = pd.to_numeric(q["Close"], errors="coerce")
-            q = q.dropna().drop_duplicates("Date", keep="last").sort_values("Date")
-            prices[str(ticker).strip().upper()] = {row.Date: float(row.Close) for row in q.itertuples(index=False) if np.isfinite(row.Close) and row.Close > 0}
+            if (q["Date"].isna().any() or q["Date"].duplicated().any()
+                    or q["Close"].isna().any() or not np.isfinite(q["Close"]).all()
+                    or (q["Close"] <= 0).any()):
+                continue
+            q = q.sort_values("Date")
+            prices[str(ticker).strip().upper()] = {
+                row.Date: float(row.Close) for row in q.itertuples(index=False)
+            }
     rows = [row for _, row in d.iterrows()]
     enforce_market_cap = "Rynek" in d.columns
     effective_market_cap = market_cap if enforce_market_cap else 100.0
@@ -1014,7 +1038,8 @@ def simulate_portfolio_backtest(trades: pd.DataFrame, starting_cash: float = 200
         events = sorted(set(events))
     cash, active, results, curve, rejected = cash0, [], [], [cash0], 0
     peak_equity, halted, halt_date, stopped_entries = cash0, False, None, 0
-    use_mtm = bool(prices) and "Ticker" in d.columns
+    required_tickers = set(d["Ticker"].dropna().astype(str).str.strip().str.upper()) if "Ticker" in d.columns else set()
+    use_mtm = bool(required_tickers) and required_tickers.issubset(prices.keys())
     last_prices = {}
     for day in events:
         # Update last known closes before measuring daily equity.
@@ -1118,12 +1143,15 @@ def chronological_backtest_split(trades: pd.DataFrame, train_fraction: float = 0
     d["_date"] = pd.to_datetime(d["signal_date"], errors="coerce", utc=True)
     if d["_date"].isna().any():
         return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty sygnału."}
+    if ("entry_date" in d.columns) != ("exit_date" in d.columns):
+        return {**empty, "reason": "Daty wejścia i wyjścia muszą występować razem."}
     if {"entry_date", "exit_date"}.issubset(d.columns):
         d["_entry_check"] = pd.to_datetime(d["entry_date"], errors="coerce", utc=True)
         d["_exit_check"] = pd.to_datetime(d["exit_date"], errors="coerce", utc=True)
         if (d["_entry_check"].isna().any() or d["_exit_check"].isna().any()
-                or (d["_exit_check"] < d["_entry_check"]).any()):
-            return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty wejścia lub wyjścia."}
+                or (d["_exit_check"] < d["_entry_check"]).any()
+                or (d["_date"] > d["_entry_check"]).any()):
+            return {**empty, "reason": "Transakcje zawierają nieprawidłowe daty sygnału, wejścia lub wyjścia."}
         d = d.drop(columns=["_entry_check", "_exit_check"])
     if "net_return_pct" in d.columns:
         returns = pd.to_numeric(d["net_return_pct"], errors="coerce")
