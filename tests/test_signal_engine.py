@@ -868,5 +868,44 @@ class BreakoutContextTests(unittest.TestCase):
         self.assertEqual(result["breakout_context"], "BRAK DANYCH")
 
 
+
+class TrendMomentumTests(unittest.TestCase):
+    def make_trend_data(self, trend="up"):
+        rows = 260
+        if trend == "up":
+            close = np.linspace(50.0, 130.0, rows)
+        elif trend == "down":
+            close = np.linspace(130.0, 50.0, rows)
+        else:
+            close = 100.0 + np.sin(np.arange(rows) / 5.0)
+        return pd.DataFrame({
+            "Close": close, "High": close * 1.01, "Low": close * 0.99,
+        })
+
+    def test_detects_bullish_and_bearish_trends(self):
+        from signal_engine import analyze_trend_momentum
+        up = analyze_trend_momentum(self.make_trend_data("up"))
+        down = analyze_trend_momentum(self.make_trend_data("down"))
+        self.assertEqual(up["trend_state"], "TREND WZROSTOWY")
+        self.assertTrue(up["trend_buy_filter"])
+        self.assertEqual(down["trend_state"], "TREND SPADKOWY")
+        self.assertFalse(down["trend_buy_filter"])
+
+    def test_detects_short_term_overextension(self):
+        from signal_engine import analyze_trend_momentum
+        data = self.make_trend_data("up")
+        data.loc[len(data)-1, ["Close", "High", "Low"]] = [180.0, 181.0, 179.0]
+        result = analyze_trend_momentum(data)
+        self.assertTrue(result["overextended"])
+        self.assertFalse(result["trend_buy_filter"])
+
+    def test_trend_analysis_rejects_insufficient_and_invalid_data(self):
+        from signal_engine import analyze_trend_momentum
+        self.assertEqual(analyze_trend_momentum(self.make_trend_data() .head(100))["trend_state"], "BRAK DANYCH")
+        data = self.make_trend_data()
+        data.loc[10, "High"] = np.nan
+        self.assertEqual(analyze_trend_momentum(data)["trend_state"], "BRAK DANYCH")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
