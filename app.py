@@ -506,7 +506,7 @@ with tab_portfolio:
         history = pd.DataFrame(portfolio["trades"])
         history = history.rename(columns={"side":"Typ", "ticker":"Ticker", "quantity":"Jednostki", "price_pln":"Cena PLN", "date":"Data"})
         st.dataframe(history.sort_values("Data", ascending=False), use_container_width=True, hide_index=True)
-    if st.button("Resetuj portfel do 2 200 zł", type="secondary"):
+    if st.button("Resetuj portfel do 2 000 zł", type="secondary"):
         save_portfolio({"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []})
         st.rerun()
 
