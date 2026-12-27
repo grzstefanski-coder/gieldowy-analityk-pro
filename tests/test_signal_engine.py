@@ -43,7 +43,8 @@ class SignalEngineTests(unittest.TestCase):
         self.assertEqual(result["validation_folds"], 3)
         self.assertEqual(result["validation_method"], "3-fold expanding window; purged gap = forecast horizon")
         for metric in ("validation_accuracy", "validation_balanced_accuracy",
-                       "validation_precision", "validation_brier", "baseline_accuracy"):
+                       "validation_precision", "validation_brier", "baseline_accuracy",
+                       "baseline_balanced_accuracy"):
             self.assertGreaterEqual(result[metric], 0.0)
             self.assertLessEqual(result[metric], 1.0)
 
