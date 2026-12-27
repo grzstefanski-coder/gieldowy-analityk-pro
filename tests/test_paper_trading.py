@@ -74,6 +74,22 @@ class ForwardPaperTradingTests(unittest.TestCase):
         self.assertEqual(len(state["positions"]), 0)
         self.assertEqual(state["closed_trades"][-1]["exit_reason"], "STOP")
 
+    def test_gap_below_stop_fills_at_worse_open(self):
+        history = self._history()
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        history.loc[16, "Open"] = 85.0
+        history.loc[16, "Low"] = 80.0
+        history.loc[16, "High"] = 90.0
+        state, _ = advance_paper_portfolio(
+            state, [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[16]["Date"],
+        )
+        self.assertEqual(state["closed_trades"][-1]["exit_reason"], "STOP")
+        self.assertEqual(state["closed_trades"][-1]["exit_price"], 85.0)
+
     def test_rejects_bad_price_history(self):
         history = self._history()
         history.loc[5, "High"] = 50.0
