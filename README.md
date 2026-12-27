@@ -158,3 +158,8 @@ Ranking setupów wybicia ma skalę 0–100 i łączy siłę techniczną setupu (
 ## Filtry jakości wybicia: fałszywe wybicie, retest i akumulacja
 
 Skaner analizuje także kontekst ostatnich sesji. Jeśli po wybiciu z wolumenem kurs zamknie się poniżej przełamanego oporu o co najmniej 0,5%, setup otrzymuje ostrzeżenie „FAŁSZYWE WYBICIE” i ranking jest blokowany do zera. Jeśli cena wróci w okolice poziomu (minimum/low do 1% ponad poziomem) i zamknie się nie niżej niż 0,5% pod nim, oznaczany jest „RETEST OPORU – UTRZYMANIE”. Akumulacja jest jedynie proxy: wolumen co najmniej 1,2× średniej, zamknięcie w górnych 30% świecy oraz dodatnia zmiana OBV w pięciu sesjach. Nie jest to pomiar przepływów instytucjonalnych. Klasyfikacja używa danych dziennych i ma charakter heurystyczny; nie zastępuje potwierdzenia intraday.
+
+
+## Trend i momentum w rankingu wybić
+
+Skaner ocenia trend na podstawie relacji kursu do SMA200, układu SMA20/SMA50/SMA200 oraz nachylenia SMA50 w 20 sesjach. Momentum to zmiana kursu w 20 sesjach; RSI14 pomaga wykrywać krótkoterminowe przegrzanie. Kurs uznawany jest za rozciągnięty, gdy znajduje się ponad SMA20 o więcej niż 2,5 ATR lub RSI14 wynosi co najmniej 78. Ranking setupu jest mnożony przez 1,00 dla trendu wzrostowego, 0,90 dla mieszanego/bocznego i 0,75 dla spadkowego; rozciągnięcie dodatkowo mnoży wynik przez 0,70. To obniża priorytet, ale nie jest automatycznym zakazem ani prognozą zwrotu.
