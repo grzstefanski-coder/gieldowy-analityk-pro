@@ -693,10 +693,10 @@ with tab_backtest:
                 horizon_comparison_data[symbol] = hist.copy()
                 backtest_market_data[symbol] = hist[["Date", "Close"]].copy() if "Date" in hist.columns else hist.reset_index()[["Date", "Close"]].copy()
                 ml_result = train_and_signal(hist, horizon=int(horizon))
-                ml_trades = backtest_oos_probabilities(
+                ml_trades = (backtest_oos_probabilities(
                     hist, ml_result.get("oos_predictions", []), horizon=int(horizon),
                     entry_threshold=0.62, round_trip_cost_pct=float(round_trip_cost)
-                )
+                ) if ml_result.get("quality_gate_passed", False) else pd.DataFrame())
                 if not ml_trades.empty:
                     ml_trades["Rynek"] = market
                     ml_trades["Ticker"] = symbol
