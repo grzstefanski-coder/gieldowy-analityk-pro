@@ -152,6 +152,19 @@ def risk_snapshot(data: pd.DataFrame, entry: float, risk_pct: float = 1.0) -> di
             "Potencjał %": (target-entry)/entry*100,
             "Wielkość pozycji": (STARTING_CASH * risk_pct/100) / max(entry-stop, 0.000001)}
 
+def wilson_lower_bound(successes: int, total: int, z: float = 1.96) -> float | None:
+    """Dolna granica dwustronnego 95% przedziału Wilsona dla trafności (%)."""
+    if total <= 0 or successes < 0 or successes > total or z <= 0:
+        return None
+    proportion = successes / total
+    z_squared = z ** 2
+    denominator = 1 + z_squared / total
+    center = proportion + z_squared / (2 * total)
+    margin = z * ((proportion * (1 - proportion) / total
+                   + z_squared / (4 * total ** 2)) ** 0.5)
+    return max(0.0, (center - margin) / denominator * 100)
+
+
 def learning_profile(forecasts: list, ticker: str) -> dict:
     """Prosta kalibracja statystyczna na zamkniętych prognozach, bez trenowania ML."""
     done = [x for x in forecasts if x.get("ticker") == ticker and x.get("status") in ("Trafna", "Nietrafna")]
@@ -1014,6 +1027,12 @@ with tab_forecasts:
             d.metric("Średni zwrot kursu", f"{sum(returns)/len(returns):+.2f}%")
             e.metric("Profit factor", f"{profit_factor:.2f}" if profit_factor is not None else "n/d")
             st.caption("Profit factor = suma dodatnich zmian kursu / bezwzględna suma ujemnych zmian. To statystyka obserwacji, nie wynik portfela po kosztach.")
+            lower_bound = wilson_lower_bound(sum(x.get("status") == "Trafna" for x in done), len(done))
+            st.metric("Dolna granica 95% przedziału trafności", f"{lower_bound:.1f}%" if lower_bound is not None else "n/d")
+            if len(done) < 20:
+                st.warning(f"Mała próba: {len(done)} ocenionych prognoz. Traktuj trafność jako wstępną obserwację, nie potwierdzoną przewagę.")
+            else:
+                st.caption("Przedział Wilsona pokazuje niepewność oszacowania trafności; nawet duża próba nie gwarantuje powtarzalności wyników.")
             done_df = pd.DataFrame(done)
             st.markdown("#### Skuteczność według rynku, instrumentu i horyzontu")
             for dimension, title in [("market", "Rynek"), ("ticker", "Ticker"), ("horizon", "Horyzont sesji"), ("source", "Źródło prognozy")]:
@@ -1025,6 +1044,15 @@ with tab_forecasts:
                     Średni_zwrot=("result_pct", "mean")
                 ).reset_index()
                 grouped = grouped.rename(columns={dimension: title, "Średni_zwrot": "Średni zwrot (%)"})
+                grouped["Dolna granica 95% (%)"] = grouped.apply(
+                    lambda row: wilson_lower_bound(
+                        int((done_df.loc[done_df[dimension] == row[title], "status"] == "Trafna").sum()),
+                        int(row["Prognozy"]),
+                    ), axis=1
+                ).round(1)
+                grouped["Ocena próby"] = grouped["Prognozy"].map(
+                    lambda count: "Mała próba" if count < 20 else "Wstępna"
+                )
                 grouped["Trafność"] = grouped["Trafność"].round(1)
                 grouped["Średni zwrot (%)"] = grouped["Średni zwrot (%)"].round(2)
                 st.markdown(f"**{title}**")
