@@ -280,10 +280,13 @@ def has_forecast_for_session(forecasts: list[dict], symbol: str,
         if item.get("source") != "ML Agent" or str(item.get("ticker", "")).upper() != str(symbol).upper():
             continue
         try:
-            created = pd.to_datetime(item.get("created"), errors="coerce", utc=True)
+            # Prefer the market data session date; creation timestamps can cross UTC
+            # midnight relative to the exchange's local trading date.
+            session_raw = item.get("signal_date") or item.get("created")
+            session = pd.to_datetime(session_raw, errors="coerce", utc=True)
             raw_horizon = item.get("horizon", 0)
             stored = int(raw_horizon)
-            if (not pd.isna(created) and created.date() == target_date
+            if (not pd.isna(session) and session.date() == target_date
                     and not isinstance(raw_horizon, bool)
                     and float(raw_horizon) == stored and stored == expected):
                 return True
@@ -325,7 +328,6 @@ def run() -> int:
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New signals are generated only while the corresponding exchange is open.
     added = updated = evaluated = errors = 0
-    today = datetime.now(timezone.utc).date().isoformat()
     for market in UNIVERSE:
         benchmark_trend = {}
         benchmark_symbol = UNIVERSE[market].get("benchmark")
@@ -363,10 +365,11 @@ def run() -> int:
                     print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
                     errors += 1
                     continue
+                latest_session = pd.Timestamp(hist.iloc[-1]["Date"]).date()
                 existing = next((
                     x for x in reversed(forecasts)
                     if isinstance(x, dict)
-                    and has_forecast_for_session([x], symbol, today, HORIZON)
+                    and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
                 breakout = detect_breakout_setup(hist)
