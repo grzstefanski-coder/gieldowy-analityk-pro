@@ -19,7 +19,7 @@ def email_settings(env=None):
     recipient = str(source.get("REPORT_EMAIL", "")).strip()
     sender = str(source.get("SMTP_FROM", "")).strip() or username
     try:
-        port = int(source.get("SMTP_PORT", "587"))
+        port = int(source.get("SMTP_PORT") or "587")
     except (TypeError, ValueError, OverflowError):
         return None
     if not host or not username or not password or not recipient or not sender:
