@@ -132,6 +132,40 @@ class ForwardPaperTradingTests(unittest.TestCase):
         )
         self.assertAlmostEqual(state["positions"][0]["trailing_stop_price"], 102.0)
 
+    def test_correlated_positions_share_a_portfolio_exposure_cap(self):
+        dates = pd.bdate_range("2026-01-05", periods=90, tz="UTC")
+        daily_returns = [0.004, -0.003, 0.008, -0.005, 0.002] * 18
+        close = [100.0]
+        for change in daily_returns[1:]:
+            close.append(close[-1] * (1.0 + change))
+
+        def make_history(scale):
+            closes = [value * scale for value in close]
+            opens = [closes[0]] + closes[:-1]
+            return pd.DataFrame({
+                "Date": dates,
+                "Open": opens,
+                "High": [max(o, c) * 1.015 for o, c in zip(opens, closes)],
+                "Low": [min(o, c) * 0.985 for o, c in zip(opens, closes)],
+                "Close": closes,
+                "Volume": [10000] * len(closes),
+            })
+
+        aapl = make_history(1.0)
+        msft = make_history(1.5)
+        signal_date = dates[75].isoformat()
+        forecasts = [
+            self._forecast(aapl, id="aapl-1", signal_date=signal_date),
+            self._forecast(msft, id="msft-1", ticker="MSFT", signal_date=signal_date),
+        ]
+        state, events = advance_paper_portfolio(
+            empty_paper_state(), forecasts, {"AAPL": aapl, "MSFT": msft},
+            {"USD": 4.0}, as_of=dates[76],
+        )
+        self.assertEqual({p["ticker"] for p in state["positions"]}, {"AAPL", "MSFT"})
+        total_exposure = sum(p["market_value_pln"] for p in state["positions"])
+        self.assertLessEqual(total_exposure, state["equity_pln"] * 0.305)
+
     def test_rejects_bad_price_history(self):
         history = self._history()
         history.loc[5, "High"] = 50.0
