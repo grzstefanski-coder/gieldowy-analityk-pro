@@ -1216,6 +1216,13 @@ class QualityTierShadowTests(unittest.TestCase):
         self.assertTrue(comparison["same_chronological_purged_folds"])
         self.assertTrue(comparison["challenger_is_diagnostic_only"])
         self.assertIn(comparison["status"], ("ok", "insufficient_folds"))
+        stability = result["fold_stability"]
+        self.assertTrue(stability["diagnostic_only"])
+        self.assertGreaterEqual(len(stability["folds"]), 2)
+        self.assertGreaterEqual(stability["random_forest_balanced_accuracy_std"], 0.0)
+        self.assertGreaterEqual(stability["random_forest_balanced_accuracy_worst"], 0.0)
+        self.assertLessEqual(stability["random_forest_balanced_accuracy_worst"], 1.0)
+        self.assertEqual(len(stability["folds"]), result["validation_folds"])
 
     def test_tier_a_preserves_existing_production_gate(self):
         from signal_engine import classify_signal_quality_tier
