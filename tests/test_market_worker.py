@@ -548,7 +548,9 @@ class WarsawDailyWorkReportWindowTests(unittest.TestCase):
         self.assertTrue(is_work_report_window(datetime(2026, 12, 28, 14, 0, tzinfo=timezone.utc)))
         self.assertTrue(is_work_report_window(datetime(2026, 7, 6, 13, 0, tzinfo=timezone.utc)))
         self.assertFalse(is_work_report_window(datetime(2026, 12, 28, 13, 0, tzinfo=timezone.utc)))
-        self.assertFalse(is_work_report_window(datetime(2026, 7, 6, 14, 0, tzinfo=timezone.utc)))
+        self.assertTrue(is_work_report_window(datetime(2026, 7, 6, 14, 0, tzinfo=timezone.utc)))
+        self.assertTrue(is_work_report_window(datetime(2026, 12, 28, 16, 30, tzinfo=timezone.utc)))
+        self.assertFalse(is_work_report_window(datetime(2026, 12, 28, 13, 59, tzinfo=timezone.utc)))
 
 
 class PostCloseSignalWindowTests(unittest.TestCase):
