@@ -8,6 +8,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - RSI(14) i szacowana zmienność,
 - jawna, prosta punktacja techniczna (0–3),
 - skaner rynku GPW, USA, Europy i Japonii z rankingiem TOP 10,
+- watchlista 33 spółek z GPW, USA, Europy i Japonii (z benchmarkiem dla każdego rynku); sygnały nadal podlegają kontroli jakości i płynności,
 - test historyczny strategii long-only (5/10/20 sesji): sygnał po zamknięciu, wejście na następnym otwarciu, transakcje bez nakładania i konfigurowalny koszt rundy,
 - dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
