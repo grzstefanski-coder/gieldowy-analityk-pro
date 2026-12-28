@@ -6,6 +6,41 @@ import pandas as pd
 from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured, market_is_open
 
 
+
+class ModelDiagnosticsPersistenceTests(unittest.TestCase):
+    def test_snapshot_keeps_all_model_validation_layers(self):
+        from market_worker import model_diagnostics_snapshot
+
+        result = {
+            "quality_tier": "B_OBSERWACJA",
+            "quality_gate_passed": False,
+            "validation_balanced_accuracy": 0.53,
+            "validation_brier": 0.21,
+            "baseline_balanced_accuracy": 0.50,
+            "baseline_brier": 0.24,
+            "training_rows": 400,
+            "validation_rows": 120,
+            "validation_folds": 3,
+            "model_comparison": {"status": "ok", "challenger_is_diagnostic_only": True},
+            "fold_stability": {"random_forest_balanced_accuracy_worst": 0.51},
+            "hyperparameter_shadow": {"diagnostic_only": True, "promotion_allowed": False},
+            "oos_predictions": [{"signal_date": "2026-01-01", "probability_up": 0.6}],
+            "internal_debug": "must not be persisted",
+        }
+        snapshot = model_diagnostics_snapshot(result)
+        self.assertEqual(snapshot["quality_tier"], "B_OBSERWACJA")
+        self.assertEqual(snapshot["model_comparison"]["status"], "ok")
+        self.assertEqual(snapshot["fold_stability"]["random_forest_balanced_accuracy_worst"], 0.51)
+        self.assertFalse(snapshot["hyperparameter_shadow"]["promotion_allowed"])
+        self.assertNotIn("oos_predictions", snapshot)
+        self.assertNotIn("internal_debug", snapshot)
+
+    def test_snapshot_handles_invalid_result_without_crashing(self):
+        from market_worker import model_diagnostics_snapshot
+        self.assertEqual(model_diagnostics_snapshot(None), {})
+        self.assertEqual(model_diagnostics_snapshot([]), {})
+
+
 class MarketHistoryQualityTests(unittest.TestCase):
     def test_normalize_history_sorts_and_deduplicates_sessions(self):
         raw = pd.DataFrame(
