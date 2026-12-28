@@ -605,7 +605,7 @@ class DailyWorkReportDeliveryTests(unittest.TestCase):
         load.return_value = self._state()
         with patch("market_worker.time_module.sleep"):
             self.assertEqual(send_work_report(), 1)
-        send.assert_called_once()
+        self.assertEqual(send.call_count, 3)
         save.assert_not_called()
         self.assertNotIn("work_report_date", load.return_value["notification_state"])
 
@@ -622,7 +622,7 @@ class DailyWorkReportDeliveryTests(unittest.TestCase):
     ):
         from market_worker import send_work_report
         load.return_value = self._state()
-        with patch("market_worker.time.sleep"):
+        with patch("market_worker.time_module.sleep"):
             self.assertEqual(send_work_report(), 0)
         self.assertEqual(send.call_count, 2)
         save.assert_called_once()
