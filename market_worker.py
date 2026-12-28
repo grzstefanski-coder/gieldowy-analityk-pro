@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+from time import sleep
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -97,6 +98,43 @@ def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
     }
     window = close_times.get(market)
     return bool(window and window[0] <= current < window[1])
+
+
+def download_yahoo_history(symbol: str, period: str = "3y", interval: str = "1d",
+                           retries: int = 2, timeout: int = 20) -> pd.DataFrame:
+    """Download Yahoo daily history with bounded retries for transient failures."""
+    ticker = str(symbol).strip()
+    period_value, interval_value = str(period).strip(), str(interval).strip()
+    try:
+        retry_count, timeout_value = int(retries), int(timeout)
+        if (not ticker or not period_value or not interval_value
+                or isinstance(retries, bool) or float(retries) != retry_count
+                or retry_count < 0 or retry_count > 4
+                or isinstance(timeout, bool) or float(timeout) != timeout_value
+                or timeout_value < 1 or timeout_value > 60):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Nieprawidłowa konfiguracja pobierania danych Yahoo Finance.")
+    last_error = None
+    for attempt in range(retry_count + 1):
+        try:
+            raw = yf.download(
+                ticker, period=period_value, interval=interval_value,
+                auto_adjust=True, progress=False, threads=False,
+                timeout=timeout_value,
+            )
+            if isinstance(raw, pd.DataFrame) and not raw.empty:
+                return raw
+        except Exception as exc:
+            last_error = exc
+        if attempt < retry_count:
+            sleep(1.0 * (2 ** attempt))
+    if last_error is not None:
+        raise RuntimeError(
+            f"Yahoo Finance nie zwrócił danych dla {ticker} po {retry_count + 1} próbach: "
+            f"{type(last_error).__name__}: {last_error}"
+        ) from last_error
+    return pd.DataFrame()
 
 
 def supabase_config() -> tuple[str, str]:
@@ -302,10 +340,7 @@ def load_paper_fx_rates(tickers: set[str]) -> dict[str, float]:
     rates = {"PLN": 1.0}
     for currency in sorted(c for c in currencies if c and c != "PLN"):
         try:
-            raw = yf.download(
-                f"{currency}PLN=X", period="5d", interval="1d",
-                auto_adjust=True, progress=False, threads=False, timeout=20,
-            )
+            raw = download_yahoo_history(f"{currency}PLN=X", period="5d", interval="1d")
             if raw.empty or "Close" not in raw:
                 continue
             close = raw["Close"]
@@ -538,8 +573,7 @@ def self_test() -> int:
     successes = 0
     for market, symbol in probes.items():
         try:
-            raw = yf.download(symbol, period="10d", interval="1d", auto_adjust=True,
-                              progress=False, threads=False, timeout=20)
+            raw = download_yahoo_history(symbol, period="10d", interval="1d")
             hist = normalize_history(raw, symbol)
             if hist.empty or not history_is_fresh(hist) or not validate_signal_history(hist).get("valid", False):
                 print(f"YAHOO {market} {symbol}: BRAK / NIEAKTUALNE / NIEPRAWIDŁOWE DANE")
@@ -616,8 +650,7 @@ def run() -> int:
         benchmark_symbol = UNIVERSE[market].get("benchmark")
         if market_active and benchmark_symbol:
             try:
-                benchmark_raw = yf.download(benchmark_symbol, period="3y", interval="1d",
-                                            auto_adjust=True, progress=False, threads=False, timeout=20)
+                benchmark_raw = download_yahoo_history(benchmark_symbol, period="3y", interval="1d")
                 benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
                 if history_is_fresh(benchmark_hist) and has_current_session_bar(benchmark_hist, market):
                     benchmark_trend = analyze_trend_momentum(benchmark_hist)
@@ -628,8 +661,7 @@ def run() -> int:
                 print(f"{market} benchmark {benchmark_symbol}: błąd {type(exc).__name__}: {exc}")
         for symbol in symbols_to_scan:
             try:
-                raw = yf.download(symbol, period="3y", interval="1d", auto_adjust=True,
-                                  progress=False, threads=False, timeout=20)
+                raw = download_yahoo_history(symbol, period="3y", interval="1d")
                 hist = normalize_history(raw, symbol)
                 if hist.empty:
                     print(f"{market} {symbol}: brak danych")
