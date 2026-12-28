@@ -22,10 +22,22 @@ from paper_trading import empty_paper_state, advance_paper_portfolio
 
 HORIZON = 10
 UNIVERSE = {
-    "GPW": {"benchmark": "WIG20.WA", "tz": "Europe/Warsaw", "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"]},
-    "USA": {"benchmark": "^GSPC", "tz": "America/New_York", "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA"]},
-    "Europa": {"benchmark": "^STOXX50E", "tz": "Europe/Berlin", "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA"]},
-    "Japonia": {"benchmark": "^N225", "tz": "Asia/Tokyo", "symbols": ["8031.T", "8058.T", "7203.T", "6758.T"]},
+    "GPW": {
+        "benchmark": "WIG20.WA", "tz": "Europe/Warsaw",
+        "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA", "CDR.WA", "DNP.WA", "SPL.WA"],
+    },
+    "USA": {
+        "benchmark": "^GSPC", "tz": "America/New_York",
+        "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA", "GOOGL", "JPM", "AMD"],
+    },
+    "Europa": {
+        "benchmark": "^STOXX50E", "tz": "Europe/Berlin",
+        "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA", "OR.PA", "AIR.PA", "SAN.PA", "ALV.DE"],
+    },
+    "Japonia": {
+        "benchmark": "^N225", "tz": "Asia/Tokyo",
+        "symbols": ["8031.T", "8058.T", "7203.T", "6758.T", "8306.T", "9984.T", "6501.T", "9432.T"],
+    },
 }
 
 
