@@ -74,10 +74,12 @@ def has_current_session_bar(hist: pd.DataFrame, market: str,
 
 
 def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
-    """Return true only in the first hour after the regular daily close.
+    """Allow daily-candle scans any time after the exchange close on a weekday.
 
-    The scanner uses daily candles, so new signals are generated after the
-    exchange closes and the completed session bar is available.
+    GitHub scheduled workflows are not guaranteed to start in a narrow minute
+    window. The caller separately requires a fresh bar dated to the exchange's
+    local session, which prevents holiday/stale-data scans. Forecasts are
+    deduplicated by ticker and signal session.
     """
     cfg = UNIVERSE.get(market)
     if cfg is None:
@@ -90,13 +92,13 @@ def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
         return False
     current = local.time().replace(tzinfo=None)
     close_times = {
-        "USA": (time(16, 0), time(17, 0)),
-        "Japonia": (time(15, 30), time(16, 30)),
-        "GPW": (time(17, 5), time(18, 5)),
-        "Europa": (time(17, 30), time(18, 30)),
+        "USA": time(16, 0),
+        "Japonia": time(15, 30),
+        "GPW": time(17, 5),
+        "Europa": time(17, 30),
     }
-    window = close_times.get(market)
-    return bool(window and window[0] <= current < window[1])
+    close_time = close_times.get(market)
+    return bool(close_time and current >= close_time)
 
 
 def supabase_config() -> tuple[str, str]:
@@ -579,7 +581,8 @@ def run() -> int:
     active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
-    # New daily-candle signals are generated only in the exchange's post-close scan window.
+    # New daily-candle signals may be generated any time after local close; the
+    # fresh-session-bar check and per-session deduplication make retries safe.
     open_position_tickers = {str(p.get("ticker", "")).strip().upper() for p in paper_state.get("positions", []) if isinstance(p, dict) and p.get("ticker")}
     pending_tickers = {
         str(item.get("ticker", "")).strip().upper()
@@ -641,6 +644,18 @@ def run() -> int:
                     if isinstance(x, dict)
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
+                if existing and existing.get("last_scanned"):
+                    try:
+                        last_scan = pd.Timestamp(existing["last_scanned"])
+                        if last_scan.tzinfo is None:
+                            last_scan = last_scan.tz_localize("UTC")
+                        last_scan_local_date = last_scan.tz_convert(ZoneInfo(UNIVERSE[market]["tz"])).date()
+                        if last_scan_local_date == latest_session:
+                            print(f"{market} {symbol}: pominięto — sesja {latest_session} została już przeanalizowana")
+                            continue
+                    except (TypeError, ValueError, OverflowError):
+                        # Invalid legacy timestamps do not suppress a fresh analysis.
+                        pass
                 result = train_and_signal(hist, horizon=HORIZON)
                 horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
