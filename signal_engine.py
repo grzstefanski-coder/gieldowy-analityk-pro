@@ -9,6 +9,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import (
     accuracy_score, balanced_accuracy_score, brier_score_loss, precision_score,
 )
@@ -75,15 +77,21 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     return out.replace([np.inf, -np.inf], np.nan)
 
 
-def _model(n_estimators: int = 250) -> Pipeline:
-    """Build a reproducible forest; smaller ensembles are used for horizon diagnostics."""
+def _model(n_estimators: int = 250, max_depth: int | None = 5,
+           min_samples_leaf: int = 8) -> Pipeline:
+    """Build a reproducible forest; optional parameters support shadow experiments."""
     trees = int(n_estimators)
+    leaf = int(min_samples_leaf)
     if isinstance(n_estimators, bool) or trees < 50 or trees > 500 or float(n_estimators) != trees:
         raise ValueError("n_estimators must be an integer between 50 and 500")
+    if isinstance(min_samples_leaf, bool) or leaf < 2 or leaf > 30 or float(min_samples_leaf) != leaf:
+        raise ValueError("min_samples_leaf must be an integer between 2 and 30")
+    if max_depth is not None and (isinstance(max_depth, bool) or int(max_depth) < 2 or int(max_depth) > 20 or float(max_depth) != int(max_depth)):
+        raise ValueError("max_depth must be None or an integer between 2 and 20")
     return Pipeline([
         ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
         ("forest", RandomForestClassifier(
-            n_estimators=trees, max_depth=5, min_samples_leaf=8,
+            n_estimators=trees, max_depth=max_depth, min_samples_leaf=leaf,
             max_features="sqrt", class_weight="balanced_subsample",
             random_state=42, n_jobs=-1,
         )),
@@ -111,6 +119,29 @@ def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
             and balanced >= minimum and brier < maximum
             and (baseline is None or brier < baseline))
 
+
+def classify_signal_quality_tier(balanced_accuracy: float, brier_score: float,
+                                baseline_brier: float | None = None,
+                                validation_rows: int = 0) -> str:
+    """Classify model quality for shadow monitoring; tier B never authorizes orders.
+
+    Tier A retains the production gate. Tier B is diagnostic only: it modestly
+    relaxes thresholds but still requires beating baseline and 90 OOS rows.
+    """
+    try:
+        rows = int(validation_rows)
+        if isinstance(validation_rows, bool) or float(validation_rows) != rows or rows < 0:
+            return "C_ODRZUCENIE"
+        if passes_signal_quality_gate(balanced_accuracy, brier_score, baseline_brier):
+            return "A_PRODUKCYJNA"
+        if rows < 90:
+            return "C_ZA_MALO_DANYCH"
+        if passes_signal_quality_gate(balanced_accuracy, brier_score, baseline_brier,
+                                      min_balanced_accuracy=0.50, max_brier_score=0.27):
+            return "B_OBSERWACJA"
+    except (TypeError, ValueError, OverflowError):
+        return "C_ODRZUCENIE"
+    return "C_ODRZUCENIE"
 
 def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
                      n_estimators: int = 250) -> dict:
@@ -166,6 +197,14 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     test_size = max(30, len(labelled) // 8)
     splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon_value)
     fold_metrics = []
+    challenger_fold_metrics = []
+    # Shadow-only hyperparameter candidates; never promoted from these folds.
+    tuning_candidates = {
+        "depth3_leaf5": {"max_depth": 3, "min_samples_leaf": 5},
+        "depth5_leaf12": {"max_depth": 5, "min_samples_leaf": 12},
+        "depth7_leaf8": {"max_depth": 7, "min_samples_leaf": 8},
+    }
+    tuning_fold_metrics = {name: [] for name in tuning_candidates}
     oos_predictions = []
     validation_count = 0
     last_train_count = 0
@@ -184,6 +223,39 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         y_true = valid["target"].astype(int)
         probabilities = model.predict_proba(valid[FEATURES])[:, list(model.classes_).index(1)]
         y_pred = (probabilities >= 0.5).astype(int)
+
+        # Challenger is evaluated on exactly the same purged chronological folds.
+        # It is diagnostic only and never supplies production or paper orders.
+        challenger = Pipeline([
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scaler", StandardScaler()),
+            ("logistic", LogisticRegression(
+                C=0.1, class_weight="balanced", max_iter=1000,
+                solver="lbfgs", random_state=42,
+            )),
+        ])
+        challenger.fit(train[FEATURES], train["target"].astype(int))
+        challenger_probabilities = challenger.predict_proba(valid[FEATURES])[
+            :, list(challenger.classes_).index(1)
+        ]
+        challenger_predictions = (challenger_probabilities >= 0.5).astype(int)
+        challenger_fold_metrics.append({
+            "balanced": float(balanced_accuracy_score(y_true, challenger_predictions)),
+            "brier": float(brier_score_loss(y_true, challenger_probabilities)),
+        })
+
+        # Predeclared RF grid, evaluated on the same purged chronological folds.
+        # It is diagnostic only: selecting a winner on these folds would overfit.
+        for candidate_name, candidate_params in tuning_candidates.items():
+            candidate = _model(n_estimators=50, **candidate_params)
+            candidate.fit(train[FEATURES], train["target"].astype(int))
+            candidate_probabilities = candidate.predict_proba(valid[FEATURES])[:, list(candidate.classes_).index(1)]
+            candidate_predictions = (candidate_probabilities >= 0.5).astype(int)
+            tuning_fold_metrics[candidate_name].append({
+                "balanced": float(balanced_accuracy_score(y_true, candidate_predictions)),
+                "brier": float(brier_score_loss(y_true, candidate_probabilities)),
+            })
+
         for row_position, probability_value, target_value in zip(
                 valid.index.to_list(), probabilities, y_true.to_numpy()):
             session_value = (pd.Timestamp(data.iloc[int(row_position)]["Date"]).isoformat()
@@ -227,6 +299,9 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     quality_gate_passed = passes_signal_quality_gate(
         balanced_score, brier_score, baseline_brier_score
     )
+    quality_tier = classify_signal_quality_tier(
+        balanced_score, brier_score, baseline_brier_score, validation_count
+    )
     if not quality_gate_passed:
         signal = "OMIŃ / NISKA JAKOŚĆ"
         reason = (
@@ -243,6 +318,8 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     return {
         "signal": signal, "probability_up": probability,
         "quality_gate_passed": quality_gate_passed,
+        "quality_tier": quality_tier,
+        "quality_tier_is_shadow_only": quality_tier == "B_OBSERWACJA",
         "quality_min_balanced_accuracy": 0.52, "quality_max_brier": 0.25,
         "validation_accuracy": mean("accuracy"),
         "validation_balanced_accuracy": balanced_score,
@@ -255,6 +332,57 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon_value, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
+        "hyperparameter_shadow": {
+            "status": "ok",
+            "production_configuration": {"max_depth": 5, "min_samples_leaf": 8, "n_estimators": n_estimators},
+            "candidates": {
+                name: {
+                    "max_depth": params["max_depth"],
+                    "min_samples_leaf": params["min_samples_leaf"],
+                    "folds": len(tuning_fold_metrics[name]),
+                    "balanced_accuracy_mean": float(np.mean([m["balanced"] for m in tuning_fold_metrics[name]])) if tuning_fold_metrics[name] else None,
+                    "balanced_accuracy_worst": float(min(m["balanced"] for m in tuning_fold_metrics[name])) if tuning_fold_metrics[name] else None,
+                    "brier_mean": float(np.mean([m["brier"] for m in tuning_fold_metrics[name]])) if tuning_fold_metrics[name] else None,
+                    "brier_worst": float(max(m["brier"] for m in tuning_fold_metrics[name])) if tuning_fold_metrics[name] else None,
+                }
+                for name, params in tuning_candidates.items()
+            },
+            "diagnostic_only": True,
+            "promotion_allowed": False,
+            "promotion_note": "Wymagana walidacja zagnieżdżona lub osobny nietknięty okres OOS.",
+        },
+        "fold_stability": {
+            "folds": [
+                {
+                    "fold": index + 1,
+                    "random_forest_balanced_accuracy": metric["balanced"],
+                    "random_forest_brier": metric["brier"],
+                    "baseline_balanced_accuracy": metric["baseline_balanced"],
+                    "baseline_brier": metric["baseline_brier"],
+                    "logistic_balanced_accuracy": challenger_fold_metrics[index]["balanced"],
+                    "logistic_brier": challenger_fold_metrics[index]["brier"],
+                }
+                for index, metric in enumerate(fold_metrics)
+            ],
+            "random_forest_balanced_accuracy_std": float(np.std([m["balanced"] for m in fold_metrics])),
+            "random_forest_balanced_accuracy_worst": float(min(m["balanced"] for m in fold_metrics)),
+            "random_forest_brier_worst": float(max(m["brier"] for m in fold_metrics)),
+            "logistic_balanced_accuracy_std": float(np.std([m["balanced"] for m in challenger_fold_metrics])) if challenger_fold_metrics else None,
+            "logistic_balanced_accuracy_worst": float(min(m["balanced"] for m in challenger_fold_metrics)) if challenger_fold_metrics else None,
+            "logistic_brier_worst": float(max(m["brier"] for m in challenger_fold_metrics)) if challenger_fold_metrics else None,
+            "diagnostic_only": True,
+        },
+        "model_comparison": {
+            "status": "ok" if challenger_fold_metrics else "insufficient_folds",
+            "production_model": "RandomForestClassifier",
+            "challenger_model": "LogisticRegression",
+            "production_balanced_accuracy": balanced_score,
+            "production_brier": brier_score,
+            "challenger_balanced_accuracy": float(np.mean([m["balanced"] for m in challenger_fold_metrics])) if challenger_fold_metrics else None,
+            "challenger_brier": float(np.mean([m["brier"] for m in challenger_fold_metrics])) if challenger_fold_metrics else None,
+            "same_chronological_purged_folds": True,
+            "challenger_is_diagnostic_only": True,
+        },
         "validation_method": "3-fold expanding window; purged gap = forecast horizon",
         "oos_predictions": oos_predictions,
     }
@@ -1747,6 +1875,80 @@ def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
     return {"return_pct": float(ticker_returns.mean()), "tickers": int(len(ticker_returns)),
             "reason": "Średnia równo ważona skumulowanych zwrotów tickerów; transakcje każdego tickera są sekwencyjne."}
 
+
+
+def analyze_market_regime_performance(trades: pd.DataFrame, benchmark_history: pd.DataFrame,
+                                     sma_window: int = 50, return_window: int = 20) -> dict:
+    """Attribute OOS trade returns to bull/bear/sideways regimes known on signal date.
+
+    Regime inputs use only benchmark observations dated on or before each signal,
+    avoiding look-ahead. This is diagnostic and never changes trading eligibility.
+    """
+    empty = {"status": "insufficient_data", "regimes": {}, "assigned_trades": pd.DataFrame(),
+             "paper_trading_eligible": False, "reason": "Za mało danych do analizy faz rynku."}
+    required_trades = {"signal_date", "net_return_pct"}
+    required_benchmark = {"Date", "Close"}
+    if (not isinstance(trades, pd.DataFrame) or trades.empty
+            or not required_trades.issubset(trades.columns)
+            or not isinstance(benchmark_history, pd.DataFrame) or benchmark_history.empty
+            or not required_benchmark.issubset(benchmark_history.columns)):
+        return empty
+    try:
+        sma_n, return_n = int(sma_window), int(return_window)
+        if (isinstance(sma_window, bool) or float(sma_window) != sma_n or sma_n < 2
+                or isinstance(return_window, bool) or float(return_window) != return_n or return_n < 2):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "reason": "Nieprawidłowe okna klasyfikacji reżimu."}
+    benchmark = benchmark_history[["Date", "Close"]].copy()
+    benchmark["Date"] = pd.to_datetime(benchmark["Date"], errors="coerce", utc=True)
+    benchmark["Close"] = pd.to_numeric(benchmark["Close"], errors="coerce")
+    benchmark = benchmark.dropna().sort_values("Date").drop_duplicates("Date", keep="last").reset_index(drop=True)
+    if len(benchmark) < max(sma_n, return_n + 1) or (benchmark["Close"] <= 0).any():
+        return empty
+    benchmark["sma"] = benchmark["Close"].rolling(sma_n, min_periods=sma_n).mean()
+    benchmark["momentum"] = benchmark["Close"] / benchmark["Close"].shift(return_n) - 1
+    benchmark["regime"] = pd.Series(pd.NA, index=benchmark.index, dtype="object")
+    ready = benchmark["sma"].notna() & benchmark["momentum"].notna()
+    benchmark.loc[ready, "regime"] = "SIDEWAYS"
+    benchmark.loc[ready & (benchmark["Close"] > benchmark["sma"]) & (benchmark["momentum"] > 0.02), "regime"] = "BULL"
+    benchmark.loc[ready & (benchmark["Close"] < benchmark["sma"]) & (benchmark["momentum"] < -0.02), "regime"] = "BEAR"
+    d = trades.copy()
+    d["signal_date"] = pd.to_datetime(d["signal_date"], errors="coerce", utc=True)
+    d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
+    d = d.dropna(subset=["signal_date", "net_return_pct"]).copy()
+    d = d[np.isfinite(d["net_return_pct"]) & (d["net_return_pct"] >= -100)]
+    if d.empty:
+        return empty
+    regime_dates = benchmark["Date"].astype("int64").to_numpy()
+    trade_dates = d["signal_date"].astype("int64").to_numpy()
+    positions = np.searchsorted(regime_dates, trade_dates, side="right") - 1
+    valid = positions >= 0
+    d = d.loc[valid].copy()
+    positions = positions[valid]
+    if d.empty:
+        return empty
+    known_regime = benchmark.iloc[positions]["regime"].notna().to_numpy()
+    d = d.loc[known_regime].copy()
+    positions = positions[known_regime]
+    if d.empty:
+        return {**empty, "reason": "Daty sygnałów poprzedzają dostępny okres klasyfikacji benchmarku."}
+    d["market_regime"] = benchmark.iloc[positions]["regime"].to_numpy()
+    summaries = {}
+    for regime, group in d.groupby("market_regime"):
+        returns = group["net_return_pct"].astype(float)
+        gains = float(returns[returns > 0].sum())
+        losses = float(-returns[returns < 0].sum())
+        summaries[str(regime)] = {
+            "trades": int(len(group)),
+            "win_rate_pct": float((returns > 0).mean() * 100),
+            "mean_net_return_pct": float(returns.mean()),
+            "median_net_return_pct": float(returns.median()),
+            "profit_factor": gains / losses if losses > 0 else (float("inf") if gains > 0 else None),
+        }
+    return {"status": "ok", "regimes": summaries, "assigned_trades": d,
+            "paper_trading_eligible": False,
+            "reason": "Reżim wyznaczony wyłącznie z danych benchmarku dostępnych w dniu sygnału."}
 
 
 def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker: dict,
