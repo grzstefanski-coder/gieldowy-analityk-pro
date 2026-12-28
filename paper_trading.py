@@ -225,6 +225,25 @@ def advance_paper_portfolio(
             last = frame.iloc[-1]
             marks[str(ticker).upper()] = (float(last["Close"]), fx)
 
+    forecasts = forecasts if isinstance(forecasts, list) else []
+    exit_signals = {}
+    for forecast in forecasts:
+        if not isinstance(forecast, dict) or forecast.get("source") != "ML Agent":
+            continue
+        signal = str(forecast.get("latest_signal") or forecast.get("signal") or "").strip().upper()
+        if not signal.startswith("SPRZEDAJ"):
+            continue
+        signal_date = pd.to_datetime(
+            forecast.get("last_scanned_session") or forecast.get("signal_date"),
+            errors="coerce", utc=True,
+        )
+        ticker = str(forecast.get("ticker", "")).strip().upper()
+        if not ticker or pd.isna(signal_date):
+            continue
+        previous = exit_signals.get(ticker)
+        if previous is None or signal_date > previous:
+            exit_signals[ticker] = signal_date
+
     events = []
     remaining = []
     for position in current["positions"]:
@@ -247,6 +266,12 @@ def advance_paper_portfolio(
             trailing = _positive(position.get("trailing_stop_price")) or stop
             active_stop = max(stop, trailing)
             exit_price, reason = None, None
+            sell_signal_date = exit_signals.get(ticker)
+            entry_date = pd.to_datetime(position.get("entry_date"), errors="coerce", utc=True)
+            signal_exit_due = (
+                sell_signal_date is not None and not pd.isna(entry_date)
+                and sell_signal_date > entry_date and bar["Date"] > sell_signal_date
+            )
             if low <= active_stop:
                 # A gap below the active stop is filled at the worse session Open.
                 reason = "TRAILING_STOP" if active_stop > stop else "STOP"
@@ -254,6 +279,9 @@ def advance_paper_portfolio(
             elif high >= target:
                 # Do not assume price improvement on a gap above the target.
                 exit_price, reason = target, "TARGET"
+            elif signal_exit_due:
+                # A close-confirmed sell signal is executed at the next session Open.
+                exit_price, reason = float(bar["Open"]), "SIGNAL_EXIT"
             if exit_price is not None:
                 qty = float(position["quantity"])
                 proceeds = qty * exit_price * fx
@@ -284,7 +312,6 @@ def advance_paper_portfolio(
     current["cash"] = round(cash, 4)
 
     # Entry happens at the first available Open strictly after the signal session.
-    forecasts = forecasts if isinstance(forecasts, list) else []
     for forecast in forecasts:
         if not isinstance(forecast, dict) or current["halted"]:
             continue
