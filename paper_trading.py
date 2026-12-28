@@ -112,6 +112,23 @@ def _equity(state: dict, marks: dict[str, tuple[float, float]]) -> float:
     return total
 
 
+def _update_trailing_stop(position: dict, close: float) -> None:
+    """Ratchet a close-confirmed ATR trailing stop; never loosen the active stop."""
+    atr = _positive(position.get("atr_at_entry"))
+    entry = _positive(position.get("entry_price"))
+    if atr is None or entry is None or not np.isfinite(close) or close <= 0:
+        return
+    high_water = max(_positive(position.get("high_water_price")) or entry, float(close))
+    position["high_water_price"] = high_water
+    if high_water < entry + atr:
+        return
+    candidate = high_water - 2.0 * atr
+    initial_stop = _positive(position.get("stop_price"))
+    current_stop = _positive(position.get("trailing_stop_price")) or initial_stop
+    if initial_stop is not None and current_stop is not None:
+        position["trailing_stop_price"] = max(initial_stop, current_stop, candidate)
+
+
 def advance_paper_portfolio(
     state: dict | None,
     forecasts: list[dict],
@@ -194,10 +211,13 @@ def advance_paper_portfolio(
         for _, bar in later.iterrows():
             low, high = float(bar["Low"]), float(bar["High"])
             stop, target = float(position["stop_price"]), float(position["target_price"])
+            trailing = _positive(position.get("trailing_stop_price")) or stop
+            active_stop = max(stop, trailing)
             exit_price, reason = None, None
-            if low <= stop:
-                # A gap below the stop is filled at the worse session Open.
-                exit_price, reason = min(stop, float(bar["Open"])), "STOP"
+            if low <= active_stop:
+                # A gap below the active stop is filled at the worse session Open.
+                reason = "TRAILING_STOP" if active_stop > stop else "STOP"
+                exit_price = min(active_stop, float(bar["Open"]))
             elif high >= target:
                 # Do not assume price improvement on a gap above the target.
                 exit_price, reason = target, "TARGET"
@@ -218,6 +238,7 @@ def advance_paper_portfolio(
                 events.append(f"{ticker}: zamknięcie {reason}, wynik {pnl:.2f} PLN")
                 exited = True
                 break
+            _update_trailing_stop(position, float(bar["Close"]))
             position["last_processed_date"] = bar["Date"].isoformat()
         if not exited:
             last = frame.iloc[-1]
@@ -317,6 +338,7 @@ def advance_paper_portfolio(
             "entry_price": entry, "entry_fx_pln": fx,
             "entry_cost_pln": round(total_cost, 4), "entry_fee_pln": round(fee, 4),
             "stop_price": stop, "target_price": target, "atr_at_entry": atr,
+            "high_water_price": entry, "trailing_stop_price": stop,
             "last_processed_date": pd.Timestamp(entry_bar["Date"]).isoformat(),
             "market_value_pln": round(notional, 4), "status": "OPEN",
         }
@@ -338,6 +360,7 @@ def advance_paper_portfolio(
             })
             events.append(f"{ticker}: wejście i zamknięcie {reason} na świecy wejścia, wynik {pnl:.2f} PLN")
         else:
+            _update_trailing_stop(position, float(entry_bar["Close"]))
             current["positions"].append(position)
             events.append(f"{ticker}: otwarcie paper {qty:.6f} po {entry:.4f} {currency}")
     equity = _equity(current, marks)
