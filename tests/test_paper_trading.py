@@ -166,6 +166,37 @@ class ForwardPaperTradingTests(unittest.TestCase):
         total_exposure = sum(p["market_value_pln"] for p in state["positions"])
         self.assertLessEqual(total_exposure, state["equity_pln"] * 0.305)
 
+    def test_sell_signal_exits_at_next_session_open_not_signal_close(self):
+        history = self._history(sessions=22)
+        initial = self._forecast(history)
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [initial], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 1)
+
+        sell_update = dict(initial)
+        sell_update["latest_signal"] = "SPRZEDAJ / UNIKAJ"
+        sell_update["last_scanned_session"] = history.iloc[16]["Date"].isoformat()
+        state, _ = advance_paper_portfolio(
+            state, [sell_update], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[16]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 1)
+        self.assertEqual(state["closed_trades"], [])
+
+        history.loc[17, "Open"] = 103.0
+        history.loc[17, "High"] = 104.0
+        history.loc[17, "Low"] = 101.0
+        history.loc[17, "Close"] = 102.0
+        state, _ = advance_paper_portfolio(
+            state, [sell_update], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[17]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        self.assertEqual(state["closed_trades"][-1]["exit_reason"], "SIGNAL_EXIT")
+        self.assertEqual(state["closed_trades"][-1]["exit_price"], 103.0)
+
     def test_rejects_bad_price_history(self):
         history = self._history()
         history.loc[5, "High"] = 50.0
