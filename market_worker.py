@@ -561,10 +561,18 @@ def self_test() -> int:
     return 0 if ok else 1
 
 
+def is_work_report_window(now_utc: datetime | None = None) -> bool:
+    """Return true throughout the 15:00 hour in the Europe/Warsaw timezone."""
+    instant = now_utc or datetime.now(timezone.utc)
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=timezone.utc)
+    return instant.astimezone(ZoneInfo("Europe/Warsaw")).hour == 15
+
+
 def send_work_report() -> int:
     """Send the independent daily work report at 15:00 Europe/Warsaw."""
     local_now = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Warsaw"))
-    if local_now.hour != 15:
+    if not is_work_report_window():
         print(f"Raport pracy pominięty: lokalna godzina to {local_now:%H:%M}, wymagane 15:00.")
         return 0
     url, key = supabase_config()
@@ -590,7 +598,8 @@ def send_work_report() -> int:
     )
     activity = notification_state.get("work_activity", {})
     subject, body = format_work_report(
-        activity, stored_state["forecasts"], paper_state, report_day
+        activity, stored_state["forecasts"], paper_state, report_day,
+        paper_enabled=paper_enabled,
     )
     sent, reason = send_email(subject, body)
     print(f"DAILY WORK REPORT {report_day}: {'SENT' if sent else 'FAILED'} — {reason}")
