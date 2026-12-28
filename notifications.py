@@ -129,10 +129,10 @@ def update_work_activity(notification_state: dict, day: str, *,
     if not isinstance(activity, dict) or activity.get("date") != day:
         activity = {"date": day, **{key: 0 for key in keys}, "paper_events": []}
     for key, value in increments.items():
-        activity[key] = int(activity.get(key, 0)) + value
-    activity["calibration_samples"] = max(
-        int(activity.get("calibration_samples", 0)), increments["calibration_samples"]
-    )
+        if key == "calibration_samples":
+            activity[key] = max(int(activity.get(key, 0)), value)
+        else:
+            activity[key] = int(activity.get(key, 0)) + value
     events = paper_events if isinstance(paper_events, list) else []
     saved_events = activity.get("paper_events")
     if not isinstance(saved_events, list):
@@ -154,7 +154,7 @@ def reserve_work_report(notification_state: dict, day: str) -> bool:
 
 
 def format_work_report(activity: dict, forecasts: list, paper_state: dict,
-                       report_day: str) -> tuple[str, str]:
+                       report_day: str, paper_enabled: bool = True) -> tuple[str, str]:
     """Build the 15:00 operational and learning report from persisted daily counters."""
     stats = activity if isinstance(activity, dict) and activity.get("date") == report_day else {}
     completed = [
@@ -171,11 +171,14 @@ def format_work_report(activity: dict, forecasts: list, paper_state: dict,
     state = paper_state if isinstance(paper_state, dict) else {}
     positions = state.get("positions") if isinstance(state.get("positions"), list) else []
     closed_trades = state.get("closed_trades") if isinstance(state.get("closed_trades"), list) else []
-    try:
-        equity_text = f"{float(state.get('equity_pln', state.get('cash', 0))):,.2f} PLN"
-        cash_text = f"{float(state.get('cash', 0)):,.2f} PLN"
-    except (TypeError, ValueError, OverflowError):
-        equity_text, cash_text = "n/d", "n/d"
+    if paper_enabled:
+        try:
+            equity_text = f"{float(state.get('equity_pln', state.get('cash', 0))):,.2f} PLN"
+            cash_text = f"{float(state.get('cash', 0)):,.2f} PLN"
+        except (TypeError, ValueError, OverflowError):
+            equity_text, cash_text = "n/d", "n/d"
+    else:
+        equity_text, cash_text = "wyłączony", "wyłączony"
     events = stats.get("paper_events") if isinstance(stats.get("paper_events"), list) else []
     lines = [
         f"Raport pracy agenta — {report_day} (Europe/Warsaw, godz. 15:00)",
@@ -208,6 +211,7 @@ def format_work_report(activity: dict, forecasts: list, paper_state: dict,
     )
     lines.extend([
         "", "PORTFEL TESTOWY",
+        f"- Status: {'AKTYWNY' if paper_enabled else 'WYŁĄCZONY — brak migracji paper_portfolio'}",
         f"- Wartość portfela: {equity_text}",
         f"- Gotówka: {cash_text}",
         f"- Otwarte pozycje: {len(positions)}",
