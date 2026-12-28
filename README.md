@@ -88,6 +88,7 @@ Aby uruchomić osobny, trwały portfel testowy, wykonaj jednorazowo w Supabase S
 - Wejście jest księgowane po pierwszym dziennym Open ściśle po dacie sygnału; nigdy po cenie z sesji, która wygenerowała sygnał.
 - Wielkość pozycji wynika z budżetu ryzyka 1% kapitału, początkowego stopu 2 ATR, limitu 20% kapitału na pozycję i 40% na rynek.
 - Maksymalnie 5 równoczesnych pozycji; bez dźwigni i bez krótkiej sprzedaży.
+- Dodatkowo łączna ekspozycja na pozycje o 60-sesyjnej korelacji co najmniej 0,85 jest ograniczona do 30% equity; korelacja wymaga co najmniej 30 wspólnych obserwacji i jest liczona wyłącznie z danych dostępnych do dnia decyzji.
 - Cel modelowy wynosi 3 ATR. Po zamknięciu sesji z zyskiem co najmniej 1 ATR uruchamia się kroczący stop: najwyższe potwierdzone zamknięcie minus 2 ATR. Stop może się tylko podnosić, nigdy luzować. Przy luce przez stop przyjmowana jest gorsza cena otwarcia. Gdy dzienna świeca dotknie jednocześnie aktywnego stopu i celu, przyjmowane jest konserwatywnie, że stop zadziałał pierwszy.
 - Prowizja modelowa wynosi 0,1% przy wejściu i 0,1% przy wyjściu. Waluty obce są przeliczane na PLN po kursie Yahoo Finance z weryfikowalną datą, nie starszym niż 5 dni kalendarzowych; przy braku świeżego kursu nowe wejście jest pomijane.
 - Blokada nowych wejść następuje po obsunięciu kapitału o 15% od szczytu.
