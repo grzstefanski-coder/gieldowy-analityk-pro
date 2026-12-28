@@ -219,3 +219,51 @@ def fetch_symbol_intelligence(symbol: str, now: datetime | None = None,
         "fundamentals": facts, "news": headlines, "last_attempt_at": _iso(current),
         "status": status, "errors": errors,
     }
+
+
+def format_intelligence_digest(state: Any, now: datetime | None = None,
+                               max_headlines: int = 6) -> str:
+    """Create a concise, recent-headline-only digest for the daily email report."""
+    if not isinstance(state, dict):
+        return ""
+    symbols = state.get("symbols", {})
+    if not isinstance(symbols, dict) or not symbols:
+        return "Automatyczne fundamenty i wiadomości: brak zapisanych danych."
+    current = _utc_now(now)
+    coverage = sum(
+        1 for item in symbols.values()
+        if isinstance(item, dict) and item.get("fundamentals")
+    )
+    headlines = []
+    for ticker, record in symbols.items():
+        if not isinstance(record, dict):
+            continue
+        for item in record.get("news", []) if isinstance(record.get("news"), list) else []:
+            if not isinstance(item, dict) or not item.get("title"):
+                continue
+            try:
+                published = datetime.fromisoformat(str(item.get("published_at")).replace("Z", "+00:00"))
+                if published.tzinfo is None:
+                    published = published.replace(tzinfo=timezone.utc)
+                published = published.astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                continue
+            age = current - published
+            if age < timedelta(0) or age > timedelta(days=7):
+                continue
+            headlines.append((published, str(ticker), item))
+    headlines.sort(key=lambda row: row[0], reverse=True)
+    lines = [
+        "AUTOMATYCZNE FUNDAMENTY I WIADOMOŚCI (Yahoo Finance)",
+        f"Pokrycie fundamentalne: {coverage}/{len(symbols)} instrumentów w pamięci cache.",
+        "Nagłówki opublikowane w ostatnich 7 dniach:",
+    ]
+    if not headlines:
+        lines.append("- Brak nagłówków z wiarygodną datą publikacji w ostatnich 7 dniach.")
+    else:
+        for published, ticker, item in headlines[:max(0, int(max_headlines))]:
+            publisher = f" — {item['publisher']}" if item.get("publisher") else ""
+            url = f" ({item['url']})" if item.get("url") else ""
+            lines.append(f"- {ticker}: {item['title']}{publisher}; {published:%Y-%m-%d %H:%M} UTC{url}")
+    lines.append("Dane mają charakter informacyjny i nie zmieniają samodzielnie sygnałów transakcyjnych.")
+    return "\\n".join(lines)
