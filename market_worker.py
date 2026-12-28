@@ -566,8 +566,20 @@ def has_forecast_for_session(forecasts: list[dict], symbol: str,
     return False
 
 
+def self_test_ready(notification_schema: bool, paper_enabled: bool,
+                    yahoo_successes: int, smtp_configured: bool) -> bool:
+    """Require persistent ledgers, working email configuration and broad quote coverage."""
+    try:
+        count = int(yahoo_successes)
+        if isinstance(yahoo_successes, bool) or float(yahoo_successes) != count:
+            return False
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return bool(notification_schema and paper_enabled and smtp_configured and 3 <= count <= 4)
+
+
 def self_test() -> int:
-    """Read-only health check for Supabase tables and one Yahoo Finance symbol per market."""
+    """Read-only health check for Supabase tables, SMTP and one Yahoo symbol per market."""
     url, key = supabase_config()
     forecast_state = load_forecast_state(url, key)
     print(
@@ -581,6 +593,8 @@ def self_test() -> int:
         f"otwarte={len(paper_state.get('positions', []))}; "
         f"zamknięte={len(paper_state.get('closed_trades', []))}"
     )
+    smtp_configured = email_settings() is not None
+    print(f"SMTP: {'SKONFIGUROWANY' if smtp_configured else 'BRAK KONFIGURACJI'}")
     probes = {"GPW": "PKN.WA", "USA": "AAPL", "Europa": "SAP.DE", "Japonia": "8031.T"}
     successes = 0
     for market, symbol in probes.items():
@@ -595,7 +609,10 @@ def self_test() -> int:
                 successes += 1
         except Exception as exc:
             print(f"YAHOO {market} {symbol}: BŁĄD {type(exc).__name__}: {exc}")
-    ok = forecast_state["notifications_enabled"] and paper_enabled and successes >= 3
+    ok = self_test_ready(
+        forecast_state["notifications_enabled"], paper_enabled,
+        successes, smtp_configured,
+    )
     print(
         f"SELF-TEST: {'PASS' if ok else 'FAIL'}; rynki={successes}/4; "
         "odczyt Supabase bez zapisu i bez transakcji."
