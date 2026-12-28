@@ -16,7 +16,11 @@ import requests
 import yfinance as yf
 
 from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, train_horizon_suite, calibrate_probability, detect_breakout_setup, score_breakout_candidate, analyze_breakout_context, analyze_trend_momentum, assess_breakout_risk_reward, assess_liquidity_quality, validate_market_data, apply_trend_buy_filter, apply_volatility_buy_filter, apply_market_regime_buy_filter
-from notifications import email_settings, send_email, reserve_instant_alert, reserve_daily_report, format_opportunity_alert, format_daily_report
+from notifications import (
+    email_settings, send_email, reserve_instant_alert, reserve_daily_report,
+    format_opportunity_alert, format_daily_report, update_work_activity,
+    reserve_work_report, format_work_report,
+)
 from paper_trading import empty_paper_state, advance_paper_portfolio
 
 HORIZON = 10
@@ -557,6 +561,42 @@ def self_test() -> int:
     return 0 if ok else 1
 
 
+def send_work_report() -> int:
+    """Send the independent daily work report at 15:00 Europe/Warsaw."""
+    local_now = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Warsaw"))
+    if local_now.hour != 15:
+        print(f"Raport pracy pominięty: lokalna godzina to {local_now:%H:%M}, wymagane 15:00.")
+        return 0
+    url, key = supabase_config()
+    stored_state = load_forecast_state(url, key)
+    if not stored_state.get("notifications_enabled"):
+        print("Raport pracy nie został wysłany: brak kolumny notification_state w Supabase.")
+        return 1
+    if email_settings() is None:
+        print("Raport pracy nie został wysłany: brak konfiguracji SMTP.")
+        return 1
+    paper_state, _, paper_enabled = load_paper_state(url, key)
+    if not paper_enabled:
+        paper_state = empty_paper_state()
+    notification_state = stored_state.get("notification_state", {})
+    report_day = local_now.date().isoformat()
+    if not reserve_work_report(notification_state, report_day):
+        print(f"Raport pracy za {report_day} został już wysłany lub zarezerwowany.")
+        return 0
+    save_forecasts(
+        url, key, stored_state["forecasts"],
+        expected_updated_at=stored_state["updated_at"],
+        notification_state=notification_state,
+    )
+    activity = notification_state.get("work_activity", {})
+    subject, body = format_work_report(
+        activity, stored_state["forecasts"], paper_state, report_day
+    )
+    sent, reason = send_email(subject, body)
+    print(f"DAILY WORK REPORT {report_day}: {'SENT' if sent else 'FAILED'} — {reason}")
+    return 0 if sent else 1
+
+
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
@@ -571,6 +611,9 @@ def run() -> int:
     daily_report_email = None
     notifications_changed = False
     today_utc = datetime.now(timezone.utc).date().isoformat()
+    today_local = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Warsaw")).date().isoformat()
+    symbols_checked = models_trained = resolved_today = daily_wins = daily_losses = 0
+    calibration_applied = calibration_samples = 0
     if notifications_enabled and smtp_configured:
         if notification_state.get("alert_date") != today_utc:
             notification_state["alert_date"] = today_utc
@@ -613,6 +656,7 @@ def run() -> int:
             except Exception as exc:
                 print(f"{market} benchmark {benchmark_symbol}: błąd {type(exc).__name__}: {exc}")
         for symbol in symbols_to_scan:
+            symbols_checked += 1
             try:
                 raw = yf.download(symbol, period="3y", interval="1d", auto_adjust=True,
                                   progress=False, threads=False, timeout=20)
@@ -626,8 +670,24 @@ def run() -> int:
                     errors += 1
                     continue
                 histories_for_paper[symbol] = hist.copy()
+                before_outcomes = {
+                    str(item.get("id")): item.get("status")
+                    for item in forecasts
+                    if isinstance(item, dict)
+                    and str(item.get("ticker", "")).strip().upper() == symbol.upper()
+                    and item.get("source") == "ML Agent"
+                }
                 if evaluate_matured(forecasts, symbol, hist):
                     evaluated += 1
+                    for item in forecasts:
+                        if not isinstance(item, dict) or str(item.get("ticker", "")).strip().upper() != symbol.upper():
+                            continue
+                        old_status = before_outcomes.get(str(item.get("id")))
+                        new_status = item.get("status")
+                        if old_status not in ("Trafna", "Nietrafna") and new_status in ("Trafna", "Nietrafna"):
+                            resolved_today += 1
+                            daily_wins += int(new_status == "Trafna")
+                            daily_losses += int(new_status == "Nietrafna")
                 if market not in active_set or not has_current_session_bar(hist, market):
                     continue
                 quality = validate_signal_history(hist)
@@ -642,6 +702,7 @@ def run() -> int:
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
+                models_trained += 1
                 horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
@@ -654,6 +715,8 @@ def run() -> int:
                     print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
                     continue
                 calibration = calibrate_probability(raw_probability, forecasts)
+                calibration_applied += int(bool(calibration.get("applied")))
+                calibration_samples = max(calibration_samples, int(calibration.get("samples", 0) or 0))
                 probability = calibration.get("probability")
                 if probability is None:
                     probability = raw_probability
@@ -785,6 +848,17 @@ def run() -> int:
             forecasts, today_utc, added=added, evaluated=evaluated, errors=errors
         )
         notifications_changed = True
+    if notifications_enabled:
+        update_work_activity(
+            notification_state, today_local, runs=1,
+            symbols_checked=symbols_checked, models_trained=models_trained,
+            forecasts_added=added, forecasts_updated=updated,
+            forecasts_evaluated=resolved_today, wins=daily_wins, losses=daily_losses,
+            errors=errors, calibration_applied=calibration_applied,
+            calibration_samples=calibration_samples, paper_events=paper_events,
+        )
+        notifications_changed = True
+
     if added or updated or evaluated or notifications_changed:
         if not isinstance(forecasts, list) or any(not isinstance(item, dict) for item in forecasts):
             raise RuntimeError("Odmowa zapisu: dziennik prognoz zawiera nieprawidłowe rekordy.")
@@ -808,6 +882,8 @@ def run() -> int:
 
 if __name__ == "__main__":
     try:
+        if "--daily-work-report" in sys.argv:
+            sys.exit(send_work_report())
         sys.exit(self_test() if "--self-test" in sys.argv else run())
     except Exception as exc:
         print(f"FATAL: {type(exc).__name__}: {exc}")
