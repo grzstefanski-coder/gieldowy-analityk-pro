@@ -7,6 +7,77 @@ from notifications import (
 )
 
 
+class DailyWorkReportTests(unittest.TestCase):
+    def test_activity_accumulates_and_resets_by_polish_local_day(self):
+        from notifications import update_work_activity
+        state = {}
+        first = update_work_activity(
+            state, "2026-12-28", runs=2, symbols_checked=8,
+            models_trained=4, forecasts_added=1, forecasts_evaluated=2,
+            wins=1, losses=1, paper_events=["OPEN AAPL"],
+        )
+        self.assertEqual(first["runs"], 2)
+        second = update_work_activity(
+            state, "2026-12-28", runs=1, symbols_checked=3,
+            calibration_applied=1, calibration_samples=45,
+        )
+        self.assertEqual(second["runs"], 3)
+        self.assertEqual(second["symbols_checked"], 11)
+        self.assertEqual(second["calibration_samples"], 45)
+        next_day = update_work_activity(state, "2026-12-29", runs=1)
+        self.assertEqual(next_day["runs"], 1)
+        self.assertEqual(next_day["symbols_checked"], 0)
+
+    def test_activity_rejects_negative_or_boolean_counters(self):
+        from notifications import update_work_activity
+        for kwargs in ({"runs": -1}, {"models_trained": True}, {"errors": 1.5}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    update_work_activity({}, "2026-12-28", **kwargs)
+
+    def test_work_report_is_idempotently_reserved_once_per_day(self):
+        from notifications import reserve_work_report
+        state = {}
+        self.assertTrue(reserve_work_report(state, "2026-12-28"))
+        self.assertFalse(reserve_work_report(state, "2026-12-28"))
+        self.assertTrue(reserve_work_report(state, "2026-12-29"))
+
+    def test_work_report_explains_actual_learning_and_portfolio_state(self):
+        from notifications import format_work_report
+        activity = {
+            "date": "2026-12-28", "runs": 12, "symbols_checked": 18,
+            "models_trained": 4, "forecasts_added": 2, "forecasts_updated": 1,
+            "forecasts_evaluated": 2, "wins": 1, "losses": 1, "errors": 0,
+            "calibration_applied": 1, "calibration_samples": 45,
+            "paper_events": ["OPEN AAPL"],
+        }
+        forecasts = [
+            {"source": "ML Agent", "status": "Trafna"},
+            {"source": "ML Agent", "status": "Nietrafna"},
+        ]
+        paper = {
+            "equity_pln": 2050, "cash": 1500, "positions": [{"ticker": "AAPL"}],
+            "closed_trades": [], "halted": False,
+        }
+        subject, body = format_work_report(activity, forecasts, paper, "2026-12-28")
+        self.assertIn("raport pracy", subject.lower())
+        self.assertIn("Uruchomienia skanera: 12", body)
+        self.assertIn("1 trafnych i 1 nietrafnych", body)
+        self.assertIn("Kalibracja Platt: zastosowana w 1", body)
+        self.assertIn("Wartość portfela: 2,050.00 PLN", body)
+        self.assertIn("OPEN AAPL", body)
+        self.assertIn("Agent nie zmienia samodzielnie kodu", body)
+
+    def test_work_report_does_not_claim_learning_without_new_outcomes(self):
+        from notifications import format_work_report
+        _, body = format_work_report(
+            {"date": "2026-12-28", "runs": 1, "forecasts_evaluated": 0},
+            [], {"cash": 2000, "positions": [], "closed_trades": []},
+            "2026-12-28",
+        )
+        self.assertIn("nie dojrzała żadna nowa prognoza", body)
+
+
 class NotificationConfigurationTests(unittest.TestCase):
     def test_email_is_disabled_without_all_required_secrets(self):
         self.assertIsNone(email_settings({}))
