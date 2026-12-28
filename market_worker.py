@@ -704,6 +704,7 @@ def run() -> int:
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
                     existing["latest_quality_tier"] = result.get("quality_tier", "C_ODRZUCENIE")
                     existing["latest_model_comparison"] = result.get("model_comparison", {})
+                    existing["latest_hyperparameter_shadow"] = result.get("hyperparameter_shadow", {})
                     existing["horizon_models"] = horizon_models
                     existing["breakout"] = breakout
                     updated += 1
@@ -726,6 +727,7 @@ def run() -> int:
                         "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
                         "quality_tier": result.get("quality_tier", "C_ODRZUCENIE"),
                         "model_comparison": result.get("model_comparison", {}),
+                        "hyperparameter_shadow": result.get("hyperparameter_shadow", {}),
                         "horizon_models": horizon_models,
                         "breakout": breakout,
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
