@@ -543,13 +543,15 @@ class ExchangeSessionHoursTests(unittest.TestCase):
 
 
 class PostCloseSignalWindowTests(unittest.TestCase):
-    def test_scanner_window_starts_after_close_not_during_session(self):
+    def test_scanner_window_starts_after_close_and_remains_open_for_late_cron_runs(self):
         from market_worker import market_scan_window
         # Winter local times: NY 16:15, Tokyo 15:45, Warsaw 17:15, Berlin 17:45.
         self.assertTrue(market_scan_window("USA", datetime(2026, 12, 28, 21, 15, tzinfo=timezone.utc)))
         self.assertTrue(market_scan_window("Japonia", datetime(2026, 12, 28, 6, 45, tzinfo=timezone.utc)))
         self.assertTrue(market_scan_window("GPW", datetime(2026, 12, 28, 16, 15, tzinfo=timezone.utc)))
         self.assertTrue(market_scan_window("Europa", datetime(2026, 12, 28, 16, 45, tzinfo=timezone.utc)))
+        # Later scheduled runs must still scan if the post-close run was delayed.
+        self.assertTrue(market_scan_window("USA", datetime(2026, 12, 29, 2, 0, tzinfo=timezone.utc)))
         self.assertFalse(market_scan_window("USA", datetime(2026, 12, 28, 20, 0, tzinfo=timezone.utc)))
 
     def test_scanner_window_rejects_weekends_and_unknown_markets(self):
