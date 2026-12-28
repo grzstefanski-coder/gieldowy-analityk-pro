@@ -542,6 +542,15 @@ class ExchangeSessionHoursTests(unittest.TestCase):
         self.assertFalse(market_is_open("GPW", datetime(2026, 12, 28, 16, 5, tzinfo=timezone.utc)))
 
 
+class WarsawDailyWorkReportWindowTests(unittest.TestCase):
+    def test_report_window_tracks_cet_and_cest(self):
+        from market_worker import is_work_report_window
+        self.assertTrue(is_work_report_window(datetime(2026, 12, 28, 14, 0, tzinfo=timezone.utc)))
+        self.assertTrue(is_work_report_window(datetime(2026, 7, 6, 13, 0, tzinfo=timezone.utc)))
+        self.assertFalse(is_work_report_window(datetime(2026, 12, 28, 13, 0, tzinfo=timezone.utc)))
+        self.assertFalse(is_work_report_window(datetime(2026, 7, 6, 14, 0, tzinfo=timezone.utc)))
+
+
 class PostCloseSignalWindowTests(unittest.TestCase):
     def test_scanner_window_starts_after_close_not_during_session(self):
         from market_worker import market_scan_window
