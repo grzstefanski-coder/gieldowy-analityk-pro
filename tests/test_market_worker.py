@@ -565,8 +565,10 @@ class ScannerWorkloadControlTests(unittest.TestCase):
     def test_market_data_downloads_have_finite_timeout(self):
         import inspect
         import market_worker
-        source = inspect.getsource(market_worker.run) + inspect.getsource(market_worker.self_test)
-        self.assertGreaterEqual(source.count("timeout=20"), 2)
+        source = inspect.getsource(market_worker.download_yahoo_history)
+        self.assertIn("timeout: int = 20", source)
+        self.assertIn("timeout=timeout_value", source)
+        self.assertIn("timeout_value < 1 or timeout_value > 60", source)
 
 
 class SupabaseOptimisticConcurrencyTests(unittest.TestCase):
