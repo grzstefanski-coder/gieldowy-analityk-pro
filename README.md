@@ -61,6 +61,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - Każda nowa i odświeżana prognoza zachowuje spójny snapshot metryk walidacji, porównania modeli, stabilności foldów i parametrów eksperymentalnych; pełne tablice predykcji OOS nie są kopiowane do dziennika.
 - Pobieranie danych Yahoo Finance ma ograniczone ponowienia przy błędach przejściowych i pustych odpowiedziach, z limitami prób oraz timeoutu.
 - Skaner nie trenuje ponownie modeli dla tego samego tickera i już przetworzonej dziennej sesji; ponawia analizę, jeśli nie ma zapisanego znacznika przetworzenia.
+- Polecenie `python market_worker.py --self-test` sprawdza Supabase, migrację portfela testowego, konfigurację SMTP i dostępność notowań co najmniej trzech z czterech rynków.
 
 ## Wdrożenie i ograniczenia
 - Aplikacja jest wdrożona w Streamlit Community Cloud z repozytorium GitHub.
