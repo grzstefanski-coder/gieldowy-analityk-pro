@@ -557,6 +557,20 @@ def self_test() -> int:
     return 0 if ok else 1
 
 
+def model_diagnostics_snapshot(result: dict) -> dict:
+    """Keep a compact, consistent snapshot of ML validation diagnostics per forecast."""
+    if not isinstance(result, dict):
+        return {}
+    keys = (
+        "quality_tier", "quality_gate_passed",
+        "validation_balanced_accuracy", "validation_brier",
+        "baseline_balanced_accuracy", "baseline_brier",
+        "training_rows", "validation_rows", "validation_folds",
+        "model_comparison", "fold_stability", "hyperparameter_shadow",
+    )
+    return {key: result.get(key) for key in keys if key in result}
+
+
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
@@ -642,6 +656,7 @@ def run() -> int:
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
+                model_diagnostics = model_diagnostics_snapshot(result)
                 horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
@@ -705,6 +720,17 @@ def run() -> int:
                     existing["latest_quality_tier"] = result.get("quality_tier", "C_ODRZUCENIE")
                     existing["latest_model_comparison"] = result.get("model_comparison", {})
                     existing["latest_hyperparameter_shadow"] = result.get("hyperparameter_shadow", {})
+                    existing["latest_fold_stability"] = result.get("fold_stability", {})
+                    existing["latest_model_diagnostics"] = model_diagnostics
+                    existing["latest_validation_metrics"] = {
+                        "balanced_accuracy": result.get("validation_balanced_accuracy"),
+                        "brier": result.get("validation_brier"),
+                        "baseline_balanced_accuracy": result.get("baseline_balanced_accuracy"),
+                        "baseline_brier": result.get("baseline_brier"),
+                        "training_rows": result.get("training_rows"),
+                        "validation_rows": result.get("validation_rows"),
+                        "validation_folds": result.get("validation_folds"),
+                    }
                     existing["horizon_models"] = horizon_models
                     existing["breakout"] = breakout
                     updated += 1
@@ -728,6 +754,17 @@ def run() -> int:
                         "quality_tier": result.get("quality_tier", "C_ODRZUCENIE"),
                         "model_comparison": result.get("model_comparison", {}),
                         "hyperparameter_shadow": result.get("hyperparameter_shadow", {}),
+                        "fold_stability": result.get("fold_stability", {}),
+                        "model_diagnostics": model_diagnostics,
+                        "validation_metrics": {
+                            "balanced_accuracy": result.get("validation_balanced_accuracy"),
+                            "brier": result.get("validation_brier"),
+                            "baseline_balanced_accuracy": result.get("baseline_balanced_accuracy"),
+                            "baseline_brier": result.get("baseline_brier"),
+                            "training_rows": result.get("training_rows"),
+                            "validation_rows": result.get("validation_rows"),
+                            "validation_folds": result.get("validation_folds"),
+                        },
                         "horizon_models": horizon_models,
                         "breakout": breakout,
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
