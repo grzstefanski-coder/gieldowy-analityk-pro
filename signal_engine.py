@@ -9,6 +9,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
 from sklearn.metrics import (
     accuracy_score, balanced_accuracy_score, brier_score_loss, precision_score,
 )
@@ -189,6 +191,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     test_size = max(30, len(labelled) // 8)
     splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon_value)
     fold_metrics = []
+    challenger_fold_metrics = []
     oos_predictions = []
     validation_count = 0
     last_train_count = 0
@@ -207,6 +210,26 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         y_true = valid["target"].astype(int)
         probabilities = model.predict_proba(valid[FEATURES])[:, list(model.classes_).index(1)]
         y_pred = (probabilities >= 0.5).astype(int)
+
+        # Challenger is evaluated on exactly the same purged chronological folds.
+        # It is diagnostic only and never supplies production or paper orders.
+        challenger = Pipeline([
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scaler", StandardScaler()),
+            ("logistic", LogisticRegression(
+                C=0.1, class_weight="balanced", max_iter=1000,
+                solver="lbfgs", random_state=42,
+            )),
+        ])
+        challenger.fit(train[FEATURES], train["target"].astype(int))
+        challenger_probabilities = challenger.predict_proba(valid[FEATURES])[
+            :, list(challenger.classes_).index(1)
+        ]
+        challenger_predictions = (challenger_probabilities >= 0.5).astype(int)
+        challenger_fold_metrics.append({
+            "balanced": float(balanced_accuracy_score(y_true, challenger_predictions)),
+            "brier": float(brier_score_loss(y_true, challenger_probabilities)),
+        })
         for row_position, probability_value, target_value in zip(
                 valid.index.to_list(), probabilities, y_true.to_numpy()):
             session_value = (pd.Timestamp(data.iloc[int(row_position)]["Date"]).isoformat()
@@ -283,6 +306,17 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon_value, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
+        "model_comparison": {
+            "status": "ok" if challenger_fold_metrics else "insufficient_folds",
+            "production_model": "RandomForestClassifier",
+            "challenger_model": "LogisticRegression",
+            "production_balanced_accuracy": balanced_score,
+            "production_brier": brier_score,
+            "challenger_balanced_accuracy": float(np.mean([m["balanced"] for m in challenger_fold_metrics])) if challenger_fold_metrics else None,
+            "challenger_brier": float(np.mean([m["brier"] for m in challenger_fold_metrics])) if challenger_fold_metrics else None,
+            "same_chronological_purged_folds": True,
+            "challenger_is_diagnostic_only": True,
+        },
         "validation_method": "3-fold expanding window; purged gap = forecast horizon",
         "oos_predictions": oos_predictions,
     }
