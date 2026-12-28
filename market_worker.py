@@ -1086,7 +1086,7 @@ def run() -> int:
         )
         daily_report_email = (
             report_subject,
-            report_body + "\\n\\n" + intelligence_digest,
+            report_body + "\n\n" + intelligence_digest,
         )
         notifications_changed = True
     if notifications_enabled:
