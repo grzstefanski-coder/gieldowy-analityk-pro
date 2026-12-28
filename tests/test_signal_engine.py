@@ -1540,6 +1540,33 @@ class MultiHorizonLearningTests(unittest.TestCase):
             [row["signal_date"] for row in predictions], utc=True
         ).normalize())))
 
+    def test_market_regime_attribution_uses_only_data_available_on_signal_date(self):
+        from signal_engine import analyze_market_regime_performance
+
+        dates = pd.bdate_range("2024-01-01", periods=100)
+        close = np.r_[np.linspace(100, 140, 50), np.linspace(140, 80, 50)]
+        benchmark = pd.DataFrame({"Date": dates, "Close": close})
+        trades = pd.DataFrame({
+            "signal_date": [dates[60], dates[90]],
+            "net_return_pct": [2.0, -1.0],
+        })
+        result = analyze_market_regime_performance(trades, benchmark)
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["paper_trading_eligible"])
+        self.assertEqual(sum(v["trades"] for v in result["regimes"].values()), 2)
+        assigned = result["assigned_trades"]
+        self.assertEqual(len(assigned), 2)
+        self.assertTrue(set(assigned["market_regime"]).issubset({"BULL", "BEAR", "SIDEWAYS"}))
+
+    def test_market_regime_attribution_rejects_short_benchmark(self):
+        from signal_engine import analyze_market_regime_performance
+
+        trades = pd.DataFrame({"signal_date": [pd.Timestamp("2025-01-01")], "net_return_pct": [1.0]})
+        benchmark = pd.DataFrame({"Date": pd.bdate_range("2025-01-01", periods=20), "Close": np.arange(100, 120)})
+        result = analyze_market_regime_performance(trades, benchmark)
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertFalse(result["paper_trading_eligible"])
+
     def test_oos_strategy_benchmark_rejects_invalid_cost_and_horizon(self):
         from signal_engine import compare_oos_strategy_benchmarks
 
