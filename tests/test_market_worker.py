@@ -430,6 +430,34 @@ class MarketHistoryTypeAndSchemaTests(unittest.TestCase):
         self.assertFalse(has_current_session_bar([{"Date": "2026-12-28"}], "GPW", now))
 
 
+class FreshFxRateTests(unittest.TestCase):
+    def test_accepts_recent_dated_fx_close(self):
+        from market_worker import latest_fresh_fx_rate
+        frame = pd.DataFrame(
+            {"Close": [4.01, 4.02]},
+            index=pd.to_datetime(["2026-12-24", "2026-12-28"], utc=True),
+        )
+        self.assertAlmostEqual(
+            latest_fresh_fx_rate(frame, as_of="2026-12-28T15:00:00Z"), 4.02
+        )
+
+    def test_rejects_stale_undated_and_future_fx_quotes(self):
+        from market_worker import latest_fresh_fx_rate
+        stale = pd.DataFrame(
+            {"Close": [4.0]},
+            index=pd.to_datetime(["2026-12-20"], utc=True),
+        )
+        undated = pd.DataFrame({"Close": [4.0]})
+        future = pd.DataFrame(
+            {"Close": [4.0]},
+            index=pd.to_datetime(["2026-12-29"], utc=True),
+        )
+        cutoff = "2026-12-28T15:00:00Z"
+        self.assertIsNone(latest_fresh_fx_rate(stale, as_of=cutoff, max_age_days=5))
+        self.assertIsNone(latest_fresh_fx_rate(undated, as_of=cutoff))
+        self.assertIsNone(latest_fresh_fx_rate(future, as_of=cutoff))
+
+
 class ScannerWorkloadControlTests(unittest.TestCase):
     def test_closed_markets_only_download_tickers_with_pending_forecasts(self):
         import inspect
