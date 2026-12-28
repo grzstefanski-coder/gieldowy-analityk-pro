@@ -702,6 +702,8 @@ def run() -> int:
                     existing["market_regime"] = benchmark_trend.get("trend_state", "BRAK DANYCH")
                     existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
+                    existing["latest_quality_tier"] = result.get("quality_tier", "C_ODRZUCENIE")
+                    existing["latest_model_comparison"] = result.get("model_comparison", {})
                     existing["horizon_models"] = horizon_models
                     existing["breakout"] = breakout
                     updated += 1
@@ -722,6 +724,8 @@ def run() -> int:
                         "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
                         "validation_brier": result.get("validation_brier"),
                         "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
+                        "quality_tier": result.get("quality_tier", "C_ODRZUCENIE"),
+                        "model_comparison": result.get("model_comparison", {}),
                         "horizon_models": horizon_models,
                         "breakout": breakout,
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
