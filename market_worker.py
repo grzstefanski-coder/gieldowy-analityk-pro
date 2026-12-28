@@ -711,7 +711,6 @@ def run() -> int:
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
                 result = train_and_signal(hist, horizon=HORIZON)
-                models_trained += 1
                 horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
@@ -723,6 +722,7 @@ def run() -> int:
                 if raw_probability is None:
                     print(f"{market} {symbol}: {result.get('reason', 'brak prognozy')}")
                     continue
+                models_trained += 1
                 calibration = calibrate_probability(raw_probability, forecasts)
                 calibration_applied += int(bool(calibration.get("applied")))
                 calibration_samples = max(calibration_samples, int(calibration.get("samples", 0) or 0))
