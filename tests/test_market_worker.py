@@ -644,6 +644,15 @@ class PostCloseSignalWindowTests(unittest.TestCase):
         self.assertFalse(market_scan_window("USA", datetime(2026, 12, 26, 21, 15, tzinfo=timezone.utc)))
         self.assertFalse(market_scan_window("UNKNOWN", datetime(2026, 12, 28, 21, 15, tzinfo=timezone.utc)))
 
+    def test_scanner_window_respects_summer_dst_offsets(self):
+        from market_worker import market_scan_window
+        # Summer local times: New York 16:15 EDT, Warsaw 17:15 CEST,
+        # Berlin 17:45 CEST; Tokyo has no DST.
+        self.assertTrue(market_scan_window("USA", datetime(2026, 7, 6, 20, 15, tzinfo=timezone.utc)))
+        self.assertTrue(market_scan_window("GPW", datetime(2026, 7, 6, 15, 15, tzinfo=timezone.utc)))
+        self.assertTrue(market_scan_window("Europa", datetime(2026, 7, 6, 15, 45, tzinfo=timezone.utc)))
+        self.assertTrue(market_scan_window("Japonia", datetime(2026, 7, 6, 6, 45, tzinfo=timezone.utc)))
+
 
 class SupabaseNotificationStateCompatibilityTests(unittest.TestCase):
     def test_loader_enables_notifications_when_column_exists(self):
