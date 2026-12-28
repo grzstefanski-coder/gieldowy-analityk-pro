@@ -55,6 +55,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - Random Forest jest porównywany z Logistic Regression na tych samych chronologicznych foldach z przerwą purging równą horyzontowi.
 - Raportowane są metryki każdego foldu, odchylenie i najgorszy wynik, aby średnia nie ukrywała niestabilności.
 - Trzy konfiguracje Random Forest (głębokość/liczba próbek w liściu) są testowane w trybie shadow. Nie są automatycznie wybierane ani promowane na podstawie tych samych foldów.
+- Backtest OOS może przypisywać wyniki transakcji do faz BULL/BEAR/SIDEWAYS na podstawie benchmarku znanego w dniu sygnału; klasyfikacja nie korzysta z przyszłych notowań i nie zmienia decyzji portfela.
 - Eksperymentalne wyniki nie zmieniają sygnału produkcyjnego ani zasad paper tradingu. Zmiana modelu wymaga osobnego, nietkniętego okresu OOS i oceny rentowności po kosztach.
 
 ## Wdrożenie i ograniczenia
