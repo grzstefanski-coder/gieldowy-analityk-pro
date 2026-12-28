@@ -829,3 +829,57 @@ class SupabaseNotificationStateCompatibilityTests(unittest.TestCase):
             save_forecasts("https://example.supabase.co", "secret", [],
                            "2026-12-28T00:00:00+00:00", notification_state=state)
         self.assertEqual(request.call_args.kwargs["json"]["notification_state"], state)
+
+
+class AutomatedMarketIntelligenceTests(unittest.TestCase):
+    def test_rotating_refresh_updates_only_due_symbols_and_cursor(self):
+        from market_worker import update_market_intelligence
+        state = {"market_intelligence": {
+            "cursor": 0,
+            "symbols": {
+                "A": {"status": "OK", "last_attempt_at": "2026-12-28T08:00:00+00:00"},
+                "B": {"status": "BŁĄD", "last_attempt_at": "2026-12-28T11:00:00+00:00"},
+                "C": {"status": "OK", "last_attempt_at": "2026-12-27T08:00:00+00:00"},
+            },
+        }}
+        calls = []
+        def fake_fetch(symbol, now=None):
+            calls.append(symbol)
+            return {
+                "fundamentals": {"sector": "Technology"},
+                "news": [{"title": f"{symbol} headline"}],
+                "last_attempt_at": "2026-12-28T12:00:00+00:00",
+                "status": "OK", "errors": {},
+            }
+        now = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+        changed = update_market_intelligence(state, ["A", "B", "C", "D"], now, limit=2, fetcher=fake_fetch)
+        self.assertEqual(changed, 2)
+        self.assertEqual(calls, ["C", "D"])
+        self.assertEqual(state["market_intelligence"]["cursor"], 0)
+        self.assertEqual(state["market_intelligence"]["symbols"]["D"]["news"][0]["title"], "D headline")
+
+    def test_failed_refresh_is_recorded_without_throwing(self):
+        from market_worker import update_market_intelligence
+        state = {}
+        def broken_fetch(symbol, now=None):
+            raise TimeoutError("provider unavailable")
+        now = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+        changed = update_market_intelligence(state, ["AAPL"], now, limit=1, fetcher=broken_fetch)
+        self.assertEqual(changed, 1)
+        record = state["market_intelligence"]["symbols"]["AAPL"]
+        self.assertEqual(record["status"], "BŁĄD")
+        self.assertEqual(record["errors"]["provider"], "TimeoutError")
+        self.assertEqual(record["fundamentals"], {})
+
+    def test_successful_cache_is_not_refetched_before_daily_ttl(self):
+        from market_worker import update_market_intelligence
+        state = {"market_intelligence": {"cursor": 0, "symbols": {
+            "AAPL": {"status": "OK", "last_attempt_at": "2026-12-28T08:00:00+00:00"},
+        }}}
+        def should_not_run(*args, **kwargs):
+            raise AssertionError("cache entry is not due")
+        now = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+        changed = update_market_intelligence(state, ["AAPL"], now, fetcher=should_not_run)
+        self.assertEqual(changed, 0)
+
+
