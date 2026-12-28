@@ -145,13 +145,17 @@ def select_due_symbols(symbols: list[str], cache: dict, now: datetime | None = N
     due = []
     for symbol in ordered:
         record = cache.get(symbol, {}) if isinstance(cache, dict) else {}
-        attempted = record.get("last_attempt_at") if isinstance(record, dict) else None
+        if not isinstance(record, dict):
+            record = {}
+        attempted = record.get("last_attempt_at")
         try:
             stamp = datetime.fromisoformat(str(attempted).replace("Z", "+00:00"))
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=timezone.utc)
             age = current - stamp.astimezone(timezone.utc)
         except (ValueError, TypeError):
+            age = timedelta(days=999)
+        if age < timedelta(0):
             age = timedelta(days=999)
         ttl = timedelta(hours=24) if record.get("status") == "OK" else timedelta(hours=6)
         if age >= ttl:
