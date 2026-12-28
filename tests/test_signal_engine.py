@@ -1206,6 +1206,81 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
             result = assess_backtest_robustness(trades,max_ticker_trade_share_pct=value)
             self.assertIn("Nieprawidłowe progi", result["warnings"][0])
 
+class RandomForestConfigurationTests(unittest.TestCase):
+    def test_shadow_forest_configuration_bounds_are_enforced(self):
+        from signal_engine import _model
+        for kwargs in (
+            {"n_estimators": True},
+            {"n_estimators": 49},
+            {"n_estimators": 501},
+            {"max_depth": True},
+            {"max_depth": 21},
+            {"min_samples_leaf": True},
+            {"min_samples_leaf": 31},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    _model(**kwargs)
+
+    def test_shadow_forest_accepts_declared_candidate_configurations(self):
+        from signal_engine import _model
+        for depth, leaf in ((3, 5), (5, 12), (7, 8)):
+            model = _model(n_estimators=50, max_depth=depth, min_samples_leaf=leaf)
+            self.assertEqual(model.named_steps["forest"].max_depth, depth)
+            self.assertEqual(model.named_steps["forest"].min_samples_leaf, leaf)
+
+
+class QualityTierShadowTests(unittest.TestCase):
+    def test_train_reports_same_fold_logistic_challenger_without_promoting_it(self):
+        result = train_and_signal(sample_prices(620, seed=19))
+        self.assertIn("model_comparison", result)
+        comparison = result["model_comparison"]
+        self.assertEqual(comparison["production_model"], "RandomForestClassifier")
+        self.assertEqual(comparison["challenger_model"], "LogisticRegression")
+        self.assertTrue(comparison["same_chronological_purged_folds"])
+        self.assertTrue(comparison["challenger_is_diagnostic_only"])
+        self.assertIn(comparison["status"], ("ok", "insufficient_folds"))
+        stability = result["fold_stability"]
+        self.assertTrue(stability["diagnostic_only"])
+        self.assertGreaterEqual(len(stability["folds"]), 2)
+        self.assertGreaterEqual(stability["random_forest_balanced_accuracy_std"], 0.0)
+        self.assertGreaterEqual(stability["random_forest_balanced_accuracy_worst"], 0.0)
+        self.assertLessEqual(stability["random_forest_balanced_accuracy_worst"], 1.0)
+        self.assertEqual(len(stability["folds"]), result["validation_folds"])
+        shadow = result["hyperparameter_shadow"]
+        self.assertTrue(shadow["diagnostic_only"])
+        self.assertFalse(shadow["promotion_allowed"])
+        self.assertEqual(len(shadow["candidates"]), 3)
+        for candidate in shadow["candidates"].values():
+            self.assertEqual(candidate["folds"], result["validation_folds"])
+            self.assertGreaterEqual(candidate["balanced_accuracy_mean"], 0.0)
+            self.assertLessEqual(candidate["balanced_accuracy_mean"], 1.0)
+            self.assertGreaterEqual(candidate["brier_mean"], 0.0)
+
+    def test_tier_a_preserves_existing_production_gate(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(0.54, 0.20, 0.22, 120),
+                         "A_PRODUKCYJNA")
+
+    def test_tier_b_is_shadow_only_and_requires_baseline_improvement(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(0.51, 0.26, 0.27, 120),
+                         "B_OBSERWACJA")
+        self.assertEqual(classify_signal_quality_tier(0.51, 0.26, 0.25, 120),
+                         "C_ODRZUCENIE")
+
+    def test_tier_b_requires_minimum_oos_sample(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(0.51, 0.26, 0.27, 89),
+                         "C_ZA_MALO_DANYCH")
+
+    def test_invalid_metrics_are_rejected(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(float("nan"), 0.2, 0.3, 120),
+                         "C_ODRZUCENIE")
+        self.assertEqual(classify_signal_quality_tier(0.6, 0.2, 0.3, True),
+                         "C_ODRZUCENIE")
+
 class CriticalHardeningRoundTwoTests(unittest.TestCase):
     def test_quality_gate_rejects_out_of_range_thresholds(self):
         self.assertFalse(passes_signal_quality_gate(0.8,0.1,0.2,min_balanced_accuracy=1.1))
@@ -1464,6 +1539,34 @@ class MultiHorizonLearningTests(unittest.TestCase):
         self.assertTrue(ml_dates.issubset(set(pd.to_datetime(
             [row["signal_date"] for row in predictions], utc=True
         ).normalize())))
+
+    def test_market_regime_attribution_uses_only_data_available_on_signal_date(self):
+        from signal_engine import analyze_market_regime_performance
+
+        dates = pd.bdate_range("2024-01-01", periods=100)
+        close = np.r_[np.linspace(100, 140, 50), np.linspace(140, 80, 50)]
+        benchmark = pd.DataFrame({"Date": dates, "Close": close})
+        trades = pd.DataFrame({
+            "signal_date": [dates[10], dates[60], dates[90]],
+            "net_return_pct": [0.5, 2.0, -1.0],
+        })
+        result = analyze_market_regime_performance(trades, benchmark)
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["paper_trading_eligible"])
+        self.assertEqual(sum(v["trades"] for v in result["regimes"].values()), 2)  # early signal excluded during SMA warm-up
+        self.assertEqual(len(result["assigned_trades"]), 2)
+        assigned = result["assigned_trades"]
+        self.assertEqual(len(assigned), 2)
+        self.assertTrue(set(assigned["market_regime"]).issubset({"BULL", "BEAR", "SIDEWAYS"}))
+
+    def test_market_regime_attribution_rejects_short_benchmark(self):
+        from signal_engine import analyze_market_regime_performance
+
+        trades = pd.DataFrame({"signal_date": [pd.Timestamp("2025-01-01")], "net_return_pct": [1.0]})
+        benchmark = pd.DataFrame({"Date": pd.bdate_range("2025-01-01", periods=20), "Close": np.arange(100, 120)})
+        result = analyze_market_regime_performance(trades, benchmark)
+        self.assertEqual(result["status"], "insufficient_data")
+        self.assertFalse(result["paper_trading_eligible"])
 
     def test_oos_strategy_benchmark_rejects_invalid_cost_and_horizon(self):
         from signal_engine import compare_oos_strategy_benchmarks
