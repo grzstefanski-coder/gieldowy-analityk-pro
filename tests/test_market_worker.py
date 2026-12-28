@@ -7,6 +7,23 @@ from market_worker import history_is_fresh, normalize_history, validate_signal_h
 
 
 
+class SelfTestReadinessTests(unittest.TestCase):
+    def test_self_test_requires_all_persistent_services_and_smtp(self):
+        from market_worker import self_test_ready
+        self.assertTrue(self_test_ready(True, True, 4, True))
+        self.assertTrue(self_test_ready(True, True, 3, True))
+        self.assertFalse(self_test_ready(False, True, 4, True))
+        self.assertFalse(self_test_ready(True, False, 4, True))
+        self.assertFalse(self_test_ready(True, True, 4, False))
+        self.assertFalse(self_test_ready(True, True, 2, True))
+
+    def test_self_test_rejects_invalid_quote_counts(self):
+        from market_worker import self_test_ready
+        for count in (True, -1, 5, 2.5, "invalid"):
+            with self.subTest(count=count):
+                self.assertFalse(self_test_ready(True, True, count, True))
+
+
 class SessionRetrainingGuardTests(unittest.TestCase):
     def test_same_session_forecast_is_not_retrained(self):
         from market_worker import forecast_already_scanned_for_session
