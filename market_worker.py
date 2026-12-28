@@ -23,6 +23,7 @@ from notifications import (
     reserve_work_report, format_work_report,
 )
 from paper_trading import empty_paper_state, advance_paper_portfolio
+from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 
 HORIZON = 10
 UNIVERSE = {
@@ -733,6 +734,61 @@ def send_work_report() -> int:
     return 0
 
 
+def update_market_intelligence(notification_state: dict, symbols: list[str],
+                                 now: datetime | None = None, limit: int = 4,
+                                 fetcher=None) -> int:
+    """Refresh a rotating subset of fundamentals/headlines; never changes trading signals."""
+    if not isinstance(notification_state, dict):
+        return 0
+    state = notification_state.get("market_intelligence")
+    if not isinstance(state, dict):
+        state = {}
+    cache = state.get("symbols")
+    if not isinstance(cache, dict):
+        cache = {}
+    try:
+        cursor = int(state.get("cursor", 0))
+    except (TypeError, ValueError, OverflowError):
+        cursor = 0
+    due, next_cursor = select_due_symbols(
+        symbols, cache, now=now, cursor=cursor, limit=limit,
+    )
+    if not due:
+        return 0
+    refresh = fetcher or fetch_symbol_intelligence
+    updated = 0
+    for symbol in due:
+        previous = cache.get(symbol, {})
+        try:
+            result = refresh(symbol, now=now)
+            if not isinstance(result, dict):
+                raise TypeError("Nieprawidłowy format danych dostawcy.")
+        except Exception as exc:
+            stamp = (now or datetime.now(timezone.utc))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            result = {
+                "fundamentals": {}, "news": [],
+                "last_attempt_at": stamp.astimezone(timezone.utc).isoformat(timespec="seconds"),
+                "status": "BŁĄD", "errors": {"provider": type(exc).__name__},
+            }
+        cache[symbol] = merge_intelligence_record(previous, result)
+        updated += 1
+        print(
+            f"INTELLIGENCE {symbol}: {cache[symbol].get('status')} | "
+            f"fundamenty={len(cache[symbol].get('fundamentals', {}))} | "
+            f"nagłówki={len(cache[symbol].get('news', []))}"
+        )
+    state["symbols"] = cache
+    state["cursor"] = next_cursor
+    stamp = now or datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    state["last_run_at"] = stamp.astimezone(timezone.utc).isoformat(timespec="seconds")
+    notification_state["market_intelligence"] = state
+    return updated
+
+
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
@@ -746,6 +802,16 @@ def run() -> int:
     alert_emails = []
     daily_report_email = None
     notifications_changed = False
+    intelligence_updated = 0
+    if notifications_enabled:
+        intelligence_symbols = [
+            symbol for market_config in UNIVERSE.values()
+            for symbol in market_config.get("symbols", [])
+        ]
+        intelligence_updated = update_market_intelligence(
+            notification_state, intelligence_symbols, limit=4,
+        )
+        notifications_changed = notifications_changed or intelligence_updated > 0
     today_utc = datetime.now(timezone.utc).date().isoformat()
     today_local = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Warsaw")).date().isoformat()
     symbols_checked = models_trained = resolved_today = daily_wins = daily_losses = 0
@@ -1012,8 +1078,15 @@ def run() -> int:
     if (notifications_enabled and smtp_configured
             and datetime.now(timezone.utc).hour >= 22
             and reserve_daily_report(notification_state, today_utc)):
-        daily_report_email = format_daily_report(
+        report_subject, report_body = format_daily_report(
             forecasts, today_utc, added=added, evaluated=evaluated, errors=errors
+        )
+        intelligence_digest = format_intelligence_digest(
+            notification_state.get("market_intelligence", {}),
+        )
+        daily_report_email = (
+            report_subject,
+            report_body + "\n\n" + intelligence_digest,
         )
         notifications_changed = True
     if notifications_enabled:
@@ -1044,7 +1117,7 @@ def run() -> int:
             print(f"DAILY REPORT EMAIL: {'SENT' if sent else 'FAILED'} — {reason}")
     elif smtp_configured and not notifications_enabled:
         print("E-mail wyłączony: brak kolumny notification_state w Supabase.")
-    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, błędy={errors}, okna skanowania={','.join(active) or 'brak'}")
+    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, dane fundamentalne/news={intelligence_updated}, błędy={errors}, okna skanowania={','.join(active) or 'brak'}")
     return 1 if errors and not (added or evaluated) else 0
 
 

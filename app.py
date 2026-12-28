@@ -305,7 +305,7 @@ def _local_state():
                 forecasts = loaded
     except (json.JSONDecodeError, OSError, TypeError):
         st.error("Nie można odczytać lokalnego dziennika prognoz.")
-    return {"portfolio": portfolio, "forecasts": forecasts}
+    return {"portfolio": portfolio, "forecasts": forecasts, "notification_state": {}}
 
 
 def _write_local_state(state):
@@ -322,7 +322,7 @@ def load_state():
     try:
         response = requests.get(
             endpoint,
-            params={"id": "eq.1", "select": "portfolio,forecasts,updated_at"},
+            params={"id": "eq.1", "select": "portfolio,forecasts,notification_state,updated_at"},
             headers=_supabase_headers(),
             timeout=15,
         )
@@ -344,6 +344,7 @@ def load_state():
             return {
                 "portfolio": row.get("portfolio") or {"starting_cash": STARTING_CASH, "cash": STARTING_CASH, "trades": []},
                 "forecasts": row.get("forecasts") or [],
+                "notification_state": row.get("notification_state") or {},
                 "_updated_at": row.get("updated_at"),
             }
         # Jednorazowe przeniesienie istniejących danych plikowych do bazy.
@@ -364,6 +365,7 @@ def save_state(state):
     payload = {
         "portfolio": state["portfolio"],
         "forecasts": state["forecasts"],
+        "notification_state": state.get("notification_state") or {},
         "updated_at": new_updated_at,
     }
     try:
@@ -1341,6 +1343,44 @@ with tab_fundamentals:
                 d.metric("Cel orientacyjny (3×ATR)", f"{risk['Cel']:.2f}", f"+{risk['Potencjał %']:.1f}%")
                 e.metric("Jednostki przy ryzyku 1% kapitału", f"{risk['Wielkość pozycji']:.3f}")
                 st.caption("Model poglądowy: wielkość pozycji zakłada ryzyko 1% z 2 000 zł i przeliczenie w walucie notowania jest pominięte. ATR nie gwarantuje wykonania stop-loss.")
+    auto_state = APP_STATE.get("notification_state", {}) if isinstance(APP_STATE, dict) else {}
+    intelligence_state = auto_state.get("market_intelligence", {}) if isinstance(auto_state, dict) else {}
+    intelligence_symbols = intelligence_state.get("symbols", {}) if isinstance(intelligence_state, dict) else {}
+    automatic = intelligence_symbols.get(fticker, {}) if isinstance(intelligence_symbols, dict) else {}
+    st.markdown("#### Automatyczny monitoring fundamentów i wiadomości")
+    if automatic:
+        status = automatic.get("status", "BRAK DANYCH")
+        last_attempt = automatic.get("last_attempt_at", "brak")
+        st.caption(f"Źródło: Yahoo Finance • Status: {status} • Ostatnia próba: {last_attempt}")
+        auto_facts = automatic.get("fundamentals", {})
+        if auto_facts:
+            st.dataframe(
+                pd.DataFrame([{"Wskaźnik": key, "Wartość": value} for key, value in auto_facts.items()]),
+                width="stretch", hide_index=True,
+            )
+        else:
+            st.warning("Dostawca nie zwrócił aktualnych danych fundamentalnych. Poprzednie poprawne dane są zachowywane, jeśli istnieją.")
+        headlines = automatic.get("news", [])
+        if headlines:
+            st.markdown("**Najnowsze nagłówki**")
+            for item in headlines[:5]:
+                if not isinstance(item, dict):
+                    continue
+                st.write(item.get("title", "Bez tytułu"))
+                meta = " • ".join(str(x) for x in (item.get("publisher"), item.get("published_at")) if x)
+                if meta:
+                    st.caption(meta)
+                url = item.get("url")
+                if isinstance(url, str) and url.startswith(("https://", "http://")):
+                    st.link_button("Otwórz źródło", url)
+        else:
+            st.info("Brak dostępnych nagłówków dla tego instrumentu.")
+        errors = automatic.get("errors", {})
+        if errors:
+            st.caption("Problemy źródła: " + ", ".join(f"{key}: {value}" for key, value in errors.items()))
+    else:
+        st.info("Automatyczny monitoring zbiera dane rotacyjnie. Pełne odświeżenie watchlisty może wymagać kilku kolejnych uruchomień skanera.")
+    st.caption("Automatyczne fundamenty i wiadomości są materiałem informacyjnym. Nie zmieniają samodzielnie sygnałów kupna/sprzedaży ani kwalifikacji do portfela testowego.")
     st.info("Wskaźniki fundamentalne zależą od dostępności danych Yahoo Finance; porównuj spółki z tego samego sektora i rynku.")
 
 with tab_report:

@@ -13,6 +13,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
 - analiza podstawowych danych fundamentalnych z Yahoo Finance (jeśli są dostępne),
+- autonomiczny, rotacyjny monitoring fundamentów i nagłówków Yahoo Finance dla całej watchlisty; cache i status dostawcy są przechowywane w `notification_state`, a dzienny e-mail zawiera wyłącznie nagłówki z datą publikacji z ostatnich 7 dni;
 - orientacyjna ocena ryzyka na podstawie ATR(14) oraz kalkulator wielkości pozycji ograniczający ryzyko na transakcję i maksymalną alokację gotówki,
 - ostrożna adaptacyjna korekta punktacji: wynik widoczny od 3 prognoz, ale zmiana rankingu dopiero od 20 prognoz i po spełnieniu kryterium przedziału Wilsona,
 - model ML Random Forest trenowany na cechach technicznych i celu: zwrot powyżej 0,5% po 10 sesjach, z chronologiczną walidacją poza próbą i przerwą purging równą horyzontowi,
@@ -111,6 +112,16 @@ Aby uruchomić osobny, trwały portfel testowy, wykonaj jednorazowo w Supabase S
 - Portfel zapisuje otwarte pozycje, zamknięte transakcje, koszty, wynik, kurs wejścia/wyjścia i powód zamknięcia w osobnej tabeli Supabase z kontrolą wersji zapisu.
 - Jest to symulacja na dziennych świecach. Nie modeluje dokładnie spreadu, poślizgu, luk cenowych, podatków, dywidend ani rzeczywistych godzin realizacji. Wynik może różnić się od możliwej realizacji u brokera.
 - Moduł nie łączy się z XTB ani innym rachunkiem i nie składa prawdziwych zleceń.
+
+### Fundamenty i wiadomości — monitoring autonomiczny
+
+- Niezależny skaner odświeża maksymalnie 4 instrumenty na jedno uruchomienie, rotując po watchliście 33 tickerów. Przy harmonogramie co 15 minut watchlista jest uzupełniana stopniowo bez jednoczesnego odpytania całego uniwersum.
+- Udane rekordy są odświeżane co 24 godziny; częściowe/błędne odpowiedzi ponownie po 6 godzinach. Brak danych nie usuwa ostatniego poprawnego zestawu fundamentów ani nagłówków.
+- Zapisywane pola obejmują m.in. sektor, branżę, kapitalizację, P/E, P/B, marże, ROE, zadłużenie, wzrost przychodów/zysku, przepływy pieniężne, dywidendę, betę i walutę.
+- Nagłówki są ograniczone do pięciu na instrument; zapisujemy tytuł, wydawcę, datę publikacji i bezpieczny link HTTP(S), bez pobierania pełnych artykułów.
+- Zakładka „Fundamenty i ryzyko” pokazuje automatycznie zapisany cache oraz status i datę ostatniej próby. Raport e-mail dołącza maksymalnie sześć najnowszych nagłówków z wiarygodną datą z ostatnich 7 dni.
+- Źródłem jest Yahoo Finance; pokrycie, opóźnienie i dostępność danych różnią się między rynkami i tickerami. Brak wiadomości nie oznacza, że nie wydarzyło się nic istotnego.
+- Fundamenty i wiadomości są wyłącznie kontekstem informacyjnym. Nie zmieniają prawdopodobieństwa ML, sygnału KUP/SPRZEDAJ, bramki jakości ani kwalifikacji do paper tradingu.
 
 ### Raporty e-mail i alerty
 
