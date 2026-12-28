@@ -346,23 +346,45 @@ def ticker_currency(symbol: str) -> str | None:
     return None
 
 
+def latest_fresh_fx_rate(raw: pd.DataFrame, as_of=None, max_age_days: int = 5) -> float | None:
+    """Return the latest positive FX close only when its timestamp is recent and verifiable."""
+    if not isinstance(raw, pd.DataFrame) or raw.empty or "Close" not in raw:
+        return None
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int) or not 0 <= max_age_days <= 10:
+        return None
+    try:
+        cutoff = pd.Timestamp(as_of or datetime.now(timezone.utc))
+        cutoff = cutoff.tz_localize("UTC") if cutoff.tzinfo is None else cutoff.tz_convert("UTC")
+        dates = raw["Date"] if "Date" in raw.columns else raw.index
+        parsed_dates = pd.to_datetime(dates, errors="coerce", utc=True)
+        close = raw["Close"]
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+        values = pd.to_numeric(close, errors="coerce")
+        valid = pd.DataFrame({"date": parsed_dates, "close": values}).dropna()
+        valid = valid.loc[(valid["close"] > 0) & (valid["date"] <= cutoff)]
+        if valid.empty:
+            return None
+        latest = valid.iloc[-1]
+        age_days = (cutoff.date() - latest["date"].date()).days
+        rate = float(latest["close"])
+        return rate if 0 <= age_days <= max_age_days and np.isfinite(rate) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def load_paper_fx_rates(tickers: set[str]) -> dict[str, float]:
-    """Fetch current PLN conversion rates; missing quotes block new foreign entries."""
+    """Fetch recent PLN conversion rates; stale or unverifiable quotes block foreign entries."""
     currencies = {ticker_currency(ticker) for ticker in tickers}
     rates = {"PLN": 1.0}
     for currency in sorted(c for c in currencies if c and c != "PLN"):
         try:
             raw = download_yahoo_history(f"{currency}PLN=X", period="5d", interval="1d")
-            if raw.empty or "Close" not in raw:
-                continue
-            close = raw["Close"]
-            if isinstance(close, pd.DataFrame):
-                close = close.iloc[:, 0]
-            values = pd.to_numeric(close, errors="coerce").dropna()
-            if not values.empty:
-                rate = float(values.iloc[-1])
-                if np.isfinite(rate) and rate > 0:
-                    rates[currency] = rate
+            rate = latest_fresh_fx_rate(raw)
+            if rate is not None:
+                rates[currency] = rate
+            else:
+                print(f"PAPER FX {currency}/PLN: pominięto brak świeżego, datowanego kursu.")
         except Exception as exc:
             print(f"PAPER FX {currency}/PLN: błąd {type(exc).__name__}: {exc}")
     return rates
