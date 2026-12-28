@@ -1223,6 +1223,15 @@ class QualityTierShadowTests(unittest.TestCase):
         self.assertGreaterEqual(stability["random_forest_balanced_accuracy_worst"], 0.0)
         self.assertLessEqual(stability["random_forest_balanced_accuracy_worst"], 1.0)
         self.assertEqual(len(stability["folds"]), result["validation_folds"])
+        shadow = result["hyperparameter_shadow"]
+        self.assertTrue(shadow["diagnostic_only"])
+        self.assertFalse(shadow["promotion_allowed"])
+        self.assertEqual(len(shadow["candidates"]), 3)
+        for candidate in shadow["candidates"].values():
+            self.assertEqual(candidate["folds"], result["validation_folds"])
+            self.assertGreaterEqual(candidate["balanced_accuracy_mean"], 0.0)
+            self.assertLessEqual(candidate["balanced_accuracy_mean"], 1.0)
+            self.assertGreaterEqual(candidate["brier_mean"], 0.0)
 
     def test_tier_a_preserves_existing_production_gate(self):
         from signal_engine import classify_signal_quality_tier
