@@ -361,7 +361,7 @@ def latest_fresh_fx_rate(raw: pd.DataFrame, as_of=None, max_age_days: int = 5) -
         if isinstance(close, pd.DataFrame):
             close = close.iloc[:, 0]
         values = pd.to_numeric(close, errors="coerce")
-        valid = pd.DataFrame({"date": parsed_dates, "close": values}).dropna()
+        valid = pd.DataFrame({"date": list(parsed_dates), "close": list(values)}).dropna()
         valid = valid.loc[(valid["close"] > 0) & (valid["date"] <= cutoff)]
         if valid.empty:
             return None
