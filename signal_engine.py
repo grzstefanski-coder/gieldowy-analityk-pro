@@ -247,7 +247,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         # Predeclared RF grid, evaluated on the same purged chronological folds.
         # It is diagnostic only: selecting a winner on these folds would overfit.
         for candidate_name, candidate_params in tuning_candidates.items():
-            candidate = _model(n_estimators=max(50, min(n_estimators, 100)), **candidate_params)
+            candidate = _model(n_estimators=50, **candidate_params)
             candidate.fit(train[FEATURES], train["target"].astype(int))
             candidate_probabilities = candidate.predict_proba(valid[FEATURES])[:, list(candidate.classes_).index(1)]
             candidate_predictions = (candidate_probabilities >= 0.5).astype(int)
