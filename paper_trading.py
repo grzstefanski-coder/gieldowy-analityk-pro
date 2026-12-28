@@ -11,6 +11,10 @@ INITIAL_CASH_PLN = 2000.0
 MAX_POSITIONS = 5
 MAX_POSITION_EQUITY = 0.20
 MAX_MARKET_EQUITY = 0.40
+MAX_CORRELATED_EXPOSURE = 0.30
+CORRELATION_THRESHOLD = 0.85
+CORRELATION_WINDOW = 60
+MIN_CORRELATION_OBSERVATIONS = 30
 RISK_PER_TRADE = 0.01
 STOP_ATR = 2.0
 TARGET_ATR = 3.0
@@ -110,6 +114,35 @@ def _equity(state: dict, marks: dict[str, tuple[float, float]]) -> float:
         else:
             total += float(position.get("market_value_pln", 0.0))
     return total
+
+
+def _correlated_exposure_pln(candidate_ticker: str, frames: dict,
+                               positions: list[dict]) -> tuple[float, list[str]]:
+    """Measure existing exposure highly correlated with a candidate using point-in-time returns."""
+    candidate = frames.get(str(candidate_ticker).upper())
+    if candidate is None or len(candidate) < MIN_CORRELATION_OBSERVATIONS + 1:
+        return 0.0, []
+    candidate_returns = candidate.set_index("Date")["Close"].pct_change()
+    exposure, correlated = 0.0, []
+    for position in positions:
+        ticker = str(position.get("ticker", "")).upper()
+        frame = frames.get(ticker)
+        if not ticker or frame is None:
+            continue
+        other_returns = frame.set_index("Date")["Close"].pct_change()
+        paired = pd.concat(
+            [candidate_returns.rename("candidate"), other_returns.rename("position")],
+            axis=1,
+        ).dropna().tail(CORRELATION_WINDOW)
+        if len(paired) < MIN_CORRELATION_OBSERVATIONS:
+            continue
+        correlation = paired["candidate"].corr(paired["position"])
+        if not np.isfinite(correlation) or correlation < CORRELATION_THRESHOLD:
+            continue
+        value = _positive(position.get("market_value_pln")) or _positive(position.get("entry_cost_pln")) or 0.0
+        exposure += value
+        correlated.append(ticker)
+    return exposure, correlated
 
 
 def _update_trailing_stop(position: dict, close: float) -> None:
@@ -317,6 +350,17 @@ def advance_paper_portfolio(
         market_room = max(0.0, equity * MAX_MARKET_EQUITY - market_value)
         cash_room = max(0.0, float(current["cash"]))
         allocation = min(max_position_value, market_room, cash_room)
+        correlated_exposure, correlated_tickers = _correlated_exposure_pln(
+            ticker, frames, current["positions"]
+        )
+        correlated_room = max(0.0, equity * MAX_CORRELATED_EXPOSURE - correlated_exposure)
+        allocation = min(allocation, correlated_room)
+        if allocation <= 0:
+            events.append(
+                f"{ticker}: pominięto — limit ekspozycji na silnie skorelowane pozycje "
+                f"({', '.join(correlated_tickers)})"
+            )
+            continue
         risk_quantity = risk_budget / risk_per_share if risk_per_share > 0 else 0
         qty = min(risk_quantity, allocation / (entry * fx * (1 + FEE_RATE)))
         if not np.isfinite(qty) or qty <= 0:
