@@ -91,6 +91,144 @@ def reserve_daily_report(notification_state: dict, day: str) -> bool:
     return True
 
 
+def update_work_activity(notification_state: dict, day: str, *,
+                         runs: int = 0, symbols_checked: int = 0,
+                         models_trained: int = 0, forecasts_added: int = 0,
+                         forecasts_updated: int = 0, forecasts_evaluated: int = 0,
+                         wins: int = 0, losses: int = 0, errors: int = 0,
+                         calibration_applied: int = 0, calibration_samples: int = 0,
+                         paper_events=None) -> dict:
+    """Accumulate auditable daily work counters in the existing Supabase JSON state."""
+    if not isinstance(notification_state, dict) or not isinstance(day, str) or not day:
+        raise ValueError("Nieprawidłowy stan lub dzień raportu pracy.")
+    keys = (
+        "runs", "symbols_checked", "models_trained", "forecasts_added",
+        "forecasts_updated", "forecasts_evaluated", "wins", "losses",
+        "errors", "calibration_applied", "calibration_samples",
+    )
+    increments = {}
+    values = {
+        "runs": runs, "symbols_checked": symbols_checked, "models_trained": models_trained,
+        "forecasts_added": forecasts_added, "forecasts_updated": forecasts_updated,
+        "forecasts_evaluated": forecasts_evaluated, "wins": wins, "losses": losses,
+        "errors": errors, "calibration_applied": calibration_applied,
+        "calibration_samples": calibration_samples,
+    }
+    for key in keys:
+        value = values[key]
+        if isinstance(value, bool):
+            raise ValueError(f"Nieprawidłowy licznik: {key}")
+        try:
+            number = int(value)
+            if float(value) != number or number < 0:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"Nieprawidłowy licznik: {key}")
+        increments[key] = number
+    activity = notification_state.get("work_activity")
+    if not isinstance(activity, dict) or activity.get("date") != day:
+        activity = {"date": day, **{key: 0 for key in keys}, "paper_events": []}
+    for key, value in increments.items():
+        activity[key] = int(activity.get(key, 0)) + value
+    activity["calibration_samples"] = max(
+        int(activity.get("calibration_samples", 0)), increments["calibration_samples"]
+    )
+    events = paper_events if isinstance(paper_events, list) else []
+    saved_events = activity.get("paper_events")
+    if not isinstance(saved_events, list):
+        saved_events = []
+    saved_events.extend(str(event)[:300] for event in events[:20])
+    activity["paper_events"] = saved_events[-20:]
+    notification_state["work_activity"] = activity
+    return activity
+
+
+def reserve_work_report(notification_state: dict, day: str) -> bool:
+    """Reserve one 15:00 Europe/Warsaw work report per local calendar day."""
+    if not isinstance(notification_state, dict) or not isinstance(day, str) or not day:
+        return False
+    if notification_state.get("work_report_date") == day:
+        return False
+    notification_state["work_report_date"] = day
+    return True
+
+
+def format_work_report(activity: dict, forecasts: list, paper_state: dict,
+                       report_day: str) -> tuple[str, str]:
+    """Build the 15:00 operational and learning report from persisted daily counters."""
+    stats = activity if isinstance(activity, dict) and activity.get("date") == report_day else {}
+    completed = [
+        item for item in (forecasts if isinstance(forecasts, list) else [])
+        if isinstance(item, dict) and item.get("source") == "ML Agent"
+        and item.get("status") in ("Trafna", "Nietrafna")
+    ]
+    hits = sum(item.get("status") == "Trafna" for item in completed)
+    total = len(completed)
+    hit_rate = hits / total if total else None
+    newly_evaluated = int(stats.get("forecasts_evaluated", 0) or 0)
+    new_wins = int(stats.get("wins", 0) or 0)
+    new_losses = int(stats.get("losses", 0) or 0)
+    state = paper_state if isinstance(paper_state, dict) else {}
+    positions = state.get("positions") if isinstance(state.get("positions"), list) else []
+    closed_trades = state.get("closed_trades") if isinstance(state.get("closed_trades"), list) else []
+    try:
+        equity_text = f"{float(state.get('equity_pln', state.get('cash', 0))):,.2f} PLN"
+        cash_text = f"{float(state.get('cash', 0)):,.2f} PLN"
+    except (TypeError, ValueError, OverflowError):
+        equity_text, cash_text = "n/d", "n/d"
+    events = stats.get("paper_events") if isinstance(stats.get("paper_events"), list) else []
+    lines = [
+        f"Raport pracy agenta — {report_day} (Europe/Warsaw, godz. 15:00)",
+        "", "WYKONANA PRACA",
+        f"- Uruchomienia skanera: {int(stats.get('runs', 0) or 0)}",
+        f"- Sprawdzone instrumenty: {int(stats.get('symbols_checked', 0) or 0)}",
+        f"- Treningi modeli: {int(stats.get('models_trained', 0) or 0)}",
+        f"- Nowe prognozy: {int(stats.get('forecasts_added', 0) or 0)}",
+        f"- Odświeżone prognozy: {int(stats.get('forecasts_updated', 0) or 0)}",
+        f"- Nowo rozliczone prognozy: {newly_evaluated}",
+        f"- Błędy: {int(stats.get('errors', 0) or 0)}",
+        "", "CZEGO AGENT SIĘ NAUCZYŁ",
+    ]
+    if newly_evaluated:
+        lines.append(
+            f"- Dziś poznał wynik {newly_evaluated} nowych prognoz: "
+            f"{new_wins} trafnych i {new_losses} nietrafnych."
+        )
+        lines.append(f"- Trafność nowych rozliczeń: {(new_wins / newly_evaluated):.1%}.")
+    else:
+        lines.append("- Dziś nie dojrzała żadna nowa prognoza, więc nie ma nowej etykiety do uczenia.")
+    lines.append(
+        f"- Kalibracja Platt: zastosowana w {int(stats.get('calibration_applied', 0) or 0)} "
+        f"analizach; maksymalnie {int(stats.get('calibration_samples', 0) or 0)} "
+        "zamkniętych przykładów w próbie."
+    )
+    lines.append(
+        "- Modele są trenowane na danych historycznych, a kalibracja korzysta z rozliczonych prognoz. "
+        "Agent nie zmienia samodzielnie kodu ani produkcyjnych progów."
+    )
+    lines.extend([
+        "", "PORTFEL TESTOWY",
+        f"- Wartość portfela: {equity_text}",
+        f"- Gotówka: {cash_text}",
+        f"- Otwarte pozycje: {len(positions)}",
+        f"- Zamknięte transakcje: {len(closed_trades)}",
+        f"- Blokada bezpieczeństwa: {'TAK' if state.get('halted') else 'NIE'}",
+        "", "ZDARZENIA PORTFELA",
+    ])
+    if events:
+        lines.extend(f"- {event}" for event in events[-10:])
+    else:
+        lines.append("- Brak nowych zdarzeń portfela testowego.")
+    lines.extend([
+        "", "WYNIK HISTORYCZNY",
+        f"- Zamknięte prognozy ML: {total}",
+        f"- Trafność łączna: {hit_rate:.1%}" if hit_rate is not None
+        else "- Trafność łączna: za mało zamkniętych prognoz.",
+        "", "Raport opisuje analizę i symulację. Nie wykonano zleceń na rachunku rzeczywistym.",
+    ])
+    return f"Giełdowy Analityk PRO — raport pracy {report_day}", "\n".join(lines)
+
+
 def format_opportunity_alert(forecast: dict) -> tuple[str, str]:
     ticker = str(forecast.get("ticker", "—"))
     market = str(forecast.get("market", "—"))
