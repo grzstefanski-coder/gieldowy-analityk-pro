@@ -23,7 +23,7 @@ from notifications import (
     reserve_work_report, format_work_report,
 )
 from paper_trading import empty_paper_state, advance_paper_portfolio
-from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols
+from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 
 HORIZON = 10
 UNIVERSE = {
@@ -1078,8 +1078,15 @@ def run() -> int:
     if (notifications_enabled and smtp_configured
             and datetime.now(timezone.utc).hour >= 22
             and reserve_daily_report(notification_state, today_utc)):
-        daily_report_email = format_daily_report(
+        report_subject, report_body = format_daily_report(
             forecasts, today_utc, added=added, evaluated=evaluated, errors=errors
+        )
+        intelligence_digest = format_intelligence_digest(
+            notification_state.get("market_intelligence", {}),
+        )
+        daily_report_email = (
+            report_subject,
+            report_body + "\\n\\n" + intelligence_digest,
         )
         notifications_changed = True
     if notifications_enabled:
