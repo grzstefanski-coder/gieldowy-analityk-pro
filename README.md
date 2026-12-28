@@ -86,10 +86,10 @@ Aby uruchomić osobny, trwały portfel testowy, wykonaj jednorazowo w Supabase S
 
 - Tylko sygnały ML `KUP` z zaliczoną bramką jakości i prawdopodobieństwem co najmniej 62%.
 - Wejście jest księgowane po pierwszym dziennym Open ściśle po dacie sygnału; nigdy po cenie z sesji, która wygenerowała sygnał.
-- Wielkość pozycji wynika z budżetu ryzyka 1% kapitału, stopu 2 ATR, limitu 20% kapitału na pozycję i 40% na rynek.
+- Wielkość pozycji wynika z budżetu ryzyka 1% kapitału, początkowego stopu 2 ATR, limitu 20% kapitału na pozycję i 40% na rynek.
 - Maksymalnie 5 równoczesnych pozycji; bez dźwigni i bez krótkiej sprzedaży.
-- Cel modelowy wynosi 3 ATR. Gdy dzienna świeca dotknie jednocześnie stopu i celu, przyjmowane jest konserwatywnie, że stop zadziałał pierwszy.
-- Prowizja modelowa wynosi 0,1% przy wejściu i 0,1% przy wyjściu. Waluty obce są przeliczane na PLN po bieżącym kursie Yahoo Finance; jeśli kursu nie ma, nowe wejście jest pomijane.
+- Cel modelowy wynosi 3 ATR. Po zamknięciu sesji z zyskiem co najmniej 1 ATR uruchamia się kroczący stop: najwyższe potwierdzone zamknięcie minus 2 ATR. Stop może się tylko podnosić, nigdy luzować. Przy luce przez stop przyjmowana jest gorsza cena otwarcia. Gdy dzienna świeca dotknie jednocześnie aktywnego stopu i celu, przyjmowane jest konserwatywnie, że stop zadziałał pierwszy.
+- Prowizja modelowa wynosi 0,1% przy wejściu i 0,1% przy wyjściu. Waluty obce są przeliczane na PLN po kursie Yahoo Finance z weryfikowalną datą, nie starszym niż 5 dni kalendarzowych; przy braku świeżego kursu nowe wejście jest pomijane.
 - Blokada nowych wejść następuje po obsunięciu kapitału o 15% od szczytu.
 - Portfel zapisuje otwarte pozycje, zamknięte transakcje, koszty, wynik, kurs wejścia/wyjścia i powód zamknięcia w osobnej tabeli Supabase z kontrolą wersji zapisu.
 - Jest to symulacja na dziennych świecach. Nie modeluje dokładnie spreadu, poślizgu, luk cenowych, podatków, dywidend ani rzeczywistych godzin realizacji. Wynik może różnić się od możliwej realizacji u brokera.
