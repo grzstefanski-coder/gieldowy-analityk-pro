@@ -553,6 +553,56 @@ class WarsawDailyWorkReportWindowTests(unittest.TestCase):
         self.assertFalse(is_work_report_window(datetime(2026, 12, 28, 13, 59, tzinfo=timezone.utc)))
 
 
+class DailyWorkReportDeliveryTests(unittest.TestCase):
+    def _state(self):
+        return {
+            "forecasts": [], "updated_at": "2026-12-28T12:00:00+00:00",
+            "notification_state": {"work_activity": {"date": "2026-12-28", "runs": 1}},
+            "notifications_enabled": True,
+        }
+
+    @patch("market_worker.is_work_report_window", return_value=True)
+    @patch("market_worker.supabase_config", return_value=("https://db.example", "key"))
+    @patch("market_worker.load_forecast_state")
+    @patch("market_worker.load_paper_state", return_value=({"cash": 2000, "positions": [], "closed_trades": []}, "rev", True))
+    @patch("market_worker.email_settings", return_value={"host": "smtp.example"})
+    @patch("market_worker.format_work_report", return_value=("subject", "body"))
+    @patch("market_worker.save_forecasts")
+    @patch("market_worker.send_email", return_value=(False, "smtp unavailable"))
+    def test_failed_delivery_does_not_mark_report_as_sent(
+        self, send, save, formatter, settings, paper, load, config, window
+    ):
+        from market_worker import send_work_report
+        load.return_value = self._state()
+        with patch("market_worker.time.sleep"):
+            self.assertEqual(send_work_report(), 1)
+        send.assert_called_once()
+        save.assert_not_called()
+        self.assertNotIn("work_report_date", load.return_value["notification_state"])
+
+    @patch("market_worker.is_work_report_window", return_value=True)
+    @patch("market_worker.supabase_config", return_value=("https://db.example", "key"))
+    @patch("market_worker.load_forecast_state")
+    @patch("market_worker.load_paper_state", return_value=({"cash": 2000, "positions": [], "closed_trades": []}, "rev", True))
+    @patch("market_worker.email_settings", return_value={"host": "smtp.example"})
+    @patch("market_worker.format_work_report", return_value=("subject", "body"))
+    @patch("market_worker.save_forecasts")
+    @patch("market_worker.send_email", side_effect=[(False, "temporary"), (True, "sent")])
+    def test_successful_delivery_is_marked_only_after_smtp_accepts(
+        self, send, save, formatter, settings, paper, load, config, window
+    ):
+        from market_worker import send_work_report
+        load.return_value = self._state()
+        with patch("market_worker.time.sleep"):
+            self.assertEqual(send_work_report(), 0)
+        self.assertEqual(send.call_count, 2)
+        save.assert_called_once()
+        self.assertEqual(
+            save.call_args.kwargs["notification_state"]["work_report_date"],
+            "2026-12-28",
+        )
+
+
 class PostCloseSignalWindowTests(unittest.TestCase):
     def test_scanner_window_starts_after_close_not_during_session(self):
         from market_worker import market_scan_window
