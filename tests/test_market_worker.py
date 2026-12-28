@@ -7,6 +7,24 @@ from market_worker import history_is_fresh, normalize_history, validate_signal_h
 
 
 
+class SessionRetrainingGuardTests(unittest.TestCase):
+    def test_same_session_forecast_is_not_retrained(self):
+        from market_worker import forecast_already_scanned_for_session
+        existing = {"last_scanned_session": "2026-12-28"}
+        self.assertTrue(forecast_already_scanned_for_session(existing, pd.Timestamp("2026-12-28T00:00:00Z")))
+
+    def test_new_or_unrecorded_session_can_be_trained(self):
+        from market_worker import forecast_already_scanned_for_session
+        self.assertFalse(forecast_already_scanned_for_session(None, "2026-12-28"))
+        self.assertFalse(forecast_already_scanned_for_session({}, "2026-12-28"))
+        self.assertFalse(forecast_already_scanned_for_session(
+            {"last_scanned_session": "2026-12-27"}, "2026-12-28"
+        ))
+        self.assertFalse(forecast_already_scanned_for_session(
+            {"last_scanned_session": "invalid"}, "2026-12-28"
+        ))
+
+
 class MarketUniverseCoverageTests(unittest.TestCase):
     def test_all_four_markets_have_unique_benchmarks_and_symbols(self):
         from market_worker import UNIVERSE
