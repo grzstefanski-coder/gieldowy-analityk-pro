@@ -8,6 +8,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - RSI(14) i szacowana zmienność,
 - jawna, prosta punktacja techniczna (0–3),
 - skaner rynku GPW, USA, Europy i Japonii z rankingiem TOP 10,
+- watchlista 33 spółek z GPW, USA, Europy i Japonii (z benchmarkiem dla każdego rynku); sygnały nadal podlegają kontroli jakości i płynności,
 - test historyczny strategii long-only (5/10/20 sesji): sygnał po zamknięciu, wejście na następnym otwarciu, transakcje bez nakładania i konfigurowalny koszt rundy,
 - dziennik prognoz z zapisem ceny startowej, kierunku i horyzontu oraz późniejszą oceną trafności,
 - eksport i przywracanie kopii zapasowej portfela testowego,
@@ -49,6 +50,20 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 
 > To narzędzie edukacyjne, nie porada inwestycyjna. Dane mogą być opóźnione lub niedostępne. Punktacja nie jest rekomendacją kupna ani sprzedaży.
 
+
+## Diagnostyka jakości modeli ML (eksperymentalna)
+
+- Produkcyjna bramka jakości pozostaje bez zmian: balanced accuracy co najmniej 0,52 oraz Brier poniżej 0,25 i lepszy od baseline.
+- Poziom `B_OBSERWACJA` jest wyłącznie diagnostyczny i nie dopuszcza prognoz do portfela testowego.
+- Random Forest jest porównywany z Logistic Regression na tych samych chronologicznych foldach z przerwą purging równą horyzontowi.
+- Raportowane są metryki każdego foldu, odchylenie i najgorszy wynik, aby średnia nie ukrywała niestabilności.
+- Trzy konfiguracje Random Forest są oceniane w trybie shadow; nie są automatycznie wybierane ani promowane na podstawie tych samych foldów.
+- Backtest OOS przypisuje wyniki do faz BULL/BEAR/SIDEWAYS na podstawie benchmarku znanego w dniu sygnału; klasyfikacja nie korzysta z przyszłych notowań i nie zmienia decyzji portfela.
+- Eksperymentalne wyniki nie zmieniają sygnału produkcyjnego ani zasad paper tradingu. Zmiana modelu wymaga osobnego, nietkniętego okresu OOS i oceny rentowności po kosztach.
+- Każda nowa i odświeżana prognoza zachowuje spójny snapshot metryk walidacji, porównania modeli, stabilności foldów i parametrów eksperymentalnych; pełne tablice predykcji OOS nie są kopiowane do dziennika.
+- Pobieranie danych Yahoo Finance ma ograniczone ponowienia przy błędach przejściowych i pustych odpowiedziach, z limitami prób oraz timeoutu.
+- Skaner nie trenuje ponownie modeli dla tego samego tickera i już przetworzonej dziennej sesji.
+- Polecenie `python market_worker.py --self-test` sprawdza Supabase, migrację portfela testowego, konfigurację SMTP i notowania co najmniej trzech z czterech rynków.
 
 ## Wdrożenie i ograniczenia
 - Aplikacja jest wdrożona w Streamlit Community Cloud z repozytorium GitHub.

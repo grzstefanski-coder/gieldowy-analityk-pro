@@ -7,6 +7,129 @@ import pandas as pd
 from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured, market_is_open
 
 
+class SelfTestReadinessTests(unittest.TestCase):
+    def test_self_test_requires_all_persistent_services_and_smtp(self):
+        from market_worker import self_test_ready
+        self.assertTrue(self_test_ready(True, True, 4, True))
+        self.assertTrue(self_test_ready(True, True, 3, True))
+        self.assertFalse(self_test_ready(False, True, 4, True))
+        self.assertFalse(self_test_ready(True, False, 4, True))
+        self.assertFalse(self_test_ready(True, True, 4, False))
+        self.assertFalse(self_test_ready(True, True, 2, True))
+
+    def test_self_test_rejects_invalid_quote_counts(self):
+        from market_worker import self_test_ready
+        for count in (True, -1, 5, 2.5, "invalid"):
+            with self.subTest(count=count):
+                self.assertFalse(self_test_ready(True, True, count, True))
+
+
+class SessionRetrainingGuardTests(unittest.TestCase):
+    def test_same_session_forecast_is_not_retrained(self):
+        from market_worker import forecast_already_scanned_for_session
+        existing = {"last_scanned_session": "2026-12-28"}
+        self.assertTrue(forecast_already_scanned_for_session(existing, pd.Timestamp("2026-12-28T00:00:00Z")))
+
+    def test_new_or_unrecorded_session_can_be_trained(self):
+        from market_worker import forecast_already_scanned_for_session
+        self.assertFalse(forecast_already_scanned_for_session(None, "2026-12-28"))
+        self.assertFalse(forecast_already_scanned_for_session({}, "2026-12-28"))
+        self.assertFalse(forecast_already_scanned_for_session(
+            {"last_scanned_session": "2026-12-27"}, "2026-12-28"
+        ))
+        self.assertFalse(forecast_already_scanned_for_session(
+            {"last_scanned_session": "invalid"}, "2026-12-28"
+        ))
+
+
+class MarketUniverseCoverageTests(unittest.TestCase):
+    def test_all_four_markets_have_unique_benchmarks_and_symbols(self):
+        from market_worker import UNIVERSE
+
+        self.assertEqual(set(UNIVERSE), {"GPW", "USA", "Europa", "Japonia"})
+        all_symbols = []
+        for market, config in UNIVERSE.items():
+            with self.subTest(market=market):
+                symbols = config["symbols"]
+                self.assertGreaterEqual(len(symbols), 8)
+                self.assertEqual(len(symbols), len(set(symbols)))
+                self.assertTrue(config["benchmark"])
+                self.assertNotIn(config["benchmark"], symbols)
+                self.assertTrue(config["tz"])
+                all_symbols.extend(symbols)
+        self.assertEqual(len(all_symbols), len(set(all_symbols)))
+
+
+class YahooDownloadRetryTests(unittest.TestCase):
+    def test_download_retries_after_empty_provider_response(self):
+        from unittest.mock import patch
+        from market_worker import download_yahoo_history
+
+        good = pd.DataFrame({"Close": [100.0]})
+        with patch("market_worker.yf.download", side_effect=[pd.DataFrame(), good]) as download, \
+             patch("market_worker.time_module.sleep") as wait:
+            result = download_yahoo_history("AAPL", retries=1)
+        self.assertEqual(float(result["Close"].iloc[0]), 100.0)
+        self.assertEqual(download.call_count, 2)
+        wait.assert_called_once_with(1.0)
+
+    def test_download_retries_transient_exceptions_then_raises(self):
+        from unittest.mock import patch
+        from market_worker import download_yahoo_history
+
+        with patch("market_worker.yf.download", side_effect=TimeoutError("temporary")) as download, \
+             patch("market_worker.time_module.sleep") as wait:
+            with self.assertRaisesRegex(RuntimeError, "AAPL"):
+                download_yahoo_history("AAPL", retries=2)
+        self.assertEqual(download.call_count, 3)
+        self.assertEqual(wait.call_count, 2)
+
+    def test_download_rejects_unsafe_retry_configuration(self):
+        from market_worker import download_yahoo_history
+
+        for kwargs in ({"retries": -1}, {"retries": 5}, {"retries": True},
+                       {"timeout": 0}, {"timeout": 61}, {"symbol": " "}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    download_yahoo_history(**({"symbol": "AAPL"} | kwargs))
+
+
+class ModelDiagnosticsPersistenceTests(unittest.TestCase):
+    def test_snapshot_keeps_all_model_validation_layers(self):
+        from market_worker import model_diagnostics_snapshot
+
+        result = {
+            "quality_tier": "B_OBSERWACJA",
+            "quality_gate_passed": False,
+            "validation_balanced_accuracy": 0.53,
+            "validation_brier": 0.21,
+            "baseline_balanced_accuracy": 0.50,
+            "baseline_brier": 0.24,
+            "training_rows": 400,
+            "validation_rows": 120,
+            "validation_folds": 3,
+            "model_comparison": {"status": "ok", "challenger_is_diagnostic_only": True},
+            "fold_stability": {"random_forest_balanced_accuracy_worst": 0.51},
+            "hyperparameter_shadow": {"diagnostic_only": True, "promotion_allowed": False},
+            "oos_predictions": [{"signal_date": "2026-01-01", "probability_up": 0.6}],
+            "internal_debug": "must not be persisted",
+        }
+        snapshot = model_diagnostics_snapshot(result)
+        self.assertEqual(snapshot["quality_tier"], "B_OBSERWACJA")
+        self.assertEqual(snapshot["model_comparison"]["status"], "ok")
+        self.assertEqual(snapshot["fold_stability"]["random_forest_balanced_accuracy_worst"], 0.51)
+        self.assertFalse(snapshot["hyperparameter_shadow"]["promotion_allowed"])
+        self.assertNotIn("oos_predictions", snapshot)
+        self.assertNotIn("internal_debug", snapshot)
+
+    def test_snapshot_handles_invalid_result_without_crashing(self):
+        from market_worker import model_diagnostics_snapshot
+        self.assertEqual(model_diagnostics_snapshot(None), {})
+        self.assertEqual(model_diagnostics_snapshot([]), {})
+
+
+
+
 class MarketHistoryQualityTests(unittest.TestCase):
     def test_normalize_history_sorts_and_deduplicates_sessions(self):
         raw = pd.DataFrame(
@@ -459,6 +582,15 @@ class FreshFxRateTests(unittest.TestCase):
         self.assertIsNone(latest_fresh_fx_rate(future, as_of=cutoff))
 
 
+class SummerDstScanWindowTests(unittest.TestCase):
+    def test_scanner_windows_follow_summer_dst_offsets(self):
+        from market_worker import market_scan_window
+        self.assertTrue(market_scan_window("USA", datetime(2026, 7, 6, 20, 15, tzinfo=timezone.utc)))
+        self.assertTrue(market_scan_window("GPW", datetime(2026, 7, 6, 15, 15, tzinfo=timezone.utc)))
+        self.assertTrue(market_scan_window("Europa", datetime(2026, 7, 6, 15, 45, tzinfo=timezone.utc)))
+        self.assertTrue(market_scan_window("Japonia", datetime(2026, 7, 6, 6, 45, tzinfo=timezone.utc)))
+
+
 class ScannerWorkloadControlTests(unittest.TestCase):
     def test_closed_markets_only_download_tickers_with_pending_forecasts(self):
         import inspect
@@ -472,8 +604,10 @@ class ScannerWorkloadControlTests(unittest.TestCase):
     def test_market_data_downloads_have_finite_timeout(self):
         import inspect
         import market_worker
-        source = inspect.getsource(market_worker.run) + inspect.getsource(market_worker.self_test)
-        self.assertGreaterEqual(source.count("timeout=20"), 2)
+        source = inspect.getsource(market_worker.download_yahoo_history)
+        self.assertIn("timeout: int = 20", source)
+        self.assertIn("timeout=timeout_value", source)
+        self.assertIn("timeout_value < 1 or timeout_value > 60", source)
 
 
 class SupabaseOptimisticConcurrencyTests(unittest.TestCase):
