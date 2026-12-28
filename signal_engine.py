@@ -1908,9 +1908,11 @@ def analyze_market_regime_performance(trades: pd.DataFrame, benchmark_history: p
         return empty
     benchmark["sma"] = benchmark["Close"].rolling(sma_n, min_periods=sma_n).mean()
     benchmark["momentum"] = benchmark["Close"] / benchmark["Close"].shift(return_n) - 1
-    benchmark["regime"] = "SIDEWAYS"
-    benchmark.loc[(benchmark["Close"] > benchmark["sma"]) & (benchmark["momentum"] > 0.02), "regime"] = "BULL"
-    benchmark.loc[(benchmark["Close"] < benchmark["sma"]) & (benchmark["momentum"] < -0.02), "regime"] = "BEAR"
+    benchmark["regime"] = pd.Series(pd.NA, index=benchmark.index, dtype="object")
+    ready = benchmark["sma"].notna() & benchmark["momentum"].notna()
+    benchmark.loc[ready, "regime"] = "SIDEWAYS"
+    benchmark.loc[ready & (benchmark["Close"] > benchmark["sma"]) & (benchmark["momentum"] > 0.02), "regime"] = "BULL"
+    benchmark.loc[ready & (benchmark["Close"] < benchmark["sma"]) & (benchmark["momentum"] < -0.02), "regime"] = "BEAR"
     d = trades.copy()
     d["signal_date"] = pd.to_datetime(d["signal_date"], errors="coerce", utc=True)
     d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
@@ -1926,6 +1928,11 @@ def analyze_market_regime_performance(trades: pd.DataFrame, benchmark_history: p
     positions = positions[valid]
     if d.empty:
         return empty
+    known_regime = benchmark.iloc[positions]["regime"].notna().to_numpy()
+    d = d.loc[known_regime].copy()
+    positions = positions[known_regime]
+    if d.empty:
+        return {**empty, "reason": "Daty sygnałów poprzedzają dostępny okres klasyfikacji benchmarku."}
     d["market_regime"] = benchmark.iloc[positions]["regime"].to_numpy()
     summaries = {}
     for regime, group in d.groupby("market_regime"):
