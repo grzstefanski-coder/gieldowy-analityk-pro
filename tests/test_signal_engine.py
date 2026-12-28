@@ -1547,13 +1547,14 @@ class MultiHorizonLearningTests(unittest.TestCase):
         close = np.r_[np.linspace(100, 140, 50), np.linspace(140, 80, 50)]
         benchmark = pd.DataFrame({"Date": dates, "Close": close})
         trades = pd.DataFrame({
-            "signal_date": [dates[60], dates[90]],
-            "net_return_pct": [2.0, -1.0],
+            "signal_date": [dates[10], dates[60], dates[90]],
+            "net_return_pct": [0.5, 2.0, -1.0],
         })
         result = analyze_market_regime_performance(trades, benchmark)
         self.assertEqual(result["status"], "ok")
         self.assertFalse(result["paper_trading_eligible"])
-        self.assertEqual(sum(v["trades"] for v in result["regimes"].values()), 2)
+        self.assertEqual(sum(v["trades"] for v in result["regimes"].values()), 2)  # early signal excluded during SMA warm-up
+        self.assertEqual(len(result["assigned_trades"]), 2)
         assigned = result["assigned_trades"]
         self.assertEqual(len(assigned), 2)
         self.assertTrue(set(assigned["market_regime"]).issubset({"BULL", "BEAR", "SIDEWAYS"}))
