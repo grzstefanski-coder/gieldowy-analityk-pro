@@ -306,6 +306,27 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon_value, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
+        "fold_stability": {
+            "folds": [
+                {
+                    "fold": index + 1,
+                    "random_forest_balanced_accuracy": metric["balanced"],
+                    "random_forest_brier": metric["brier"],
+                    "baseline_balanced_accuracy": metric["baseline_balanced"],
+                    "baseline_brier": metric["baseline_brier"],
+                    "logistic_balanced_accuracy": challenger_fold_metrics[index]["balanced"],
+                    "logistic_brier": challenger_fold_metrics[index]["brier"],
+                }
+                for index, metric in enumerate(fold_metrics)
+            ],
+            "random_forest_balanced_accuracy_std": float(np.std([m["balanced"] for m in fold_metrics])),
+            "random_forest_balanced_accuracy_worst": float(min(m["balanced"] for m in fold_metrics)),
+            "random_forest_brier_worst": float(max(m["brier"] for m in fold_metrics)),
+            "logistic_balanced_accuracy_std": float(np.std([m["balanced"] for m in challenger_fold_metrics])) if challenger_fold_metrics else None,
+            "logistic_balanced_accuracy_worst": float(min(m["balanced"] for m in challenger_fold_metrics)) if challenger_fold_metrics else None,
+            "logistic_brier_worst": float(max(m["brier"] for m in challenger_fold_metrics)) if challenger_fold_metrics else None,
+            "diagnostic_only": True,
+        },
         "model_comparison": {
             "status": "ok" if challenger_fold_metrics else "insufficient_folds",
             "production_model": "RandomForestClassifier",
