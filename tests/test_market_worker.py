@@ -7,6 +7,24 @@ from market_worker import history_is_fresh, normalize_history, validate_signal_h
 
 
 
+class MarketUniverseCoverageTests(unittest.TestCase):
+    def test_all_four_markets_have_unique_benchmarks_and_symbols(self):
+        from market_worker import UNIVERSE
+
+        self.assertEqual(set(UNIVERSE), {"GPW", "USA", "Europa", "Japonia"})
+        all_symbols = []
+        for market, config in UNIVERSE.items():
+            with self.subTest(market=market):
+                symbols = config["symbols"]
+                self.assertGreaterEqual(len(symbols), 8)
+                self.assertEqual(len(symbols), len(set(symbols)))
+                self.assertTrue(config["benchmark"])
+                self.assertNotIn(config["benchmark"], symbols)
+                self.assertTrue(config["tz"])
+                all_symbols.extend(symbols)
+        self.assertEqual(len(all_symbols), len(set(all_symbols)))
+
+
 class YahooDownloadRetryTests(unittest.TestCase):
     def test_download_retries_after_empty_provider_response(self):
         from unittest.mock import patch
