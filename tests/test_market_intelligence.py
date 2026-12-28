@@ -83,5 +83,26 @@ class MarketIntelligenceTests(unittest.TestCase):
         self.assertEqual(result["errors"]["news"], "TimeoutError")
 
 
+    def test_digest_includes_only_recent_dated_headlines(self):
+        from market_intelligence import format_intelligence_digest
+        now = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+        digest = format_intelligence_digest({
+            "symbols": {
+                "AAPL": {
+                    "fundamentals": {"sector": "Technology"},
+                    "news": [
+                        {"title": "Fresh headline", "published_at": "2026-12-27T12:00:00+00:00"},
+                        {"title": "Old headline", "published_at": "2026-12-10T12:00:00+00:00"},
+                        {"title": "Undated headline", "published_at": None},
+                    ],
+                },
+            },
+        }, now=now)
+        self.assertIn("Fresh headline", digest)
+        self.assertNotIn("Old headline", digest)
+        self.assertNotIn("Undated headline", digest)
+        self.assertIn("1/1", digest)
+
+
 if __name__ == "__main__":
     unittest.main()
