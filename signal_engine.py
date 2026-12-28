@@ -112,6 +112,29 @@ def passes_signal_quality_gate(balanced_accuracy: float, brier_score: float,
             and (baseline is None or brier < baseline))
 
 
+def classify_signal_quality_tier(balanced_accuracy: float, brier_score: float,
+                                baseline_brier: float | None = None,
+                                validation_rows: int = 0) -> str:
+    """Classify model quality for shadow monitoring; tier B never authorizes orders.
+
+    Tier A retains the production gate. Tier B is diagnostic only: it modestly
+    relaxes thresholds but still requires beating baseline and 90 OOS rows.
+    """
+    try:
+        rows = int(validation_rows)
+        if isinstance(validation_rows, bool) or float(validation_rows) != rows or rows < 0:
+            return "C_ODRZUCENIE"
+        if passes_signal_quality_gate(balanced_accuracy, brier_score, baseline_brier):
+            return "A_PRODUKCYJNA"
+        if rows < 90:
+            return "C_ZA_MALO_DANYCH"
+        if passes_signal_quality_gate(balanced_accuracy, brier_score, baseline_brier,
+                                      min_balanced_accuracy=0.50, max_brier_score=0.27):
+            return "B_OBSERWACJA"
+    except (TypeError, ValueError, OverflowError):
+        return "C_ODRZUCENIE"
+    return "C_ODRZUCENIE"
+
 def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
                      n_estimators: int = 250) -> dict:
     """Return a current signal and purged expanding-window out-of-sample metrics."""
@@ -227,6 +250,9 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     quality_gate_passed = passes_signal_quality_gate(
         balanced_score, brier_score, baseline_brier_score
     )
+    quality_tier = classify_signal_quality_tier(
+        balanced_score, brier_score, baseline_brier_score, validation_count
+    )
     if not quality_gate_passed:
         signal = "OMIŃ / NISKA JAKOŚĆ"
         reason = (
@@ -243,6 +269,8 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     return {
         "signal": signal, "probability_up": probability,
         "quality_gate_passed": quality_gate_passed,
+        "quality_tier": quality_tier,
+        "quality_tier_is_shadow_only": quality_tier == "B_OBSERWACJA",
         "quality_min_balanced_accuracy": 0.52, "quality_max_brier": 0.25,
         "validation_accuracy": mean("accuracy"),
         "validation_balanced_accuracy": balanced_score,
