@@ -1206,6 +1206,30 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
             result = assess_backtest_robustness(trades,max_ticker_trade_share_pct=value)
             self.assertIn("Nieprawidłowe progi", result["warnings"][0])
 
+class RandomForestConfigurationTests(unittest.TestCase):
+    def test_shadow_forest_configuration_bounds_are_enforced(self):
+        from signal_engine import _model
+        for kwargs in (
+            {"n_estimators": True},
+            {"n_estimators": 49},
+            {"n_estimators": 501},
+            {"max_depth": True},
+            {"max_depth": 21},
+            {"min_samples_leaf": True},
+            {"min_samples_leaf": 31},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    _model(**kwargs)
+
+    def test_shadow_forest_accepts_declared_candidate_configurations(self):
+        from signal_engine import _model
+        for depth, leaf in ((3, 5), (5, 12), (7, 8)):
+            model = _model(n_estimators=50, max_depth=depth, min_samples_leaf=leaf)
+            self.assertEqual(model.named_steps["forest"].max_depth, depth)
+            self.assertEqual(model.named_steps["forest"].min_samples_leaf, leaf)
+
+
 class QualityTierShadowTests(unittest.TestCase):
     def test_train_reports_same_fold_logistic_challenger_without_promoting_it(self):
         result = train_and_signal(sample_prices(620, seed=19))
