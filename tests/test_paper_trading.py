@@ -91,6 +91,47 @@ class ForwardPaperTradingTests(unittest.TestCase):
         self.assertEqual(state["closed_trades"][-1]["exit_reason"], "STOP")
         self.assertEqual(state["closed_trades"][-1]["exit_price"], 85.0)
 
+    def test_trailing_stop_activates_after_one_atr_gain_and_closes_position(self):
+        history = self._history(sessions=22)
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        history.loc[16, ["High", "Low", "Close"]] = [111.0, 99.0, 110.0]
+        state, _ = advance_paper_portfolio(
+            state, [], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[16]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 1)
+        self.assertAlmostEqual(state["positions"][0]["trailing_stop_price"], 102.0)
+        history.loc[17, ["Open", "High", "Low", "Close"]] = [103.0, 104.0, 101.0, 102.0]
+        state, _ = advance_paper_portfolio(
+            state, [], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[17]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        self.assertEqual(state["closed_trades"][-1]["exit_reason"], "TRAILING_STOP")
+        self.assertAlmostEqual(state["closed_trades"][-1]["exit_price"], 102.0)
+
+    def test_trailing_stop_never_moves_down(self):
+        history = self._history(sessions=22)
+        state, _ = advance_paper_portfolio(
+            empty_paper_state(), [self._forecast(history)], {"AAPL": history},
+            {"USD": 4.0}, as_of=history.iloc[15]["Date"],
+        )
+        history.loc[16, ["High", "Low", "Close"]] = [111.0, 99.0, 110.0]
+        state, _ = advance_paper_portfolio(
+            state, [], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[16]["Date"],
+        )
+        self.assertAlmostEqual(state["positions"][0]["trailing_stop_price"], 102.0)
+        history.loc[17, ["High", "Low", "Close"]] = [106.0, 103.0, 105.0]
+        state, _ = advance_paper_portfolio(
+            state, [], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[17]["Date"],
+        )
+        self.assertAlmostEqual(state["positions"][0]["trailing_stop_price"], 102.0)
+
     def test_rejects_bad_price_history(self):
         history = self._history()
         history.loc[5, "High"] = 50.0
