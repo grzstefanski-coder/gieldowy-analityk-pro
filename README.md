@@ -47,6 +47,16 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 > To narzędzie edukacyjne, nie porada inwestycyjna. Dane mogą być opóźnione lub niedostępne. Punktacja nie jest rekomendacją kupna ani sprzedaży.
 
 
+
+## Diagnostyka jakości modeli ML (eksperymentalna)
+
+- Bramka produkcyjna pozostaje bez zmian: balanced accuracy co najmniej 0,52 oraz Brier poniżej 0,25 i lepszy od baseline.
+- Poziom `B_OBSERWACJA` jest wyłącznie diagnostyczny; nie dopuszcza prognoz do portfela testowego.
+- Random Forest jest porównywany z Logistic Regression na tych samych chronologicznych foldach z przerwą purging równą horyzontowi.
+- Raportowane są metryki każdego foldu, odchylenie i najgorszy wynik, aby średnia nie ukrywała niestabilności.
+- Trzy konfiguracje Random Forest (głębokość/liczba próbek w liściu) są testowane w trybie shadow. Nie są automatycznie wybierane ani promowane na podstawie tych samych foldów.
+- Eksperymentalne wyniki nie zmieniają sygnału produkcyjnego ani zasad paper tradingu. Zmiana modelu wymaga osobnego, nietkniętego okresu OOS i oceny rentowności po kosztach.
+
 ## Wdrożenie i ograniczenia
 - Aplikacja jest wdrożona w Streamlit Community Cloud z repozytorium GitHub.
 - Zmiany w `main` są wdrażane automatycznie przez Streamlit Cloud.
