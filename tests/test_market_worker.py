@@ -7,6 +7,40 @@ from market_worker import history_is_fresh, normalize_history, validate_signal_h
 
 
 
+class YahooDownloadRetryTests(unittest.TestCase):
+    def test_download_retries_after_empty_provider_response(self):
+        from unittest.mock import patch
+        from market_worker import download_yahoo_history
+
+        good = pd.DataFrame({"Close": [100.0]})
+        with patch("market_worker.yf.download", side_effect=[pd.DataFrame(), good]) as download, \
+             patch("market_worker.sleep") as wait:
+            result = download_yahoo_history("AAPL", retries=1)
+        self.assertEqual(float(result["Close"].iloc[0]), 100.0)
+        self.assertEqual(download.call_count, 2)
+        wait.assert_called_once_with(1.0)
+
+    def test_download_retries_transient_exceptions_then_raises(self):
+        from unittest.mock import patch
+        from market_worker import download_yahoo_history
+
+        with patch("market_worker.yf.download", side_effect=TimeoutError("temporary")) as download, \
+             patch("market_worker.sleep") as wait:
+            with self.assertRaisesRegex(RuntimeError, "AAPL"):
+                download_yahoo_history("AAPL", retries=2)
+        self.assertEqual(download.call_count, 3)
+        self.assertEqual(wait.call_count, 2)
+
+    def test_download_rejects_unsafe_retry_configuration(self):
+        from market_worker import download_yahoo_history
+
+        for kwargs in ({"retries": -1}, {"retries": 5}, {"retries": True},
+                       {"timeout": 0}, {"timeout": 61}, {"symbol": " "}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    download_yahoo_history(**({"symbol": "AAPL"} | kwargs))
+
+
 class ModelDiagnosticsPersistenceTests(unittest.TestCase):
     def test_snapshot_keeps_all_model_validation_layers(self):
         from market_worker import model_diagnostics_snapshot
