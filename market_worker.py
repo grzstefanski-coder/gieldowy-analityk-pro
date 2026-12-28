@@ -603,6 +603,20 @@ def self_test() -> int:
     return 0 if ok else 1
 
 
+def forecast_already_scanned_for_session(forecast: dict | None, session_date) -> bool:
+    """Avoid retraining a daily model repeatedly for an already processed session."""
+    if not isinstance(forecast, dict):
+        return False
+    try:
+        recorded = pd.to_datetime(forecast.get("last_scanned_session"), errors="coerce")
+        target = pd.Timestamp(session_date)
+        if pd.isna(recorded) or pd.isna(target):
+            return False
+        return recorded.date() == target.date()
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def model_diagnostics_snapshot(result: dict) -> dict:
     """Keep a compact, consistent snapshot of ML validation diagnostics per forecast."""
     if not isinstance(result, dict):
@@ -699,6 +713,9 @@ def run() -> int:
                     if isinstance(x, dict)
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
+                if forecast_already_scanned_for_session(existing, latest_session):
+                    print(f"{market} {symbol}: pominięto ponowne trenowanie — sesja {latest_session} ma już prognozę.")
+                    continue
                 result = train_and_signal(hist, horizon=HORIZON)
                 model_diagnostics = model_diagnostics_snapshot(result)
                 horizon_models = train_horizon_suite(hist, primary_result=result)
@@ -760,6 +777,7 @@ def run() -> int:
                     existing["latest_signal"] = signal
                     existing["market_regime"] = benchmark_trend.get("trend_state", "BRAK DANYCH")
                     existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    existing["last_scanned_session"] = latest_session.isoformat()
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
                     existing["latest_quality_tier"] = result.get("quality_tier", "C_ODRZUCENIE")
                     existing["latest_model_comparison"] = result.get("model_comparison", {})
@@ -791,6 +809,7 @@ def run() -> int:
                         "raw_probability": float(raw_probability), "probability_up": float(probability),
                         "latest_probability_up": float(probability), "latest_raw_probability": float(raw_probability),
                         "latest_signal": signal, "market_regime": benchmark_trend.get("trend_state", "BRAK DANYCH"), "last_scanned": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "last_scanned_session": latest_session.isoformat(),
                         "ml_target": None, "signal": signal, "status": "Oczekuje",
                         "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
                         "validation_brier": result.get("validation_brier"),
