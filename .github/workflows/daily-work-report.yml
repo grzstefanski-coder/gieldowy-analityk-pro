@@ -4,7 +4,7 @@ on:
   schedule:
     # GitHub cron is UTC. Run twice; the worker sends only when Warsaw local time is 15:xx.
     # This keeps 15:00 local across CET/CEST daylight-saving changes.
-    - cron: "0 13,14 * * *"
+    - cron: "0 13,14,15 * * *"
   workflow_dispatch:
 
 permissions:
