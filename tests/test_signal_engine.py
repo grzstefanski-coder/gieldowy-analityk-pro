@@ -1207,6 +1207,16 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
             self.assertIn("Nieprawidłowe progi", result["warnings"][0])
 
 class QualityTierShadowTests(unittest.TestCase):
+    def test_train_reports_same_fold_logistic_challenger_without_promoting_it(self):
+        result = train_and_signal(sample_prices(620, seed=19))
+        self.assertIn("model_comparison", result)
+        comparison = result["model_comparison"]
+        self.assertEqual(comparison["production_model"], "RandomForestClassifier")
+        self.assertEqual(comparison["challenger_model"], "LogisticRegression")
+        self.assertTrue(comparison["same_chronological_purged_folds"])
+        self.assertTrue(comparison["challenger_is_diagnostic_only"])
+        self.assertIn(comparison["status"], ("ok", "insufficient_folds"))
+
     def test_tier_a_preserves_existing_production_gate(self):
         from signal_engine import classify_signal_quality_tier
         self.assertEqual(classify_signal_quality_tier(0.54, 0.20, 0.22, 120),
