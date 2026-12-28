@@ -1877,6 +1877,73 @@ def equal_weight_strategy_return(trades: pd.DataFrame) -> dict:
 
 
 
+def analyze_market_regime_performance(trades: pd.DataFrame, benchmark_history: pd.DataFrame,
+                                     sma_window: int = 50, return_window: int = 20) -> dict:
+    """Attribute OOS trade returns to bull/bear/sideways regimes known on signal date.
+
+    Regime inputs use only benchmark observations dated on or before each signal,
+    avoiding look-ahead. This is diagnostic and never changes trading eligibility.
+    """
+    empty = {"status": "insufficient_data", "regimes": {}, "assigned_trades": pd.DataFrame(),
+             "paper_trading_eligible": False, "reason": "Za mało danych do analizy faz rynku."}
+    required_trades = {"signal_date", "net_return_pct"}
+    required_benchmark = {"Date", "Close"}
+    if (not isinstance(trades, pd.DataFrame) or trades.empty
+            or not required_trades.issubset(trades.columns)
+            or not isinstance(benchmark_history, pd.DataFrame) or benchmark_history.empty
+            or not required_benchmark.issubset(benchmark_history.columns)):
+        return empty
+    try:
+        sma_n, return_n = int(sma_window), int(return_window)
+        if (isinstance(sma_window, bool) or float(sma_window) != sma_n or sma_n < 2
+                or isinstance(return_window, bool) or float(return_window) != return_n or return_n < 2):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        return {**empty, "reason": "Nieprawidłowe okna klasyfikacji reżimu."}
+    benchmark = benchmark_history[["Date", "Close"]].copy()
+    benchmark["Date"] = pd.to_datetime(benchmark["Date"], errors="coerce", utc=True)
+    benchmark["Close"] = pd.to_numeric(benchmark["Close"], errors="coerce")
+    benchmark = benchmark.dropna().sort_values("Date").drop_duplicates("Date", keep="last").reset_index(drop=True)
+    if len(benchmark) < max(sma_n, return_n + 1) or (benchmark["Close"] <= 0).any():
+        return empty
+    benchmark["sma"] = benchmark["Close"].rolling(sma_n, min_periods=sma_n).mean()
+    benchmark["momentum"] = benchmark["Close"] / benchmark["Close"].shift(return_n) - 1
+    benchmark["regime"] = "SIDEWAYS"
+    benchmark.loc[(benchmark["Close"] > benchmark["sma"]) & (benchmark["momentum"] > 0.02), "regime"] = "BULL"
+    benchmark.loc[(benchmark["Close"] < benchmark["sma"]) & (benchmark["momentum"] < -0.02), "regime"] = "BEAR"
+    d = trades.copy()
+    d["signal_date"] = pd.to_datetime(d["signal_date"], errors="coerce", utc=True)
+    d["net_return_pct"] = pd.to_numeric(d["net_return_pct"], errors="coerce")
+    d = d.dropna(subset=["signal_date", "net_return_pct"]).copy()
+    d = d[np.isfinite(d["net_return_pct"]) & (d["net_return_pct"] >= -100)]
+    if d.empty:
+        return empty
+    regime_dates = benchmark["Date"].astype("int64").to_numpy()
+    trade_dates = d["signal_date"].astype("int64").to_numpy()
+    positions = np.searchsorted(regime_dates, trade_dates, side="right") - 1
+    valid = positions >= 0
+    d = d.loc[valid].copy()
+    positions = positions[valid]
+    if d.empty:
+        return empty
+    d["market_regime"] = benchmark.iloc[positions]["regime"].to_numpy()
+    summaries = {}
+    for regime, group in d.groupby("market_regime"):
+        returns = group["net_return_pct"].astype(float)
+        gains = float(returns[returns > 0].sum())
+        losses = float(-returns[returns < 0].sum())
+        summaries[str(regime)] = {
+            "trades": int(len(group)),
+            "win_rate_pct": float((returns > 0).mean() * 100),
+            "mean_net_return_pct": float(returns.mean()),
+            "median_net_return_pct": float(returns.median()),
+            "profit_factor": gains / losses if losses > 0 else (float("inf") if gains > 0 else None),
+        }
+    return {"status": "ok", "regimes": summaries, "assigned_trades": d,
+            "paper_trading_eligible": False,
+            "reason": "Reżim wyznaczony wyłącznie z danych benchmarku dostępnych w dniu sygnału."}
+
+
 def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker: dict,
                                    horizon: int = FORWARD_SESSIONS,
                                    entry_threshold: float = 0.62,
