@@ -26,10 +26,22 @@ from paper_trading import empty_paper_state, advance_paper_portfolio
 
 HORIZON = 10
 UNIVERSE = {
-    "GPW": {"benchmark": "WIG20.WA", "tz": "Europe/Warsaw", "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA"]},
-    "USA": {"benchmark": "^GSPC", "tz": "America/New_York", "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA"]},
-    "Europa": {"benchmark": "^STOXX50E", "tz": "Europe/Berlin", "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA"]},
-    "Japonia": {"benchmark": "^N225", "tz": "Asia/Tokyo", "symbols": ["8031.T", "8058.T", "7203.T", "6758.T"]},
+    "GPW": {
+        "benchmark": "WIG20.WA", "tz": "Europe/Warsaw",
+        "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA", "CDR.WA", "DNP.WA", "SPL.WA"],
+    },
+    "USA": {
+        "benchmark": "^GSPC", "tz": "America/New_York",
+        "symbols": ["AAPL", "MSFT", "NVDA", "AMZN", "META", "TSLA", "GOOGL", "JPM", "AMD"],
+    },
+    "Europa": {
+        "benchmark": "^STOXX50E", "tz": "Europe/Berlin",
+        "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA", "OR.PA", "AIR.PA", "SAN.PA", "ALV.DE"],
+    },
+    "Japonia": {
+        "benchmark": "^N225", "tz": "Asia/Tokyo",
+        "symbols": ["8031.T", "8058.T", "7203.T", "6758.T", "8306.T", "9984.T", "6501.T", "9432.T"],
+    },
 }
 
 
@@ -102,6 +114,43 @@ def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
     }
     window = close_times.get(market)
     return bool(window and window[0] <= current < window[1])
+
+
+def download_yahoo_history(symbol: str, period: str = "3y", interval: str = "1d",
+                           retries: int = 2, timeout: int = 20) -> pd.DataFrame:
+    """Download Yahoo history with bounded retries and a finite timeout."""
+    ticker = str(symbol).strip()
+    period_value, interval_value = str(period).strip(), str(interval).strip()
+    try:
+        retry_count, timeout_value = int(retries), int(timeout)
+        if (not ticker or not period_value or not interval_value
+                or isinstance(retries, bool) or float(retries) != retry_count
+                or retry_count < 0 or retry_count > 4
+                or isinstance(timeout, bool) or float(timeout) != timeout_value
+                or timeout_value < 1 or timeout_value > 60):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Nieprawidłowa konfiguracja pobierania danych Yahoo Finance.")
+    last_error = None
+    for attempt in range(retry_count + 1):
+        try:
+            raw = yf.download(
+                ticker, period=period_value, interval=interval_value,
+                auto_adjust=True, progress=False, threads=False,
+                timeout=timeout_value,
+            )
+            if isinstance(raw, pd.DataFrame) and not raw.empty:
+                return raw
+        except Exception as exc:
+            last_error = exc
+        if attempt < retry_count:
+            time_module.sleep(1.0 * (2 ** attempt))
+    if last_error is not None:
+        raise RuntimeError(
+            f"Yahoo Finance nie zwrócił danych dla {ticker} po {retry_count + 1} próbach: "
+            f"{type(last_error).__name__}: {last_error}"
+        ) from last_error
+    return pd.DataFrame()
 
 
 def supabase_config() -> tuple[str, str]:
@@ -334,10 +383,7 @@ def load_paper_fx_rates(tickers: set[str]) -> dict[str, float]:
     rates = {"PLN": 1.0}
     for currency in sorted(c for c in currencies if c and c != "PLN"):
         try:
-            raw = yf.download(
-                f"{currency}PLN=X", period="5d", interval="1d",
-                auto_adjust=True, progress=False, threads=False, timeout=20,
-            )
+            raw = download_yahoo_history(f"{currency}PLN=X", period="5d", interval="1d")
             rate = latest_fresh_fx_rate(raw)
             if rate is not None:
                 rates[currency] = rate
@@ -546,6 +592,46 @@ def has_forecast_for_session(forecasts: list[dict], symbol: str,
     return False
 
 
+def self_test_ready(notification_schema: bool, paper_enabled: bool,
+                    yahoo_successes: int, smtp_configured: bool) -> bool:
+    """Require persistent ledgers, working email configuration and broad quote coverage."""
+    try:
+        count = int(yahoo_successes)
+        if isinstance(yahoo_successes, bool) or float(yahoo_successes) != count:
+            return False
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return bool(notification_schema and paper_enabled and smtp_configured and 3 <= count <= 4)
+
+
+def forecast_already_scanned_for_session(forecast: dict | None, session_date) -> bool:
+    """Avoid retraining a daily model repeatedly for an already processed session."""
+    if not isinstance(forecast, dict):
+        return False
+    try:
+        recorded = pd.to_datetime(forecast.get("last_scanned_session"), errors="coerce")
+        target = pd.Timestamp(session_date)
+        if pd.isna(recorded) or pd.isna(target):
+            return False
+        return recorded.date() == target.date()
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def model_diagnostics_snapshot(result: dict) -> dict:
+    """Keep a compact, consistent snapshot of ML validation diagnostics per forecast."""
+    if not isinstance(result, dict):
+        return {}
+    keys = (
+        "quality_tier", "quality_gate_passed",
+        "validation_balanced_accuracy", "validation_brier",
+        "baseline_balanced_accuracy", "baseline_brier",
+        "training_rows", "validation_rows", "validation_folds",
+        "model_comparison", "fold_stability", "hyperparameter_shadow",
+    )
+    return {key: result.get(key) for key in keys if key in result}
+
+
 def self_test() -> int:
     """Read-only health check for Supabase tables and one Yahoo Finance symbol per market."""
     url, key = supabase_config()
@@ -561,12 +647,13 @@ def self_test() -> int:
         f"otwarte={len(paper_state.get('positions', []))}; "
         f"zamknięte={len(paper_state.get('closed_trades', []))}"
     )
+    smtp_configured = email_settings() is not None
+    print(f"SMTP: {'SKONFIGUROWANY' if smtp_configured else 'BRAK KONFIGURACJI'}")
     probes = {"GPW": "PKN.WA", "USA": "AAPL", "Europa": "SAP.DE", "Japonia": "8031.T"}
     successes = 0
     for market, symbol in probes.items():
         try:
-            raw = yf.download(symbol, period="10d", interval="1d", auto_adjust=True,
-                              progress=False, threads=False, timeout=20)
+            raw = download_yahoo_history(symbol, period="10d", interval="1d")
             hist = normalize_history(raw, symbol)
             if hist.empty or not history_is_fresh(hist) or not validate_signal_history(hist).get("valid", False):
                 print(f"YAHOO {market} {symbol}: BRAK / NIEAKTUALNE / NIEPRAWIDŁOWE DANE")
@@ -576,7 +663,10 @@ def self_test() -> int:
                 successes += 1
         except Exception as exc:
             print(f"YAHOO {market} {symbol}: BŁĄD {type(exc).__name__}: {exc}")
-    ok = forecast_state["notifications_enabled"] and paper_enabled and successes >= 3
+    ok = self_test_ready(
+        forecast_state["notifications_enabled"], paper_enabled,
+        successes, smtp_configured,
+    )
     print(
         f"SELF-TEST: {'PASS' if ok else 'FAIL'}; rynki={successes}/4; "
         "odczyt Supabase bez zapisu i bez transakcji."
@@ -691,8 +781,7 @@ def run() -> int:
         benchmark_symbol = UNIVERSE[market].get("benchmark")
         if market_active and benchmark_symbol:
             try:
-                benchmark_raw = yf.download(benchmark_symbol, period="3y", interval="1d",
-                                            auto_adjust=True, progress=False, threads=False, timeout=20)
+                benchmark_raw = download_yahoo_history(benchmark_symbol, period="3y", interval="1d")
                 benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
                 if history_is_fresh(benchmark_hist) and has_current_session_bar(benchmark_hist, market):
                     benchmark_trend = analyze_trend_momentum(benchmark_hist)
@@ -704,8 +793,7 @@ def run() -> int:
         for symbol in symbols_to_scan:
             symbols_checked += 1
             try:
-                raw = yf.download(symbol, period="3y", interval="1d", auto_adjust=True,
-                                  progress=False, threads=False, timeout=20)
+                raw = download_yahoo_history(symbol, period="3y", interval="1d")
                 hist = normalize_history(raw, symbol)
                 if hist.empty:
                     print(f"{market} {symbol}: brak danych")
@@ -747,7 +835,11 @@ def run() -> int:
                     if isinstance(x, dict)
                     and has_forecast_for_session([x], symbol, latest_session, HORIZON)
                 ), None)
+                if forecast_already_scanned_for_session(existing, latest_session):
+                    print(f"{market} {symbol}: pominięto ponowne trenowanie — sesja {latest_session} ma już prognozę.")
+                    continue
                 result = train_and_signal(hist, horizon=HORIZON)
+                model_diagnostics = model_diagnostics_snapshot(result)
                 horizon_models = train_horizon_suite(hist, primary_result=result)
                 breakout = detect_breakout_setup(hist)
                 breakout.update(analyze_breakout_context(hist))
@@ -811,6 +903,21 @@ def run() -> int:
                     existing["market_regime"] = benchmark_trend.get("trend_state", "BRAK DANYCH")
                     existing["last_scanned"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     existing["latest_quality_gate_passed"] = bool(result.get("quality_gate_passed", False))
+                    existing["last_scanned_session"] = latest_session.isoformat()
+                    existing["latest_quality_tier"] = result.get("quality_tier", "C_ODRZUCENIE")
+                    existing["latest_model_comparison"] = result.get("model_comparison", {})
+                    existing["latest_hyperparameter_shadow"] = result.get("hyperparameter_shadow", {})
+                    existing["latest_fold_stability"] = result.get("fold_stability", {})
+                    existing["latest_model_diagnostics"] = model_diagnostics
+                    existing["latest_validation_metrics"] = {
+                        "balanced_accuracy": result.get("validation_balanced_accuracy"),
+                        "brier": result.get("validation_brier"),
+                        "baseline_balanced_accuracy": result.get("baseline_balanced_accuracy"),
+                        "baseline_brier": result.get("baseline_brier"),
+                        "training_rows": result.get("training_rows"),
+                        "validation_rows": result.get("validation_rows"),
+                        "validation_folds": result.get("validation_folds"),
+                    }
                     existing["horizon_models"] = horizon_models
                     existing["breakout"] = breakout
                     updated += 1
@@ -827,10 +934,25 @@ def run() -> int:
                         "raw_probability": float(raw_probability), "probability_up": float(probability),
                         "latest_probability_up": float(probability), "latest_raw_probability": float(raw_probability),
                         "latest_signal": signal, "market_regime": benchmark_trend.get("trend_state", "BRAK DANYCH"), "last_scanned": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "last_scanned_session": latest_session.isoformat(),
                         "ml_target": None, "signal": signal, "status": "Oczekuje",
                         "validation_balanced_accuracy": result.get("validation_balanced_accuracy"),
                         "validation_brier": result.get("validation_brier"),
                         "quality_gate_passed": bool(result.get("quality_gate_passed", False)),
+                        "quality_tier": result.get("quality_tier", "C_ODRZUCENIE"),
+                        "model_comparison": result.get("model_comparison", {}),
+                        "hyperparameter_shadow": result.get("hyperparameter_shadow", {}),
+                        "fold_stability": result.get("fold_stability", {}),
+                        "model_diagnostics": model_diagnostics,
+                        "validation_metrics": {
+                            "balanced_accuracy": result.get("validation_balanced_accuracy"),
+                            "brier": result.get("validation_brier"),
+                            "baseline_balanced_accuracy": result.get("baseline_balanced_accuracy"),
+                            "baseline_brier": result.get("baseline_brier"),
+                            "training_rows": result.get("training_rows"),
+                            "validation_rows": result.get("validation_rows"),
+                            "validation_folds": result.get("validation_folds"),
+                        },
                         "horizon_models": horizon_models,
                         "breakout": breakout,
                         "note": "Automatyczna prognoza ML; cel: zwrot >0,5% po 10 sesjach. Detekcja wybicia OHLCV na danych dziennych Yahoo Finance.",
