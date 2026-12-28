@@ -77,15 +77,21 @@ def build_features(data: pd.DataFrame) -> pd.DataFrame:
     return out.replace([np.inf, -np.inf], np.nan)
 
 
-def _model(n_estimators: int = 250) -> Pipeline:
-    """Build a reproducible forest; smaller ensembles are used for horizon diagnostics."""
+def _model(n_estimators: int = 250, max_depth: int | None = 5,
+           min_samples_leaf: int = 8) -> Pipeline:
+    """Build a reproducible forest; optional parameters support shadow experiments."""
     trees = int(n_estimators)
+    leaf = int(min_samples_leaf)
     if isinstance(n_estimators, bool) or trees < 50 or trees > 500 or float(n_estimators) != trees:
         raise ValueError("n_estimators must be an integer between 50 and 500")
+    if isinstance(min_samples_leaf, bool) or leaf < 2 or leaf > 30 or float(min_samples_leaf) != leaf:
+        raise ValueError("min_samples_leaf must be an integer between 2 and 30")
+    if max_depth is not None and (isinstance(max_depth, bool) or int(max_depth) < 2 or int(max_depth) > 20 or float(max_depth) != int(max_depth)):
+        raise ValueError("max_depth must be None or an integer between 2 and 20")
     return Pipeline([
         ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
         ("forest", RandomForestClassifier(
-            n_estimators=trees, max_depth=5, min_samples_leaf=8,
+            n_estimators=trees, max_depth=max_depth, min_samples_leaf=leaf,
             max_features="sqrt", class_weight="balanced_subsample",
             random_state=42, n_jobs=-1,
         )),
@@ -192,6 +198,13 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
     splitter = TimeSeriesSplit(n_splits=VALIDATION_FOLDS, test_size=test_size, gap=horizon_value)
     fold_metrics = []
     challenger_fold_metrics = []
+    # Shadow-only hyperparameter candidates; never promoted from these folds.
+    tuning_candidates = {
+        "depth3_leaf5": {"max_depth": 3, "min_samples_leaf": 5},
+        "depth5_leaf12": {"max_depth": 5, "min_samples_leaf": 12},
+        "depth7_leaf8": {"max_depth": 7, "min_samples_leaf": 8},
+    }
+    tuning_fold_metrics = {name: [] for name in tuning_candidates}
     oos_predictions = []
     validation_count = 0
     last_train_count = 0
@@ -230,6 +243,19 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
             "balanced": float(balanced_accuracy_score(y_true, challenger_predictions)),
             "brier": float(brier_score_loss(y_true, challenger_probabilities)),
         })
+
+        # Predeclared RF grid, evaluated on the same purged chronological folds.
+        # It is diagnostic only: selecting a winner on these folds would overfit.
+        for candidate_name, candidate_params in tuning_candidates.items():
+            candidate = _model(n_estimators=max(50, min(n_estimators, 100)), **candidate_params)
+            candidate.fit(train[FEATURES], train["target"].astype(int))
+            candidate_probabilities = candidate.predict_proba(valid[FEATURES])[:, list(candidate.classes_).index(1)]
+            candidate_predictions = (candidate_probabilities >= 0.5).astype(int)
+            tuning_fold_metrics[candidate_name].append({
+                "balanced": float(balanced_accuracy_score(y_true, candidate_predictions)),
+                "brier": float(brier_score_loss(y_true, candidate_probabilities)),
+            })
+
         for row_position, probability_value, target_value in zip(
                 valid.index.to_list(), probabilities, y_true.to_numpy()):
             session_value = (pd.Timestamp(data.iloc[int(row_position)]["Date"]).isoformat()
@@ -306,6 +332,25 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         "validation_folds": len(fold_metrics), "last_fold_training_rows": last_train_count,
         "horizon": horizon_value, "reason": reason,
         "model": "RandomForestClassifier", "threshold": 0.62,
+        "hyperparameter_shadow": {
+            "status": "ok",
+            "production_configuration": {"max_depth": 5, "min_samples_leaf": 8, "n_estimators": n_estimators},
+            "candidates": {
+                name: {
+                    "max_depth": params["max_depth"],
+                    "min_samples_leaf": params["min_samples_leaf"],
+                    "folds": len(tuning_fold_metrics[name]),
+                    "balanced_accuracy_mean": float(np.mean([m["balanced"] for m in tuning_fold_metrics[name]])) if tuning_fold_metrics[name] else None,
+                    "balanced_accuracy_worst": float(min(m["balanced"] for m in tuning_fold_metrics[name])) if tuning_fold_metrics[name] else None,
+                    "brier_mean": float(np.mean([m["brier"] for m in tuning_fold_metrics[name]])) if tuning_fold_metrics[name] else None,
+                    "brier_worst": float(max(m["brier"] for m in tuning_fold_metrics[name])) if tuning_fold_metrics[name] else None,
+                }
+                for name, params in tuning_candidates.items()
+            },
+            "diagnostic_only": True,
+            "promotion_allowed": False,
+            "promotion_note": "Wymagana walidacja zagnieżdżona lub osobny nietknięty okres OOS.",
+        },
         "fold_stability": {
             "folds": [
                 {
