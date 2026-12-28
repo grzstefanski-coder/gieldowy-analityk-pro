@@ -57,6 +57,8 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - Trzy konfiguracje Random Forest (głębokość/liczba próbek w liściu) są testowane w trybie shadow. Nie są automatycznie wybierane ani promowane na podstawie tych samych foldów.
 - Backtest OOS może przypisywać wyniki transakcji do faz BULL/BEAR/SIDEWAYS na podstawie benchmarku znanego w dniu sygnału; klasyfikacja nie korzysta z przyszłych notowań i nie zmienia decyzji portfela.
 - Eksperymentalne wyniki nie zmieniają sygnału produkcyjnego ani zasad paper tradingu. Zmiana modelu wymaga osobnego, nietkniętego okresu OOS i oceny rentowności po kosztach.
+- Każda nowa i odświeżana prognoza zachowuje spójny snapshot metryk walidacji, porównania modeli, stabilności foldów i parametrów eksperymentalnych; pełne tablice predykcji OOS nie są kopiowane do dziennika.
+- Pobieranie danych Yahoo Finance ma ograniczone ponowienia przy błędach przejściowych i pustych odpowiedziach, z limitami prób oraz timeoutu.
 
 ## Wdrożenie i ograniczenia
 - Aplikacja jest wdrożona w Streamlit Community Cloud z repozytorium GitHub.
