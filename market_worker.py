@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -562,11 +563,11 @@ def self_test() -> int:
 
 
 def is_work_report_window(now_utc: datetime | None = None) -> bool:
-    """Return true throughout the 15:00 hour in the Europe/Warsaw timezone."""
+    """Accept the scheduled 15:00 run and same-day delayed GitHub dispatches."""
     instant = now_utc or datetime.now(timezone.utc)
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=timezone.utc)
-    return instant.astimezone(ZoneInfo("Europe/Warsaw")).hour == 15
+    return instant.astimezone(ZoneInfo("Europe/Warsaw")).hour >= 15
 
 
 def send_work_report() -> int:
@@ -588,22 +589,36 @@ def send_work_report() -> int:
         paper_state = empty_paper_state()
     notification_state = stored_state.get("notification_state", {})
     report_day = local_now.date().isoformat()
-    if not reserve_work_report(notification_state, report_day):
-        print(f"Raport pracy za {report_day} został już wysłany lub zarezerwowany.")
+    if notification_state.get("work_report_date") == report_day:
+        print(f"Raport pracy za {report_day} został już wysłany.")
         return 0
-    save_forecasts(
-        url, key, stored_state["forecasts"],
-        expected_updated_at=stored_state["updated_at"],
-        notification_state=notification_state,
-    )
     activity = notification_state.get("work_activity", {})
     subject, body = format_work_report(
         activity, stored_state["forecasts"], paper_state, report_day,
         paper_enabled=paper_enabled,
     )
-    sent, reason = send_email(subject, body)
-    print(f"DAILY WORK REPORT {report_day}: {'SENT' if sent else 'FAILED'} — {reason}")
-    return 0 if sent else 1
+    sent, reason = False, "Brak próby wysyłki."
+    for attempt in range(1, 4):
+        sent, reason = send_email(subject, body)
+        print(f"Próba wysyłki raportu {attempt}/3: {'SENT' if sent else 'FAILED'} — {reason}")
+        if sent:
+            break
+        if attempt < 3:
+            time.sleep(20)
+    if not sent:
+        print("Raport nie został oznaczony jako wysłany; kolejna próba pozostaje możliwa.")
+        return 1
+    # Mark as sent only after SMTP confirms delivery, so failures never suppress retries.
+    if not reserve_work_report(notification_state, report_day):
+        print("Nie udało się zarezerwować znacznika wysyłki raportu.")
+        return 1
+    save_forecasts(
+        url, key, stored_state["forecasts"],
+        expected_updated_at=stored_state["updated_at"],
+        notification_state=notification_state,
+    )
+    print(f"DAILY WORK REPORT {report_day}: SENT — {reason}")
+    return 0
 
 
 def run() -> int:
