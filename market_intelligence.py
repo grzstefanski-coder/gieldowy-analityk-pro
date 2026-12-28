@@ -266,4 +266,4 @@ def format_intelligence_digest(state: Any, now: datetime | None = None,
             url = f" ({item['url']})" if item.get("url") else ""
             lines.append(f"- {ticker}: {item['title']}{publisher}; {published:%Y-%m-%d %H:%M} UTC{url}")
     lines.append("Dane mają charakter informacyjny i nie zmieniają samodzielnie sygnałów transakcyjnych.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
