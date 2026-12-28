@@ -125,7 +125,7 @@ class ForwardPaperTradingTests(unittest.TestCase):
             as_of=history.iloc[16]["Date"],
         )
         self.assertAlmostEqual(state["positions"][0]["trailing_stop_price"], 102.0)
-        history.loc[17, ["High", "Low", "Close"]] = [106.0, 103.0, 105.0]
+        history.loc[17, ["Open", "High", "Low", "Close"]] = [104.0, 106.0, 103.0, 105.0]
         state, _ = advance_paper_portfolio(
             state, [], {"AAPL": history}, {"USD": 4.0},
             as_of=history.iloc[17]["Date"],
