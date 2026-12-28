@@ -28,6 +28,23 @@ class DailyWorkReportTests(unittest.TestCase):
         self.assertEqual(next_day["runs"], 1)
         self.assertEqual(next_day["symbols_checked"], 0)
 
+    def test_calibration_sample_count_tracks_maximum_not_sum(self):
+        from notifications import update_work_activity
+        state = {}
+        update_work_activity(state, "2026-12-28", calibration_samples=45)
+        result = update_work_activity(state, "2026-12-28", calibration_samples=45)
+        self.assertEqual(result["calibration_samples"], 45)
+        result = update_work_activity(state, "2026-12-28", calibration_samples=52)
+        self.assertEqual(result["calibration_samples"], 52)
+
+    def test_report_marks_missing_paper_ledger_as_disabled(self):
+        from notifications import format_work_report
+        _, body = format_work_report(
+            {}, [], {}, "2026-12-28", paper_enabled=False
+        )
+        self.assertIn("WYŁĄCZONY — brak migracji paper_portfolio", body)
+        self.assertIn("Wartość portfela: wyłączony", body)
+
     def test_activity_rejects_negative_or_boolean_counters(self):
         from notifications import update_work_activity
         for kwargs in ({"runs": -1}, {"models_trained": True}, {"errors": 1.5}):
