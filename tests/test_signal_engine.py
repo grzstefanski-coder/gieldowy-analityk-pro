@@ -1206,6 +1206,31 @@ class ChronologicalSplitIntegrityTests(unittest.TestCase):
             result = assess_backtest_robustness(trades,max_ticker_trade_share_pct=value)
             self.assertIn("Nieprawidłowe progi", result["warnings"][0])
 
+class QualityTierShadowTests(unittest.TestCase):
+    def test_tier_a_preserves_existing_production_gate(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(0.54, 0.20, 0.22, 120),
+                         "A_PRODUKCYJNA")
+
+    def test_tier_b_is_shadow_only_and_requires_baseline_improvement(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(0.51, 0.26, 0.27, 120),
+                         "B_OBSERWACJA")
+        self.assertEqual(classify_signal_quality_tier(0.51, 0.26, 0.25, 120),
+                         "C_ODRZUCENIE")
+
+    def test_tier_b_requires_minimum_oos_sample(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(0.51, 0.26, 0.27, 89),
+                         "C_ZA_MALO_DANYCH")
+
+    def test_invalid_metrics_are_rejected(self):
+        from signal_engine import classify_signal_quality_tier
+        self.assertEqual(classify_signal_quality_tier(float("nan"), 0.2, 0.3, 120),
+                         "C_ODRZUCENIE")
+        self.assertEqual(classify_signal_quality_tier(0.6, 0.2, 0.3, True),
+                         "C_ODRZUCENIE")
+
 class CriticalHardeningRoundTwoTests(unittest.TestCase):
     def test_quality_gate_rejects_out_of_range_thresholds(self):
         self.assertFalse(passes_signal_quality_gate(0.8,0.1,0.2,min_balanced_accuracy=1.1))
