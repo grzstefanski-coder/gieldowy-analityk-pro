@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
-import time
+import time as time_module
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -604,7 +604,7 @@ def send_work_report() -> int:
         if sent:
             break
         if attempt < 3:
-            time.sleep(20)
+            time_module.sleep(20)
     if not sent:
         print("Raport nie został oznaczony jako wysłany; kolejna próba pozostaje możliwa.")
         return 1
