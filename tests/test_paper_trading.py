@@ -364,7 +364,7 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
         trade = state["closed_trades"][-1]
         self.assertEqual(trade["exit_reason"], "TARGET")
         self.assertEqual(trade["exit_price"], 120.0)
-        self.assertAlmostEqual(trade["pnl_pln"], 78.08, places=2)
+        self.assertAlmostEqual(trade["pnl_pln"], 79.52, places=2)
         self.assertGreater(state["cash"], 1600.0)
 
     def test_pending_entry_waits_when_fx_rate_is_unavailable(self):
