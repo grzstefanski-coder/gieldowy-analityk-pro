@@ -80,6 +80,14 @@ def exchange_session_open(market: str, instant) -> bool | None:
         ts = pd.Timestamp(instant)
         ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
         calendar = xcals.get_calendar(name)
+        if market == "GPW":
+            # Include the closing auction window retained by the worker's 17:05 cutoff.
+            session = pd.Timestamp(ts.date())
+            if not calendar.is_session(session):
+                return False
+            opened = calendar.session_open(session)
+            closed = calendar.session_close(session)
+            return bool(opened <= ts <= closed + pd.Timedelta(minutes=5))
         return bool(calendar.is_open_on_minute(ts))
     except Exception:
         return None
