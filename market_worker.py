@@ -826,7 +826,17 @@ def run() -> int:
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New daily-candle signals may be generated any time after local close;\n    # fresh-session-bar validation and per-session deduplication make retries safe.
-    open_position_tickers = {str(p.get("ticker", "")).strip().upper() for p in paper_state.get("positions", []) if isinstance(p, dict) and p.get("ticker")}
+    experimental_existing = paper_state.get("experimental_portfolio", {})
+    if not isinstance(experimental_existing, dict):
+        experimental_existing = {}
+    open_position_tickers = {
+        str(p.get("ticker", "")).strip().upper()
+        for p in paper_state.get("positions", []) if isinstance(p, dict) and p.get("ticker")
+    } | {
+        str(p.get("ticker", "")).strip().upper()
+        for p in experimental_existing.get("positions", [])
+        if isinstance(p, dict) and p.get("ticker")
+    }
     pending_tickers = {
         str(item.get("ticker", "")).strip().upper()
         for item in forecasts
@@ -835,6 +845,11 @@ def run() -> int:
         and str(item.get("ticker", "")).strip()
     }
     pending_tickers |= open_position_tickers
+    pending_tickers |= {
+        str(item.get("ticker", "")).strip().upper()
+        for item in experimental_existing.get("pending_entries", [])
+        if isinstance(item, dict) and item.get("ticker")
+    }
     histories_for_paper = {}
     added = updated = evaluated = errors = 0
     for market in UNIVERSE:
