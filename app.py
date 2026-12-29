@@ -661,6 +661,28 @@ with tab_portfolio:
                         if "exit_date" in exp_closed_frame:
                             exp_closed_frame = exp_closed_frame.sort_values("exit_date", ascending=False)
                         st.dataframe(exp_closed_frame.head(50), width="stretch", hide_index=True)
+                    learning = experimental.get("learning_summary") or {}
+                    with st.expander("🧠 Dziennik nauki na błędach i wyniki strategii", expanded=True):
+                        st.caption("Wnioski są opisowe. Parametry strategii nie zmieniają się automatycznie; najpierw wymagany jest test w trybie shadow.")
+                        st.write(f"Przejrzane transakcje: {learning.get('reviewed_trades', 0)} • wynik zamkniętych: {learning.get('net_pnl_pln', 0):+.2f} zł")
+                        setup_rows = []
+                        for setup_name, metrics in (learning.get("by_setup") or {}).items():
+                            setup_rows.append({
+                                "Strategia": setup_name, "Transakcje": metrics.get("trades"),
+                                "Skuteczność %": metrics.get("win_rate_pct"),
+                                "Wynik netto zł": metrics.get("net_pnl_pln"),
+                                "Śr. zysk zł": metrics.get("average_win_pln"),
+                                "Śr. strata zł": metrics.get("average_loss_pln"),
+                                "Ocena": metrics.get("assessment"),
+                            })
+                        if setup_rows:
+                            st.dataframe(pd.DataFrame(setup_rows), width="stretch", hide_index=True)
+                        learning_rows = experimental.get("learning_log", [])
+                        if learning_rows:
+                            st.dataframe(pd.DataFrame(learning_rows).sort_values("reviewed_at", ascending=False).head(30),
+                                         width="stretch", hide_index=True)
+                        else:
+                            st.info("Brak zamkniętych transakcji do analizy. Agent zacznie wyciągać wnioski po pierwszych zamknięciach.")
                     st.caption(
                         f"Strategia: {experimental.get('strategy')} • "
                         f"aktualizacja: {experimental.get('updated_at', '—')} • "
