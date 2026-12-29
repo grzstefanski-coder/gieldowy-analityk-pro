@@ -13,8 +13,9 @@ on:
     - cron: "30 23 * * 1-5"
   workflow_dispatch:
 
+# The long-running audit never receives a write-capable repository token.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: broad-market-coverage
@@ -24,6 +25,8 @@ jobs:
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,6 +52,24 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  publish:
+    # Publish partial reports too, but never publish from a cancelled/stale audit.
+    # This job is the only one with contents:write.
+    needs: coverage
+    if: always() && needs.coverage.result != 'cancelled' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download this run's coverage artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: market-coverage-${{ github.run_id }}
+          path: coverage-report/
+
       - name: Publish latest coverage snapshot for the dashboard
         if: always() && hashFiles('coverage-report/dashboard.json') != ''
         env:
@@ -63,7 +84,7 @@ jobs:
           from pathlib import Path
 
           repository = os.environ["GITHUB_REPOSITORY"]
-          branch = os.environ["GITHUB_REF_NAME"]
+          branch = "main"
           token = os.environ["GITHUB_TOKEN"]
           path = "data/market_coverage_latest.json"
           content = Path("coverage-report/dashboard.json").read_bytes()
