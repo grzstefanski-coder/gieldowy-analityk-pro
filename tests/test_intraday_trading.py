@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from intraday_trading import (
-    advance_intraday_portfolio, empty_intraday_state, _score,
+    advance_intraday_portfolio, empty_intraday_state, _score, update_intraday_learning,
 )
 
 
@@ -108,6 +108,27 @@ class IntradayTradingTests(unittest.TestCase):
             markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
         )
         self.assertEqual(state["positions"], [])
+
+    def test_intraday_learning_reviews_closed_trades_idempotently(self):
+        state = empty_intraday_state()
+        state["closed_trades"] = [
+            {"ticker": "AAPL", "side": "LONG", "market": "USA",
+             "entry_date": "2026-12-29T14:00:00+00:00",
+             "exit_date": "2026-12-29T15:00:00+00:00",
+             "exit_reason": "TARGET", "pnl_pln": 12.5, "return_pct": 4.1},
+            {"ticker": "TSLA", "side": "SHORT", "market": "USA",
+             "entry_date": "2026-12-29T14:00:00+00:00",
+             "exit_date": "2026-12-29T15:00:00+00:00",
+             "exit_reason": "STOP", "pnl_pln": -8.0, "return_pct": -2.6},
+        ]
+        update_intraday_learning(state)
+        first_count = len(state["learning_log"])
+        update_intraday_learning(state)
+        self.assertEqual(first_count, 2)
+        self.assertEqual(len(state["learning_log"]), 2)
+        self.assertEqual(state["learning_summary"]["net_pnl_pln"], 4.5)
+        self.assertEqual(state["learning_summary"]["assessment"], "DESCRIPTIVE_ONLY")
+        self.assertFalse(state["learning_summary"]["parameter_change"])
 
     def test_intraday_requires_fresh_one_minute_confirmation(self):
         bars = make_bars("up")
