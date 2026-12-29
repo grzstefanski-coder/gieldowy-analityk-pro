@@ -62,6 +62,21 @@ class BatchScanTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(result["secondary_source"]["checked"], 2)
 
+    @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
+    def test_recent_listing_with_one_valid_bar_counts_as_quote_coverage(self, _cross_check):
+        idx = pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")])
+        columns = pd.MultiIndex.from_product(
+            [["NEW"], ["Open", "High", "Low", "Close", "Volume"]]
+        )
+        raw = pd.DataFrame([[10, 11, 9, 10.5, 100]], index=idx, columns=columns)
+        result, failures = scan_market(
+            "USA", pd.DataFrame({"ticker": ["NEW"]}), downloader=Mock(return_value=raw),
+            sleep_seconds=0,
+        )
+        self.assertEqual(result["fresh_quotes"], 1)
+        self.assertEqual(result["analysis_ready_60_bars"], 0)
+        self.assertEqual(failures, [])
+
 
 class XetraParserTests(unittest.TestCase):
     def test_extracts_share_name_and_isin(self):
