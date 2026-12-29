@@ -112,15 +112,19 @@ def _find_column(frame: pd.DataFrame, terms: tuple[str, ...]) -> str | None:
 
 
 def load_gpw_universe(session=requests) -> pd.DataFrame:
-    """Read the official GPW company directory; unknown page schemas fail closed."""
-    response = _get(GPW_LIST, session=session)
-    tables = pd.read_html(StringIO(response.text))
-    for table in tables:
-        ticker_col = _find_column(table, ("ticker", "skrot", "symbol"))
-        name_col = _find_column(table, ("nazwa", "spolka", "emitent"))
-        if ticker_col and name_col:
+    """Read official GPW Main Market and NewConnect directories."""
+    rows = []
+    for url, venue in ((GPW_LIST, "GPW Main Market"), (NEWCONNECT_LIST, "NewConnect")):
+        response = _get(url, session=session)
+        tables = pd.read_html(StringIO(response.text))
+        matched = False
+        for table in tables:
+            ticker_col = _find_column(table, ("ticker", "skrot", "symbol"))
+            name_col = _find_column(table, ("nazwa", "spolka", "emitent"))
+            if not ticker_col or not name_col:
+                continue
+            matched = True
             isin_col = _find_column(table, ("isin",))
-            rows = []
             for _, row in table.iterrows():
                 ticker = str(row.get(ticker_col, "")).strip()
                 name = str(row.get(name_col, "")).strip()
@@ -129,12 +133,14 @@ def load_gpw_universe(session=requests) -> pd.DataFrame:
                 rows.append({"ticker": ticker.removesuffix(".WA") + ".WA",
                              "name": name,
                              "isin": str(row.get(isin_col, "")) if isin_col else "",
-                             "listing_type": "common_equity"})
-            result = _records(rows, "GPW", "GPW official company directory")
-            if len(result) >= 100:
-                return result
-    raise ValueError("GPW official directory schema not recognized or fewer than 100 equities")
-
+                             "listing_type": "common_equity", "venue": venue})
+            break
+        if not matched:
+            raise ValueError(f"Official GPW directory schema not recognized: {venue}")
+    result = _records(rows, "GPW", "GPW official Main Market + NewConnect directories")
+    if len(result) < 100:
+        raise ValueError(f"GPW universe unexpectedly small: {len(result)}")
+    return result
 
 def load_jpx_universe(session=requests) -> pd.DataFrame:
     """Read JPX's official listed-issues Excel master, retaining domestic common stocks."""
