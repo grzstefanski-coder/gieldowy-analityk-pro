@@ -38,7 +38,7 @@ def test_intraday_score_detects_bullish_and_bearish_directions():
 
 def test_intraday_opens_isolated_virtual_position_on_fresh_signal():
     bars = make_bars("up")
-    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=1)
+    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=6)
     state, events = advance_intraday_portfolio(
         empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
@@ -61,7 +61,7 @@ def test_intraday_stale_bars_do_not_create_new_positions():
 
 def test_intraday_short_position_is_supported_in_paper_ledger():
     bars = make_bars("down")
-    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=1)
+    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=6)
     state, events = advance_intraday_portfolio(
         empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
@@ -73,7 +73,7 @@ def test_intraday_short_position_is_supported_in_paper_ledger():
 
 def test_intraday_signal_is_processed_only_once_per_bar():
     bars = make_bars("up")
-    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=1)
+    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=6)
     first, _ = advance_intraday_portfolio(
         empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
@@ -85,3 +85,12 @@ def test_intraday_signal_is_processed_only_once_per_bar():
     assert len(second["positions"]) == 1
     assert len(second["signals"]) == len(first["signals"])
     assert not any("OTWARCIE" in event for event in events)
+
+def test_intraday_does_not_trade_on_still_forming_last_candle():
+    bars = make_bars("up")
+    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=2)
+    state, _ = advance_intraday_portfolio(
+        empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
+        markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
+    )
+    assert state["positions"] == []
