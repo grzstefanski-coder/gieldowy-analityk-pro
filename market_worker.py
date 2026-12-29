@@ -848,9 +848,9 @@ def load_coverage_candidates(
     try:
         limit = int(per_market)
         age_limit = float(max_age_hours)
-        if isinstance(per_market, bool) or float(per_market) != limit or limit < 1:
+        if isinstance(per_market, bool) or float(per_market) != limit or not 1 <= limit <= 20:
             return {}
-        if not np.isfinite(age_limit) or age_limit <= 0:
+        if not np.isfinite(age_limit) or not 0 < age_limit <= 168:
             return {}
         with open(snapshot_path, "r", encoding="utf-8") as handle:
             snapshot = json.load(handle)
