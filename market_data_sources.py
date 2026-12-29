@@ -19,6 +19,7 @@ STOOQ_SUFFIXES = {
     ".DE": ".de",  # Xetra
     ".AS": ".nl",  # Amsterdam
     ".PA": ".fr",  # Paris
+    ".T": ".jp",   # Tokyo
 }
 
 
