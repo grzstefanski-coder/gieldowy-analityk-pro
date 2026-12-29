@@ -45,6 +45,18 @@ if COVERAGE_SNAPSHOT_PATH.exists():
             st.caption("Problemy z katalogami: " + " · ".join(
                 f"{name}: {reason}" for name, reason in source_errors.items()
             ))
+        candidate_rows = []
+        for market_name, market_data in coverage_markets.items():
+            for candidate in market_data.get("top_candidates", []):
+                candidate_rows.append({"Rynek": market_name, **candidate})
+        if candidate_rows:
+            st.markdown("**Kandydaci z szerokiego skanera technicznego**")
+            st.caption("Wstępny filtr techniczny, nie sygnał ML ani automatyczne zlecenie.")
+            st.dataframe(
+                pd.DataFrame(candidate_rows).head(30),
+                use_container_width=True,
+                hide_index=True,
+            )
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         st.warning(f"Nie można odczytać raportu pokrycia rynku: {type(exc).__name__}")
 else:
