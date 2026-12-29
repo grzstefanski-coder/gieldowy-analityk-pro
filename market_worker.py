@@ -970,11 +970,14 @@ def run() -> int:
                         f"{market} {symbol}: dane potwierdzone Yahoo + Stooq; "
                         f"różnica={secondary_check.get('divergence_pct')}%"
                     )
-                elif secondary_status in ("unavailable", "date_mismatch"):
+                elif secondary_status in ("unavailable", "date_mismatch", "requires_api_key"):
+                    if secondary_status == "requires_api_key":
+                        reason = "brak sekretu STOOQ_API_KEY w GitHub Actions"
+                    else:
+                        reason = secondary_status
                     print(
                         f"{market} {symbol}: drugi dostawca Stooq nie potwierdził "
-                        f"bieżącej sesji ({secondary_status}); sygnał oznaczony jako "
-                        "jednoźródłowy"
+                        f"bieżącej sesji ({reason}); sygnał oznaczony jako jednoźródłowy"
                     )
                 # Only a market whose local close window is active may create new
                 # experimental signals. Pending fills/exits still use all fresh histories.
