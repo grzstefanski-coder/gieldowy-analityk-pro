@@ -44,7 +44,8 @@ class QuoteExtractionTests(unittest.TestCase):
 
 
 class BatchScanTests(unittest.TestCase):
-    def test_batch_scan_reports_actual_fresh_quotes(self):
+    @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
+    def test_batch_scan_reports_actual_fresh_quotes(self, _cross_check):
         idx = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=25, freq="B")
         columns = pd.MultiIndex.from_product(
             [["AAA", "BBB"], ["Open", "High", "Low", "Close", "Volume"]]
