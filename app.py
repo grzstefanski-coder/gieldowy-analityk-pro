@@ -54,7 +54,7 @@ if COVERAGE_SNAPSHOT_PATH.exists():
             st.caption("Wstępny filtr techniczny, nie sygnał ML ani automatyczne zlecenie.")
             st.dataframe(
                 pd.DataFrame(candidate_rows).head(30),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
