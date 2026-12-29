@@ -242,7 +242,7 @@ def _parse_xetra_share_page(html: str) -> list[dict]:
     """Extract official Xetra share rows (name + ISIN) from one paginated page."""
     text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
     pattern = re.compile(
-        r"\\b\\d+\\.\\s*Shares\\s+(.*?)\\s*\\([A-Z]{3}\\)\\s*ISIN:\\s*([A-Z0-9]{12})\\s*CCP eligible\\s*Market:\\s*XETR",
+        r"\b\d+\.\s*Shares\s+(.*?)\s*\([A-Z]{3}\)\s*ISIN:\s*([A-Z0-9]{12})\s*CCP eligible\s*Market:\s*XETR",
         re.IGNORECASE,
     )
     return [{"name": match.group(1).strip(), "isin": match.group(2).upper()}
