@@ -18,6 +18,8 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+from market_data_sources import cross_check_daily_close
+
 NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
@@ -301,6 +303,8 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
     symbols = universe["ticker"].astype(str).drop_duplicates().tolist()
     fetch = downloader or yf.download
     valid, failures = set(), []
+    secondary = {"checked": 0, "verified": 0, "mismatch": 0,
+                 "unavailable": 0, "not_supported": 0}
     asof = datetime.now(timezone.utc)
     for offset in range(0, len(symbols), batch_size):
         batch = symbols[offset:offset + batch_size]
@@ -324,11 +328,24 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
                 failures.append({"ticker": ticker, "reason": "notowanie_nieaktualne"})
                 continue
             valid.add(ticker)
+            # Independent Stooq cross-check on a deterministic sample per market.
+            if secondary["checked"] < 20:
+                sample = frame.reset_index().rename(columns={"index": "Date"})
+                if "Date" not in sample.columns and len(sample.columns):
+                    sample = sample.rename(columns={sample.columns[0]: "Date"})
+                check = cross_check_daily_close(ticker, sample)
+                status = check.get("status", "unavailable")
+                if status in secondary:
+                    secondary[status] += 1
+                else:
+                    secondary["unavailable"] += 1
+                secondary["checked"] += 1
         if sleep_seconds:
             time.sleep(sleep_seconds)
     coverage = calculate_coverage(len(symbols), len(valid))
     coverage.update({"market": market, "attempted": len(symbols),
                      "batches": math.ceil(len(symbols) / batch_size),
+                     "secondary_source": secondary,
                      "as_of": asof.isoformat(timespec="seconds")})
     return coverage, failures
 
