@@ -490,6 +490,7 @@ def advance_paper_portfolio(
 
 # Independent experimental strategy: daily momentum breakout / trend pullback.
 EXPERIMENTAL_INITIAL_CASH_PLN = 2000.0
+EXPERIMENTAL_PENDING_MAX_AGE_DAYS = 7
 EXPERIMENTAL_MAX_POSITIONS = 4
 EXPERIMENTAL_MAX_POSITION_EQUITY = 0.15
 EXPERIMENTAL_MAX_TOTAL_EXPOSURE = 0.50
@@ -656,15 +657,23 @@ def advance_experimental_portfolio(
     pending = []
     for signal in current["pending_entries"]:
         if current["halted"] or current.get("daily_halted", False):
+            events.append(f"EXP {signal.get('ticker', 'UNKNOWN')}: sygnał wygasł — blokada ryzyka portfela")
             continue
-        ticker = signal["ticker"]
+        ticker = str(signal.get("ticker", "")).strip().upper()
+        signal_date = pd.to_datetime(signal.get("signal_date"), errors="coerce", utc=True)
+        if pd.isna(signal_date):
+            events.append(f"EXP {ticker or 'UNKNOWN'}: sygnał odrzucony — nieprawidłowa data sygnału")
+            continue
+        signal_age_days = (cutoff - signal_date).total_seconds() / 86400
+        if signal_age_days > EXPERIMENTAL_PENDING_MAX_AGE_DAYS:
+            events.append(
+                f"EXP {ticker}: sygnał wygasł — brak realizacji w ciągu "
+                f"{EXPERIMENTAL_PENDING_MAX_AGE_DAYS} dni."
+            )
+            continue
         frame = frames.get(ticker)
         if frame is None:
             pending.append(signal)
-            continue
-        signal_date = pd.to_datetime(signal.get("signal_date"), errors="coerce", utc=True)
-        if pd.isna(signal_date):
-            events.append(f"EXP {ticker}: sygnał odrzucony — nieprawidłowa data sygnału")
             continue
         later = frame.loc[frame["Date"] > signal_date]
         if later.empty:
