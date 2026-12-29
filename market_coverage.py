@@ -437,7 +437,7 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
     fetch = downloader or yf.download
     valid, analysis_ready, failures, candidates = set(), set(), [], []
     secondary = {"checked": 0, "verified": 0, "mismatch": 0,
-                 "unavailable": 0, "not_supported": 0}
+                 "unavailable": 0, "not_supported": 0, "requires_api_key": 0}
     asof = datetime.now(timezone.utc)
     for offset in range(0, len(symbols), batch_size):
         batch = symbols[offset:offset + batch_size]

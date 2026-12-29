@@ -237,3 +237,15 @@ Dla setupów z kompletnymi poziomami wejścia, stop loss i celu skaner oblicza R
 ## Ocena płynności spółek
 
 Skaner ocenia medianę dziennego obrotu (Close × Volume) z 20 sesji, udział sesji bez wolumenu oraz medianę zakresu High-Low. Progi obrotu są zależne od rynku i wyrażone w walucie notowania: GPW 1 mln / 250 tys. PLN, USA 5 mln / 1 mln USD, Europa 2 mln / 500 tys. EUR, Japonia 300 mln / 75 mln JPY (próg wysoki / akceptowalny). Niska płynność lub co najmniej 10% sesji bez wolumenu obniża punktację do 50%; średnia płynność do 80%. Brak danych otrzymuje konserwatywny mnożnik 80%. Zakres High-Low nie jest rzeczywistym spreadem bid-ask; dane dzienne nie pokazują głębokości arkusza ani poślizgu.
+
+## Niezależna weryfikacja notowań Stooq
+
+Yahoo Finance pozostaje głównym dostawcą OHLCV, a Stooq jest drugim źródłem do kontroli dziennych kursów zamknięcia dla obsługiwanych tickerów. Stooq wymaga obecnie klucza API przy automatycznym pobieraniu CSV; bez niego agent jawnie raportuje `requires_api_key` i oznacza sygnał jako jednoźródłowy.
+
+1. Otwórz w przeglądarce stronę Stooq: https://stooq.com/q/d/?s=aapl.us&get_apikey i wykonaj wymagane potwierdzenie.
+2. Skopiuj otrzymany klucz API.
+3. W repozytorium GitHub otwórz **Settings → Secrets and variables → Actions → New repository secret**.
+4. Nazwa sekretu: `STOOQ_API_KEY`; wartość: klucz ze Stooq.
+5. Nie zapisuj klucza w plikach repozytorium, kodzie ani logach.
+
+Po dodaniu sekretu kolejne skany i audyty pokrycia będą używać Stooq jako niezależnego źródła kontrolnego. Rozbieżność kursów powyżej 2% blokuje tworzenie nowego sygnału; brak danych lub niezgodna data nie są przedstawiane jako potwierdzenie.
