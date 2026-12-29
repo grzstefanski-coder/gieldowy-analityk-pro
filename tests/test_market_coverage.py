@@ -182,6 +182,16 @@ class EuropeUniverseFallbackTests(unittest.TestCase):
         self.assertFalse(result.attrs["scope_complete"])
         self.assertIn("Xetra-only", result.attrs["scope_error"])
 
+    @patch("market_coverage.load_xetra_universe")
+    @patch("market_coverage.load_euronext_universe")
+    def test_euronext_plus_xetra_is_not_mislabeled_as_all_europe(self, load_euronext, load_xetra):
+        load_euronext.return_value = pd.DataFrame({"ticker": ["ASML.AS"]})
+        load_xetra.return_value = pd.DataFrame({"ticker": ["SAP.DE"]})
+        result = load_europe_universe()
+        self.assertEqual(set(result["ticker"]), {"ASML.AS", "SAP.DE"})
+        self.assertFalse(result.attrs["scope_complete"])
+        self.assertIn("not yet included", result.attrs["scope_error"])
+
     def test_market_loader_surfaces_partial_scope_warning(self):
         frame = pd.DataFrame({"ticker": ["SAP.DE"]})
         frame.attrs["scope_complete"] = False
