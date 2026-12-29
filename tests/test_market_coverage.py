@@ -10,6 +10,51 @@ from market_coverage import (
 )
 
 
+class ListingRequestRetryTests(unittest.TestCase):
+    def test_retries_transient_connection_error_then_succeeds(self):
+        import requests
+        response = Mock(status_code=200)
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.side_effect = [requests.ConnectionError("temporary"), response]
+        with patch("market_coverage.time.sleep"):
+            result = _get("https://example.test/list", session=session)
+        self.assertIs(result, response)
+        self.assertEqual(session.get.call_count, 2)
+
+    def test_does_not_retry_permanent_http_error(self):
+        import requests
+        response = Mock(status_code=404)
+        response.raise_for_status.side_effect = requests.HTTPError(
+            "not found", response=Mock(status_code=404)
+        )
+        session = Mock()
+        session.get.return_value = response
+        with self.assertRaises(requests.HTTPError):
+            _get("https://example.test/missing", session=session)
+        self.assertEqual(session.get.call_count, 1)
+
+    def test_retries_rate_limit_and_server_errors_with_bounded_attempts(self):
+        import requests
+        response = Mock(status_code=503)
+        response.raise_for_status.side_effect = requests.HTTPError(
+            "unavailable", response=Mock(status_code=503)
+        )
+        session = Mock()
+        session.get.return_value = response
+        with patch("market_coverage.time.sleep"):
+            with self.assertRaises(requests.HTTPError):
+                _get("https://example.test/list", session=session, retries=2)
+        self.assertEqual(session.get.call_count, 3)
+
+    def test_rejects_unbounded_request_settings(self):
+        for kwargs in ({"timeout": 0}, {"timeout": float("inf")},
+                       {"retries": -1}, {"retries": 6}, {"retries": True}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    _get("https://example.test/list", session=Mock(), **kwargs)
+
+
 class UniverseFilterTests(unittest.TestCase):
     def test_excludes_non_common_instruments(self):
         for name in ("ABC Warrant", "ABC Preferred Stock", "ABC ETF", "ABC Bond"):
