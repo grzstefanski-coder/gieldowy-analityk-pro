@@ -72,6 +72,8 @@ def _score(frame: pd.DataFrame) -> dict | None:
     last = float(close.iloc[-1])
     prior_high = float(high.iloc[-13:-1].max())
     prior_low = float(low.iloc[-13:-1].min())
+    trend_15m_up = bool(last > float(close.iloc[-4]))
+    trend_60m_up = bool(last > float(close.iloc[-13]))
     bullish = [
         bool(ema9.iloc[-1] > ema21.iloc[-1]),
         bool(last > vwap),
@@ -87,14 +89,55 @@ def _score(frame: pd.DataFrame) -> dict | None:
         bool(last < prior_low),
     ]
     up, down = sum(bullish), sum(bearish)
-    direction = "LONG" if up >= 4 else ("SHORT" if down >= 4 else "WAIT")
+    direction = ("LONG" if up >= 4 and trend_15m_up and trend_60m_up else
+                 "SHORT" if down >= 4 and not trend_15m_up and not trend_60m_up else "WAIT")
     confidence = (0.50 + 0.10 * max(up, down)) if direction != "WAIT" else 0.50
     return {
         "direction": direction, "confidence": round(min(confidence, 0.95), 3),
         "score_up": up, "score_down": down, "rsi": round(float(rsi.iloc[-1]), 2),
         "vwap": round(vwap, 6), "volume_ratio": round(vol_ratio, 3),
         "atr": atr, "close": last,
+        "trend_15m": "UP" if trend_15m_up else "DOWN",
+        "trend_60m": "UP" if trend_60m_up else "DOWN",
     }
+
+
+def find_intraday_candidates(histories: dict[str, pd.DataFrame], as_of=None) -> list[str]:
+    """Return fresh 5m symbols with a directional setup; used to limit 1m confirmation downloads."""
+    cutoff = pd.Timestamp(as_of or datetime.now(timezone.utc))
+    cutoff = cutoff.tz_localize("UTC") if cutoff.tzinfo is None else cutoff.tz_convert("UTC")
+    completed_cutoff = cutoff.floor("5min") - pd.Timedelta(minutes=5)
+    candidates = []
+    for ticker, raw in (histories or {}).items():
+        frame = _frame(raw)
+        if frame is None:
+            continue
+        frame = frame.loc[frame["Date"] <= completed_cutoff].reset_index(drop=True)
+        if len(frame) < 35:
+            continue
+        age = (cutoff - frame.iloc[-1]["Date"]).total_seconds() / 60
+        scored = _score(frame)
+        if 0 <= age <= MAX_BAR_AGE_MINUTES and scored and scored["direction"] in ("LONG", "SHORT"):
+            candidates.append(ticker)
+    return candidates
+
+
+def _one_minute_confirms(raw: pd.DataFrame | None, side: str, cutoff: pd.Timestamp) -> bool:
+    frame = _frame(raw) if isinstance(raw, pd.DataFrame) else None
+    if frame is None:
+        return False
+    completed_cutoff = cutoff.floor("min") - pd.Timedelta(minutes=1)
+    frame = frame.loc[frame["Date"] <= completed_cutoff]
+    if len(frame) < 20:
+        return False
+    last_stamp = frame.iloc[-1]["Date"]
+    age = (cutoff - last_stamp).total_seconds() / 60
+    if age < 0 or age > 5:
+        return False
+    close = frame["Close"]
+    ema5 = close.ewm(span=5, adjust=False).mean().iloc[-1]
+    ema13 = close.ewm(span=13, adjust=False).mean().iloc[-1]
+    return bool(ema5 > ema13) if side == "LONG" else bool(ema5 < ema13)
 
 
 def _equity(state: dict, marks: dict[str, float]) -> float:
@@ -116,6 +159,7 @@ def advance_intraday_portfolio(
     state: dict | None, histories: dict[str, pd.DataFrame],
     fx_rates: dict[str, float], markets_open: set[str] | None = None,
     ticker_markets: dict[str, str] | None = None, as_of=None,
+    one_minute_histories: dict[str, pd.DataFrame] | None = None,
 ) -> tuple[dict, list[str]]:
     """Process newly completed 5m bars; simulate long and short entries/exits."""
     current = empty_intraday_state() if state is None else deepcopy(state)
@@ -261,6 +305,9 @@ def advance_intraday_portfolio(
                     or current["halted"]):
                 continue
             if scored["direction"] == "WAIT":
+                continue
+            if not _one_minute_confirms((one_minute_histories or {}).get(ticker), scored["direction"], cutoff):
+                events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak potwierdzenia 1m")
                 continue
             if any(p["ticker"] == ticker for p in current["positions"]):
                 continue
