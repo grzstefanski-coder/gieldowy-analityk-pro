@@ -40,8 +40,19 @@ EXCLUDED_SECURITY_WORDS = (
 )
 EU_MARKET_SUFFIX = {
     "XAMS": ".AS", "XPAR": ".PA", "XBRU": ".BR",
-    "XLIS": ".LS", "XDUB": ".IR", "XMIL": ".MI", "XOSL": ".OL",
+    "XLIS": ".LS", "XDUB": ".IR", "MTAA": ".MI", "EXGM": ".MI",
+    "XMLI": ".MI", "ALXP": ".PA", "ALXB": ".BR", "ALXL": ".LS",
+    "XOSL": ".OL", "MERK": ".OL",
 }
+
+
+def euronext_yahoo_suffix(market_codes: str) -> str | None:
+    """Map one or more Euronext MICs to Yahoo suffix, preferring the first supported venue."""
+    for code in str(market_codes or "").upper().split(","):
+        suffix = EU_MARKET_SUFFIX.get(code.strip())
+        if suffix:
+            return suffix
+    return None
 
 
 def _get(url: str, timeout: int = 30, session=requests):
@@ -204,7 +215,7 @@ def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFram
                 isin = str(row.get(isin_col, "")).strip()
                 ticker = str(row.get(ticker_col, "")).strip()
                 market_code = str(row.get(market_col, "")).strip().upper()
-                suffix = EU_MARKET_SUFFIX.get(market_code)
+                suffix = euronext_yahoo_suffix(market_code)
                 if not suffix or not ticker or not isin or not _is_common_equity(name):
                     continue
                 rows.append({"ticker": ticker + suffix, "name": name, "isin": isin,
