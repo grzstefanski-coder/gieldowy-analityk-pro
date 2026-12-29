@@ -612,6 +612,8 @@ def advance_experimental_portfolio(
     # Fill pending signals only at the first daily Open strictly after the signal bar.
     pending = []
     for signal in current["pending_entries"]:
+        if current["halted"]:
+            continue
         ticker = signal["ticker"]
         frame = frames.get(ticker)
         fx = rates.get(signal.get("currency", ""))
@@ -677,6 +679,8 @@ def advance_experimental_portfolio(
     # Create one signal per ticker/session; entries are deliberately deferred to next session.
     processed = set(current["processed_sessions"])
     for ticker, frame in frames.items():
+        if current["halted"]:
+            break
         if ticker in {p["ticker"] for p in current["positions"]}:
             continue
         if any(p["ticker"] == ticker for p in current["pending_entries"]):
