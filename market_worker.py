@@ -22,7 +22,7 @@ from notifications import (
     format_opportunity_alert, format_daily_report, update_work_activity,
     reserve_work_report, format_work_report,
 )
-from paper_trading import empty_paper_state, advance_paper_portfolio
+from paper_trading import empty_paper_state, advance_paper_portfolio, empty_experimental_state, advance_experimental_portfolio
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 
 HORIZON = 10
@@ -1055,9 +1055,28 @@ def run() -> int:
             and item.get("signal") == "KUP"
             and item.get("quality_gate_passed") is True
         }
+        # The independent experimental strategy needs FX for every symbol actually scanned,
+        # not only for ML forecasts that happened to pass the strict quality gate.
+        needed_fx_tickers |= set(histories_for_paper)
         fx_rates = load_paper_fx_rates(needed_fx_tickers & set(histories_for_paper))
         next_paper_state, paper_events = advance_paper_portfolio(
             paper_state, forecasts, histories_for_paper, fx_rates
+        )
+        experimental_state = next_paper_state.get("experimental_portfolio")
+        if not isinstance(experimental_state, dict):
+            experimental_state = empty_experimental_state()
+        experimental_state, experimental_events = advance_experimental_portfolio(
+            experimental_state, histories_for_paper, fx_rates
+        )
+        next_paper_state["experimental_portfolio"] = experimental_state
+        paper_events.extend(experimental_events)
+        print(
+            f"EXP PORTFEL: equity={experimental_state.get('equity_pln', experimental_state.get('cash', 0)):.2f} PLN; "
+            f"gotówka={experimental_state.get('cash', 0):.2f} PLN; "
+            f"otwarte={len(experimental_state.get('positions', []))}; "
+            f"oczekujące={len(experimental_state.get('pending_entries', []))}; "
+            f"zamknięte={len(experimental_state.get('closed_trades', []))}; "
+            f"blokada={'TAK' if experimental_state.get('halted') else 'NIE'}"
         )
         old_compare = {k: v for k, v in paper_state.items() if k != "updated_at"}
         new_compare = {k: v for k, v in next_paper_state.items() if k != "updated_at"}
