@@ -29,7 +29,7 @@ NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
-    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXDUB%2CXLIS%2CXMIL%2CXOSL"
+    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXLIS%2CXMLI%2CMLXB%2CENXB%2CENXL%2CTNLA%2CTNLB%2CXLDN%2CXESM%2CXMSM%2CXATL%2CVPXB%2CXOSL%2CXOAS%2CMERK"
     "&display_datapoints=dp_stocks&display_filters=df_stocks"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
@@ -243,7 +243,10 @@ def load_euronext_universe(session=requests) -> pd.DataFrame:
     # The endpoint does not return the export for a plain GET. The download form
     # fields are submitted as multipart/form-data, as used by Euronext's own UI.
     form_fields = {
-        "args[download_format]": (None, "csv"),
+        "iDisplayLength": (None, "10000"),
+        "iDisplayStart": (None, "0"),
+        "args[initialLetter]": (None, ""),
+        "args[fe_type]": (None, "csv"),
         "args[fe_layout]": (None, "ver"),
         "args[fe_decimal_separator]": (None, "."),
         "args[fe_date_format]": (None, "d/m/y"),
