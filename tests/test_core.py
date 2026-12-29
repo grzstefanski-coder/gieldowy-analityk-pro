@@ -40,6 +40,7 @@ risk_snapshot = load_pure_function("risk_snapshot")
 learning_profile = load_pure_function("learning_profile")
 wilson_lower_bound = load_pure_function("wilson_lower_bound")
 holdings_from_trades = load_pure_function("holdings_from_trades")
+quote_currency_for_ticker = load_pure_function("quote_currency_for_ticker")
 
 
 class TechnicalAnalysisTests(unittest.TestCase):
@@ -169,3 +170,22 @@ class ApplicationStructureTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+class CurrencyMappingTests(unittest.TestCase):
+    def test_all_supported_project_suffixes_map_to_quote_currency(self):
+        cases = {
+            "PKN.WA": "PLN", "AAPL": "USD", "8031.T": "JPY",
+            "SAP.DE": "EUR", "ASML.AS": "EUR", "MC.PA": "EUR",
+            "BPOST.BR": "EUR", "EDP.LS": "EUR", "RYA.IR": "EUR",
+            "ENI.MI": "EUR", "EQNR.OL": "NOK", "HSBA.L": "GBP",
+            "NESN.SW": "CHF",
+        }
+        for ticker, expected in cases.items():
+            with self.subTest(ticker=ticker):
+                self.assertEqual(quote_currency_for_ticker(ticker), expected)
+
+    def test_missing_or_unknown_ticker_does_not_guess_usd(self):
+        for ticker in (None, "", "   ", "UNKNOWN.XY"):
+            with self.subTest(ticker=ticker):
+                self.assertIsNone(quote_currency_for_ticker(ticker))
+
