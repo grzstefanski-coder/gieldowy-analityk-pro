@@ -1051,4 +1051,4 @@ class ScannerExitCodeTests(unittest.TestCase):
         from market_worker import scanner_exit_code
         self.assertEqual(scanner_exit_code(
             errors=1, added=0, evaluated=0, valid_histories=3, quality_skips=0
-        ), 0)
+        ), 1)
