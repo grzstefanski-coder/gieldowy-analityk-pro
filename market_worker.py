@@ -1093,6 +1093,17 @@ def run() -> int:
             f"zamknięte={len(experimental_state.get('closed_trades', []))}; "
             f"blokada={'TAK' if experimental_state.get('halted') else 'NIE'}"
         )
+        for pending in experimental_state.get("pending_entries", []):
+            print(
+                f"EXP OCZEKUJE: {pending.get('ticker')} {pending.get('setup')} "
+                f"sygnał={pending.get('signal_date')} waluta={pending.get('currency')}"
+            )
+        for position in experimental_state.get("positions", []):
+            print(
+                f"EXP POZYCJA: {position.get('ticker')} qty={position.get('quantity')} "
+                f"wejście={position.get('entry_price')} stop={position.get('stop_price')} "
+                f"target={position.get('target_price')}"
+            )
         old_compare = {k: v for k, v in paper_state.items() if k != "updated_at"}
         new_compare = {k: v for k, v in next_paper_state.items() if k != "updated_at"}
         if old_compare != new_compare:
