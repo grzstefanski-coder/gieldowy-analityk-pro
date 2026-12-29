@@ -50,7 +50,7 @@ jobs:
           retention-days: 30
 
       - name: Publish latest coverage snapshot for the dashboard
-        if: success() && hashFiles('coverage-report/dashboard.json') != ''
+        if: always() && hashFiles('coverage-report/dashboard.json') != ''
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
