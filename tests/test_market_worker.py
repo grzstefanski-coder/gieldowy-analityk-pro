@@ -650,7 +650,8 @@ class ScannerWorkloadControlTests(unittest.TestCase):
         import market_worker
         source = inspect.getsource(market_worker.run)
         self.assertIn("pending_tickers = {", source)
-        self.assertIn("symbols_to_scan = (UNIVERSE[market][\"symbols\"] if market_active else", source)
+        self.assertIn("coverage_candidates.get(market, [])", source)
+        self.assertIn("symbols_to_scan = sorted(pending_market_symbols[market] | {", source)
         self.assertIn("if not market_active and not symbols_to_scan:", source)
         self.assertIn("if market_active and benchmark_symbol:", source)
 
