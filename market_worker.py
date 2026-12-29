@@ -24,6 +24,7 @@ from notifications import (
 )
 from paper_trading import empty_paper_state, advance_paper_portfolio, empty_experimental_state, advance_experimental_portfolio
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
+from intraday_trading import empty_intraday_state, advance_intraday_portfolio
 
 HORIZON = 10
 UNIVERSE = {
@@ -153,6 +154,39 @@ def download_yahoo_history(symbol: str, period: str = "3y", interval: str = "1d"
             f"{type(last_error).__name__}: {last_error}"
         ) from last_error
     return pd.DataFrame()
+
+
+def normalize_intraday_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
+    """Normalize 5-minute vendor bars while preserving exact timestamps."""
+    if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
+        return pd.DataFrame()
+    data = raw
+    if isinstance(data.columns, pd.MultiIndex):
+        if symbol in data.columns.get_level_values(0):
+            data = data[symbol]
+        elif symbol in data.columns.get_level_values(-1):
+            data = data.xs(symbol, axis=1, level=-1)
+        else:
+            return pd.DataFrame()
+    data = data.copy()
+    data.columns = [str(col).title() for col in data.columns]
+    if not data.columns.is_unique:
+        return pd.DataFrame()
+    data = data.rename_axis("Date").reset_index()
+    if not {"Date", "Open", "High", "Low", "Close", "Volume"}.issubset(data.columns):
+        return pd.DataFrame()
+    data["Date"] = pd.to_datetime(data["Date"], errors="coerce", utc=True)
+    for column in ("Open", "High", "Low", "Close", "Volume"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.dropna(subset=["Date", "Open", "High", "Low", "Close", "Volume"])
+    data = data.sort_values("Date").drop_duplicates("Date", keep="last")
+    valid_ohlc = (
+        (data["Open"] > 0) & (data["High"] > 0) & (data["Low"] > 0)
+        & (data["Close"] > 0) & (data["High"] >= data[["Open", "Close", "Low"]].max(axis=1))
+        & (data["Low"] <= data[["Open", "Close", "High"]].min(axis=1))
+        & (data["Volume"] >= 0)
+    )
+    return data.loc[valid_ohlc].reset_index(drop=True)
 
 
 def supabase_config() -> tuple[str, str]:
@@ -1128,6 +1162,53 @@ def run() -> int:
                 f"wejście={position.get('entry_price')} stop={position.get('stop_price')} "
                 f"target={position.get('target_price')}"
             )
+        # Independent intraday ledger: 5-minute candles, long/short paper trades only.
+        intraday_state = next_paper_state.get("intraday_portfolio")
+        if not isinstance(intraday_state, dict):
+            intraday_state = empty_intraday_state()
+        intraday_histories = {}
+        intraday_markets_open = set()
+        intraday_ticker_markets = {}
+        existing_intraday = {
+            str(pos.get("ticker", "")).strip().upper()
+            for pos in intraday_state.get("positions", []) if isinstance(pos, dict)
+        }
+        for market, config in UNIVERSE.items():
+            market_open_now = market_is_open(market)
+            if market_open_now:
+                intraday_markets_open.add(market)
+            candidates = config["symbols"] if market_open_now else [
+                ticker for ticker in config["symbols"] if ticker.upper() in existing_intraday
+            ]
+            for symbol in candidates:
+                intraday_ticker_markets[symbol] = market
+                try:
+                    raw_5m = download_yahoo_history(
+                        symbol, period="5d", interval="5m", retries=1, timeout=15
+                    )
+                    bars = normalize_intraday_history(raw_5m, symbol)
+                    if not bars.empty:
+                        intraday_histories[symbol] = bars
+                except Exception as exc:
+                    print(f"INTRADAY {symbol}: brak danych 5m ({type(exc).__name__})")
+        intraday_fx = load_paper_fx_rates(set(intraday_histories))
+        intraday_state, intraday_events = advance_intraday_portfolio(
+            intraday_state, intraday_histories, intraday_fx,
+            markets_open=intraday_markets_open,
+            ticker_markets=intraday_ticker_markets,
+        )
+        next_paper_state["intraday_portfolio"] = intraday_state
+        paper_events.extend(intraday_events)
+        print(
+            f"INTRADAY PORTFEL: equity={intraday_state.get('equity_pln', intraday_state.get('cash', 0)):.2f} PLN; "
+            f"gotówka={intraday_state.get('cash', 0):.2f} PLN; "
+            f"otwarte={len(intraday_state.get('positions', []))}; "
+            f"zamknięte={len(intraday_state.get('closed_trades', []))}; "
+            f"sygnały={len(intraday_state.get('signals', []))}; "
+            f"blokada={'TAK' if intraday_state.get('halted') else 'NIE'}"
+        )
+        for intraday_event in intraday_events:
+            print(f"INTRADAY: {intraday_event}")
         old_compare = {k: v for k, v in paper_state.items() if k != "updated_at"}
         new_compare = {k: v for k, v in next_paper_state.items() if k != "updated_at"}
         if old_compare != new_compare:
