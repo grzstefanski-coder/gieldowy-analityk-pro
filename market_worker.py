@@ -26,6 +26,7 @@ from paper_trading import empty_paper_state, advance_paper_portfolio, empty_expe
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 from intraday_trading import empty_intraday_state, advance_intraday_portfolio, find_intraday_candidates
 from market_data_sources import cross_check_daily_close
+from market_safety import exchange_session_open
 
 HORIZON = 10
 UNIVERSE = {
@@ -56,6 +57,9 @@ def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
     instant = now_utc or datetime.now(timezone.utc)
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=timezone.utc)
+    calendar_status = exchange_session_open(market, instant)
+    if calendar_status is not None:
+        return calendar_status
     local = instant.astimezone(ZoneInfo(cfg["tz"]))
     if local.weekday() >= 5:
         return False

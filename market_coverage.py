@@ -1,0 +1,540 @@
+"""Broad daily equity-universe coverage audit.
+
+The audit is intentionally fail-closed: a market is not counted as covered when
+its official listing master cannot be downloaded or its schema is not recognized.
+It scans daily OHLCV in batches and writes auditable JSON/CSV outputs.
+"""
+from __future__ import annotations
+
+from io import BytesIO, StringIO
+import json
+import math
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pandas as pd
+import requests
+import yfinance as yf
+from bs4 import BeautifulSoup
+
+from market_data_sources import cross_check_daily_close
+from market_safety import liquidity_assessment, corporate_action_gap_check
+
+NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
+OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
+GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
+NEWCONNECT_LIST = "https://newconnect.pl/spolki"
+JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
+XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
+XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
+TARGET_COVERAGE = 0.80
+BATCH_SIZE = 60
+EXCLUDED_SECURITY_WORDS = (
+    "warrant", "warrants", "right", "rights", "subscription", "subscriptions", "preferred", "preference",
+    "depositary share", "depositary receipt", "unit", "when issued",
+    "when distributed", "bond", "debenture", "note", "certificate", "units", "reit", "etp", "etn", "etc", "real estate investment corporation", "real estate investment fund",
+    "exchange traded fund", " etf", "fund", "trust unit",
+)
+EU_MARKET_SUFFIX = {
+    "XAMS": ".AS", "XPAR": ".PA", "XBRU": ".BR",
+    "XLIS": ".LS", "XDUB": ".IR", "XMIL": ".MI", "XOSL": ".OL",
+}
+
+
+def _get(url: str, timeout: int = 30, session=requests):
+    response = session.get(url, timeout=timeout, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; GieldowyAnalitykPRO/1.0)"
+    })
+    response.raise_for_status()
+    return response
+
+
+def _is_common_equity(name: str) -> bool:
+    text = str(name or "").lower()
+    return not any(re.search(rf"\b{re.escape(word.strip())}\b", text) for word in EXCLUDED_SECURITY_WORDS)
+
+
+def _records(rows, market: str, source: str) -> pd.DataFrame:
+    frame = pd.DataFrame(rows)
+    columns = ["market", "ticker", "name", "isin", "source", "listing_type"]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    for col in columns:
+        if col not in frame:
+            frame[col] = ""
+    frame = frame[columns].copy()
+    frame["market"] = market
+    frame["source"] = source
+    frame["ticker"] = frame["ticker"].astype(str).str.strip()
+    frame["name"] = frame["name"].astype(str).str.strip()
+    frame = frame[(frame["ticker"] != "") & (frame["ticker"].str.lower() != "nan")]
+    return frame.drop_duplicates("ticker").reset_index(drop=True)
+
+
+def load_us_universe(session=requests) -> pd.DataFrame:
+    """Nasdaq Trader official Nasdaq + other-exchange symbol directory."""
+    frames = []
+    for url in (NASDAQ_LISTED, OTHER_LISTED):
+        response = _get(url, session=session)
+        lines = [line for line in response.text.splitlines()
+                 if line.strip() and not line.startswith("File Creation Time")]
+        if len(lines) < 2:
+            raise ValueError("Nasdaq Trader returned an empty symbol directory")
+        frames.append(pd.read_csv(StringIO("\n".join(lines)), sep="|", dtype=str).fillna(""))
+    nasdaq, other = frames
+    rows = []
+    for _, row in nasdaq.iterrows():
+        name, ticker = row.get("Security Name", ""), row.get("Symbol", "")
+        if not ticker or row.get("Test Issue", "").upper() == "Y":
+            continue
+        if row.get("ETF", "").upper() == "Y" or not _is_common_equity(name):
+            continue
+        rows.append({"ticker": str(ticker).replace(".", "-"), "name": name,
+                     "isin": "", "listing_type": "common_equity"})
+    for _, row in other.iterrows():
+        name = row.get("Security Name", "")
+        ticker = row.get("CQS Symbol", "") or row.get("ACT Symbol", "")
+        if not ticker or row.get("Test Issue", "").upper() == "Y":
+            continue
+        if row.get("ETF", "").upper() == "Y" or not _is_common_equity(name):
+            continue
+        rows.append({"ticker": str(ticker).replace(".", "-"), "name": name,
+                     "isin": "", "listing_type": "common_equity"})
+    result = _records(rows, "USA", "Nasdaq Trader")
+    if len(result) < 100:
+        raise ValueError(f"Nasdaq Trader universe unexpectedly small: {len(result)}")
+    return result
+
+
+def _find_column(frame: pd.DataFrame, terms: tuple[str, ...]) -> str | None:
+    for col in frame.columns:
+        normalized = re.sub(r"[^a-z0-9ąćęłńóśźż]", "", str(col).lower()).replace("ł", "l").replace("ó", "o").replace("ś", "s").replace("ć", "c").replace("ń", "n").replace("ż", "z").replace("ź", "z").replace("ą", "a").replace("ę", "e")
+        if any(term in normalized for term in terms):
+            return col
+    return None
+
+
+def load_gpw_universe(session=requests) -> pd.DataFrame:
+    """Read official GPW Main Market and NewConnect directories."""
+    rows = []
+    for url, venue in ((GPW_LIST, "GPW Main Market"), (NEWCONNECT_LIST, "NewConnect")):
+        response = _get(url, session=session)
+        tables = pd.read_html(StringIO(response.text))
+        matched = False
+        for table in tables:
+            ticker_col = _find_column(table, ("ticker", "skrot", "symbol"))
+            name_col = _find_column(table, ("nazwa", "spolka", "emitent"))
+            if not ticker_col or not name_col:
+                continue
+            matched = True
+            isin_col = _find_column(table, ("isin",))
+            for _, row in table.iterrows():
+                ticker = str(row.get(ticker_col, "")).strip()
+                name = str(row.get(name_col, "")).strip()
+                if not ticker or ticker.lower() == "nan" or not _is_common_equity(name):
+                    continue
+                rows.append({"ticker": ticker.removesuffix(".WA") + ".WA",
+                             "name": name,
+                             "isin": str(row.get(isin_col, "")) if isin_col else "",
+                             "listing_type": "common_equity", "venue": venue})
+            break
+        if not matched:
+            raise ValueError(f"Official GPW directory schema not recognized: {venue}")
+    result = _records(rows, "GPW", "GPW official Main Market + NewConnect directories")
+    if len(result) < 100:
+        raise ValueError(f"GPW universe unexpectedly small: {len(result)}")
+    return result
+
+def load_jpx_universe(session=requests) -> pd.DataFrame:
+    """Read JPX's official listed-issues Excel master, retaining domestic common stocks."""
+    response = _get(JPX_LIST, session=session)
+    sheets = pd.read_excel(BytesIO(response.content), sheet_name=None, header=None, engine="xlrd")
+    rows = []
+    for sheet in sheets.values():
+        if sheet.empty:
+            continue
+        header_idx = None
+        for idx in range(min(15, len(sheet))):
+            values = " ".join(str(x).lower() for x in sheet.iloc[idx].tolist())
+            if any(k in values for k in ("code", "コード", "銘柄コード", "issue code")):
+                header_idx = idx
+                break
+        if header_idx is None:
+            continue
+        frame = sheet.iloc[header_idx + 1:].copy()
+        frame.columns = [str(x).strip() for x in sheet.iloc[header_idx].tolist()]
+        code_col = _find_column(frame, ("code", "コード", "銘柄コード"))
+        name_col = _find_column(frame, ("issue", "銘柄名", "name"))
+        segment_col = _find_column(frame, ("marketsegment", "市場区分", "section"))
+        product_col = _find_column(frame, ("productclassification", "商品区分", "product"))
+        if not code_col or not name_col:
+            continue
+        for _, row in frame.iterrows():
+            code = str(row.get(code_col, "")).strip()
+            name = str(row.get(name_col, "")).strip()
+            segment = str(row.get(segment_col, "")) if segment_col else ""
+            product = str(row.get(product_col, "")) if product_col else ""
+            if not re.fullmatch(r"[0-9A-Z]{4,5}", code.upper()) or not name or name.lower() == "nan":
+                continue
+            if product and not any(word in product.lower() for word in ("stock", "株式")):
+                continue
+            if not _is_common_equity(name):
+                continue
+            rows.append({"ticker": code + ".T", "name": name, "isin": "",
+                         "listing_type": "common_equity"})
+    result = _records(rows, "Japonia", "JPX listed issues")
+    if len(result) < 500:
+        raise ValueError(f"JPX common-equity master unexpectedly small: {len(result)}")
+    return result
+
+
+def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFrame:
+    """Read paginated Euronext official equity directory and retain primary cash markets."""
+    rows = []
+    seen_pages = set()
+    for page in range(max_pages):
+        url = EURONEXT_LIST if page == 0 else f"{EURONEXT_LIST}?page={page}"
+        response = _get(url, session=session)
+        tables = pd.read_html(StringIO(response.text))
+        found = False
+        for table in tables:
+            cols = {str(c).strip().lower(): c for c in table.columns}
+            name_col = next((v for k, v in cols.items() if k in ("name", "instrument name")), None)
+            isin_col = next((v for k, v in cols.items() if "isin" in k), None)
+            ticker_col = next((v for k, v in cols.items() if "symbol" in k or "ticker" in k), None)
+            market_col = next((v for k, v in cols.items() if k == "market"), None)
+            if not all((name_col, isin_col, ticker_col, market_col)):
+                continue
+            found = True
+            for _, row in table.iterrows():
+                name = str(row.get(name_col, "")).strip()
+                isin = str(row.get(isin_col, "")).strip()
+                ticker = str(row.get(ticker_col, "")).strip()
+                market_code = str(row.get(market_col, "")).strip().upper()
+                suffix = EU_MARKET_SUFFIX.get(market_code)
+                if not suffix or not ticker or not isin or not _is_common_equity(name):
+                    continue
+                rows.append({"ticker": ticker + suffix, "name": name, "isin": isin,
+                             "listing_type": "common_equity"})
+            break
+        if not found:
+            if page == 0:
+                raise ValueError("Euronext listing table schema not recognized")
+            break
+        page_fingerprint = tuple(sorted({
+            str(row.get(ticker_col, "")).strip() + "|" + str(row.get(isin_col, "")).strip()
+            for _, row in table.iterrows()
+        })) if found else ()
+        if not page_fingerprint or page_fingerprint in seen_pages:
+            break
+        seen_pages.add(page_fingerprint)
+        if page > 0 and not tables:
+            break
+    result = _records(rows, "Europa", "Euronext official equities directory")
+    if len(result) < 300:
+        raise ValueError(f"Euronext directory unexpectedly small: {len(result)}")
+    return result
+
+
+def _parse_xetra_share_page(html: str) -> list[dict]:
+    """Extract official Xetra share rows (name + ISIN) from one paginated page."""
+    text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+    pattern = re.compile(
+        r"\b\d+\.\s*Shares\s+(.*?)\s*\([A-Z]{3}\)\s*ISIN:\s*([A-Z0-9]{12})\s*CCP eligible\s*Market:\s*XETR",
+        re.IGNORECASE,
+    )
+    return [{"name": match.group(1).strip(), "isin": match.group(2).upper()}
+            for match in pattern.finditer(text)]
+
+
+def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
+    """Join Deutsche Börse official Xetra share list to its official ticker reference CSV."""
+    shares_by_isin = {}
+    seen_pages = set()
+    for page in range(1, max_pages + 1):
+        url = XETRA_SHARES_PAGE if page == 1 else f"{XETRA_SHARES_PAGE}?pageNum={page}"
+        response = _get(url, timeout=30, session=session)
+        page_rows = _parse_xetra_share_page(response.text)
+        fingerprint = tuple(sorted(row["isin"] for row in page_rows))
+        if not fingerprint or fingerprint in seen_pages:
+            if page == 1:
+                raise ValueError("Xetra official shares page schema not recognized")
+            break
+        seen_pages.add(fingerprint)
+        for row in page_rows:
+            shares_by_isin[row["isin"]] = row["name"]
+        if len(page_rows) < 10:
+            break
+    if len(shares_by_isin) < 500:
+        raise ValueError(f"Xetra share master unexpectedly small: {len(shares_by_isin)}")
+    reference = _get(XETRA_REFERENCE_CSV, timeout=45, session=session)
+    frame = pd.read_csv(StringIO(reference.text), sep=";", skiprows=2, dtype=str).fillna("")
+    isin_col = _find_column(frame, ("isin",))
+    mnemonic_col = _find_column(frame, ("mnemonic",))
+    status_col = _find_column(frame, ("instrumentstatus",))
+    product_status_col = _find_column(frame, ("productstatus",))
+    if not isin_col or not mnemonic_col or not status_col or not product_status_col:
+        raise ValueError("Xetra reference CSV schema not recognized")
+    rows = []
+    for _, row in frame.iterrows():
+        isin = str(row.get(isin_col, "")).strip().upper()
+        mnemonic = str(row.get(mnemonic_col, "")).strip()
+        if isin not in shares_by_isin or not mnemonic:
+            continue
+        if (str(row.get(status_col, "")).strip().lower() != "active"
+                or str(row.get(product_status_col, "")).strip().lower() != "active"):
+            continue
+        rows.append({"ticker": mnemonic.replace(".", "-") + ".DE",
+                     "name": shares_by_isin[isin], "isin": isin,
+                     "listing_type": "common_equity"})
+    result = _records(rows, "Europa", "Deutsche Börse Xetra official shares + reference data")
+    if len(result) < 0.8 * len(shares_by_isin):
+        raise ValueError(f"Xetra ticker mapping incomplete: {len(result)}/{len(shares_by_isin)}")
+    return result
+
+
+def load_europe_universe() -> pd.DataFrame:
+    """Combine the Euronext cash-equity directory and Xetra official share master."""
+    euronext = load_euronext_universe()
+    xetra = load_xetra_universe()
+    combined = pd.concat([euronext, xetra], ignore_index=True)
+    return combined.drop_duplicates("ticker").reset_index(drop=True)
+
+def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
+    """Load each market independently; never substitute a stale static watchlist."""
+    adapters = loaders or {
+        "GPW": load_gpw_universe,
+        "USA": load_us_universe,
+        "Europa": load_europe_universe,
+        "Japonia": load_jpx_universe,
+    }
+    universes, errors = {}, {}
+    for market, loader in adapters.items():
+        try:
+            frame = loader()
+            if frame.empty:
+                raise ValueError("empty universe")
+            universes[market] = frame
+        except Exception as exc:
+            errors[market] = f"{type(exc).__name__}: {exc}"
+    return universes, errors
+
+
+def extract_symbol_frame(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """Extract one ticker's OHLCV from yfinance's single- or multi-symbol result."""
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+    frame = raw
+    if isinstance(raw.columns, pd.MultiIndex):
+        for level in (0, 1):
+            values = raw.columns.get_level_values(level)
+            if ticker in values:
+                frame = raw.xs(ticker, axis=1, level=level)
+                break
+        else:
+            return pd.DataFrame()
+    if isinstance(frame.columns, pd.MultiIndex):
+        frame.columns = frame.columns.get_level_values(0)
+    required = {"Open", "High", "Low", "Close", "Volume"}
+    if not required.issubset(frame.columns):
+        return pd.DataFrame()
+    out = frame.loc[:, ["Open", "High", "Low", "Close", "Volume"]].copy()
+    out = out.apply(pd.to_numeric, errors="coerce").dropna()
+    out = out[(out[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]
+    out = out[out["High"] >= out[["Open", "Close", "Low"]].max(axis=1)]
+    out = out[out["Low"] <= out[["Open", "Close", "High"]].min(axis=1)]
+    return out
+
+
+def calculate_coverage(total: int, fresh: int, target: float = TARGET_COVERAGE) -> dict:
+    total, fresh = max(int(total), 0), max(int(fresh), 0)
+    fresh = min(fresh, total)
+    coverage = fresh / total if total else 0.0
+    return {
+        "active_equities": total, "fresh_quotes": fresh,
+        "coverage_pct": round(coverage * 100, 2),
+        "target_pct": round(float(target) * 100, 2),
+        "target_met": bool(total and coverage >= target),
+        "required_quotes": math.ceil(total * target) if total else 0,
+        "missing_quotes": max(total - fresh, 0),
+    }
+
+
+def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
+    """Lightweight broad-market technical pre-screen; not an ML probability or trade order."""
+    if frame is None or len(frame) < 60:
+        return None
+    close = pd.to_numeric(frame["Close"], errors="coerce").dropna()
+    high = pd.to_numeric(frame["High"], errors="coerce").reindex(close.index)
+    low = pd.to_numeric(frame["Low"], errors="coerce").reindex(close.index)
+    volume = pd.to_numeric(frame["Volume"], errors="coerce").reindex(close.index)
+    if len(close) < 60 or (close <= 0).any() or (volume < 0).any():
+        return None
+    symbol = str(ticker).upper()
+    currency = ("PLN" if symbol.endswith(".WA") else
+                "JPY" if symbol.endswith(".T") else
+                "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI", ".OL"))
+                else "USD")
+    liquidity = liquidity_assessment(frame, currency)
+    if not liquidity.get("passed") or not corporate_action_gap_check(frame).get("clear"):
+        return None
+    ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
+    ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rs = gain / loss.replace(0, float("nan"))
+    rsi_series = 100 - 100 / (1 + rs)
+    rsi_series = rsi_series.where(loss != 0, 100).fillna(50)
+    rsi = float(rsi_series.iloc[-1])
+    baseline_volume = float(volume.iloc[-21:-1].median())
+    volume_ratio = float(volume.iloc[-1] / baseline_volume) if baseline_volume > 0 else 0.0
+    last = float(close.iloc[-1])
+    prior_high = float(high.iloc[-21:-1].max())
+    prior_low = float(low.iloc[-21:-1].min())
+    long_checks = [last > ema20, ema20 > ema50, 50 <= rsi <= 72,
+                   volume_ratio >= 1.2, last > prior_high]
+    short_checks = [last < ema20, ema20 < ema50, 28 <= rsi <= 50,
+                    volume_ratio >= 1.2, last < prior_low]
+    long_score, short_score = sum(long_checks), sum(short_checks)
+    side = "LONG" if long_score >= 3 and long_score >= short_score else (
+        "SHORT" if short_score >= 3 else "WAIT")
+    if side == "WAIT":
+        return None
+    score = long_score if side == "LONG" else short_score
+    return {
+        "ticker": ticker, "direction": side, "score": int(score),
+        "close": round(last, 6), "rsi14": round(rsi, 2),
+        "volume_ratio": round(volume_ratio, 2),
+        "median_turnover": liquidity.get("median_turnover"),
+        "turnover_currency": currency,
+        "ema20": round(ema20, 6), "ema50": round(ema50, 6),
+        "breakout": bool(last > prior_high) if side == "LONG" else bool(last < prior_low),
+    }
+
+def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZE,
+                downloader=None, sleep_seconds: float = 0.25) -> tuple[dict, list[dict]]:
+    """Batch-download a full market universe and count only fresh, structurally valid bars."""
+    symbols = universe["ticker"].astype(str).drop_duplicates().tolist()
+    fetch = downloader or yf.download
+    valid, analysis_ready, failures, candidates = set(), set(), [], []
+    secondary = {"checked": 0, "verified": 0, "mismatch": 0,
+                 "unavailable": 0, "not_supported": 0}
+    asof = datetime.now(timezone.utc)
+    for offset in range(0, len(symbols), batch_size):
+        batch = symbols[offset:offset + batch_size]
+        try:
+            raw = fetch(
+                tickers=batch, period="6mo", interval="1d", auto_adjust=True,
+                group_by="ticker", progress=False, threads=False, timeout=45,
+            )
+        except Exception as exc:
+            failures.extend({"ticker": ticker, "reason": type(exc).__name__} for ticker in batch)
+            continue
+        for ticker in batch:
+            frame = extract_symbol_frame(raw, ticker)
+            if len(frame) < 1:
+                failures.append({"ticker": ticker, "reason": "brak_prawidlowego_OHLCV"})
+                continue
+            last = pd.Timestamp(frame.index[-1])
+            last = last.tz_localize("UTC") if last.tzinfo is None else last.tz_convert("UTC")
+            age_days = (asof - last).total_seconds() / 86400
+            if age_days < -0.1 or age_days > 5:
+                failures.append({"ticker": ticker, "reason": "notowanie_nieaktualne"})
+                continue
+            valid.add(ticker)
+            if len(frame) >= 60:
+                analysis_ready.add(ticker)
+                candidate = score_daily_setup(frame, ticker)
+                if candidate:
+                    candidates.append(candidate)
+            # Independent Stooq cross-check on a deterministic sample per market.
+            if secondary["checked"] < 20:
+                sample = frame.reset_index().rename(columns={"index": "Date"})
+                if "Date" not in sample.columns and len(sample.columns):
+                    sample = sample.rename(columns={sample.columns[0]: "Date"})
+                check = cross_check_daily_close(ticker, sample)
+                status = check.get("status", "unavailable")
+                if status in secondary:
+                    secondary[status] += 1
+                else:
+                    secondary["unavailable"] += 1
+                secondary["checked"] += 1
+        if sleep_seconds:
+            time.sleep(sleep_seconds)
+    coverage = calculate_coverage(len(symbols), len(valid))
+    candidates.sort(key=lambda item: (item["score"], item["volume_ratio"]), reverse=True)
+    coverage.update({"market": market, "attempted": len(symbols),
+                     "analysis_ready_60_bars": len(analysis_ready),
+                     "technical_candidates_count": len(candidates),
+                     "top_candidates": candidates[:25],
+                     "batches": math.ceil(len(symbols) / batch_size),
+                     "secondary_source": secondary,
+                     "as_of": asof.isoformat(timespec="seconds")})
+    return coverage, failures
+
+
+def run(output_dir: str = "coverage-report") -> int:
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    universes, source_errors = load_market_universes()
+    report = {
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "target_coverage_pct": 80,
+        "scope": "active ordinary/common shares on GPW Main Market + NewConnect, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
+        "source_errors": source_errors,
+        "markets": {},
+        "failures": {},
+    }
+    for market in ("GPW", "USA", "Europa", "Japonia"):
+        if market not in universes:
+            report["markets"][market] = {"target_met": False, "status": "UNIVERSE_UNAVAILABLE"}
+            report["failures"][market] = []
+            print(f"COVERAGE {market}: UNIVERSE_UNAVAILABLE — {source_errors.get(market)}")
+            continue
+        coverage, failures = scan_market(market, universes[market])
+        report["markets"][market] = coverage
+        report["failures"][market] = failures
+        print(
+            f"COVERAGE {market}: {coverage['fresh_quotes']}/{coverage['active_equities']} "
+            f"({coverage['coverage_pct']}%) — target 80%: "
+            f"{'PASS' if coverage['target_met'] else 'FAIL'}; "
+            f"braki={coverage['missing_quotes']}"
+        )
+    report["goal_met"] = (
+        len(report["markets"]) == 4
+        and all(report["markets"].get(market, {}).get("target_met") for market in
+                ("GPW", "USA", "Europa", "Japonia"))
+    )
+    (out / "market_coverage.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    dashboard_report = {
+        "generated_at": report["generated_at"],
+        "target_coverage_pct": report["target_coverage_pct"],
+        "scope": report["scope"],
+        "source_errors": report["source_errors"],
+        "markets": report["markets"],
+        "goal_met": report["goal_met"],
+    }
+    (out / "dashboard.json").write_text(
+        json.dumps(dashboard_report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    for market, frame in universes.items():
+        frame.to_csv(out / f"universe_{market.lower()}.csv", index=False)
+    pd.DataFrame([
+        {"market": market, **{k: v for k, v in values.items() if k != "top_candidates"}}
+        for market, values in report["markets"].items()
+    ]).to_csv(out / "coverage_summary.csv", index=False)
+    pd.DataFrame([
+        {"market": market, **candidate}
+        for market, values in report["markets"].items()
+        for candidate in values.get("top_candidates", [])
+    ]).to_csv(out / "technical_candidates.csv", index=False)
+    print(f"MARKET COVERAGE GOAL: {'PASS' if report['goal_met'] else 'FAIL'}")
+    return 0 if report["goal_met"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

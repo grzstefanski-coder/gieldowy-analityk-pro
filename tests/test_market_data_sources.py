@@ -13,10 +13,10 @@ class StooqMappingTests(unittest.TestCase):
         self.assertEqual(stooq_symbol("SAP.DE"), "sap.de")
         self.assertEqual(stooq_symbol("ASML.AS"), "asml.nl")
         self.assertEqual(stooq_symbol("AIR.PA"), "air.fr")
+        self.assertEqual(stooq_symbol("8031.T"), "8031.jp")
 
     def test_unsupported_instruments_are_not_guessed(self):
         self.assertIsNone(stooq_symbol("^GSPC"))
-        self.assertIsNone(stooq_symbol("8031.T"))
         self.assertIsNone(stooq_symbol("EURPLN=X"))
 
 

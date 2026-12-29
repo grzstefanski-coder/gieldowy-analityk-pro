@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from trade_learning import review_closed_trades, learning_summary
+from market_safety import update_daily_loss_guard, liquidity_assessment, corporate_action_gap_check
 
 INITIAL_CASH_PLN = 2000.0
 MAX_POSITIONS = 5
@@ -317,9 +318,15 @@ def advance_paper_portfolio(
     current["positions"] = remaining
     current["cash"] = round(cash, 4)
 
+    # Session loss guard is independent of the longer-horizon 15% drawdown halt.
+    session_key = cutoff.date().isoformat()
+    guard = update_daily_loss_guard(current, _equity(current, marks), session_key, 0.02)
+    if not guard["allowed"]:
+        events.append("PORTFEL: blokada nowych wejść — dzienny limit straty 2%.")
+
     # Entry happens at the first available Open strictly after the signal session.
     for forecast in forecasts:
-        if not isinstance(forecast, dict) or current["halted"]:
+        if not isinstance(forecast, dict) or current["halted"] or current.get("daily_halted", False):
             continue
         if forecast.get("source") != "ML Agent" or forecast.get("status", "Oczekuje") != "Oczekuje":
             continue
@@ -357,6 +364,17 @@ def advance_paper_portfolio(
         if fx is None:
             current["processed_forecast_ids"].append(forecast_id)
             events.append(f"{ticker}: pominięto — brak kursu {currency}/PLN")
+            continue
+        currency = _currency(ticker)
+        liquidity = liquidity_assessment(frame.loc[frame["Date"] <= signal_date], currency or "")
+        action_check = corporate_action_gap_check(frame.loc[frame["Date"] <= signal_date])
+        if not liquidity.get("passed"):
+            current["processed_forecast_ids"].append(forecast_id)
+            events.append(f"{ticker}: pominięto — płynność niewystarczająca ({liquidity.get('status')})")
+            continue
+        if not action_check.get("clear"):
+            current["processed_forecast_ids"].append(forecast_id)
+            events.append(f"{ticker}: pominięto — możliwy split/zdarzenie korporacyjne ({action_check.get('status')})")
             continue
         atr = _atr_before(frame, signal_date)
         entry = float(entry_bar["Open"])
@@ -614,10 +632,14 @@ def advance_experimental_portfolio(
     current["positions"] = remaining
     current["cash"] = round(cash, 4)
 
+    session_guard = update_daily_loss_guard(current, equity_value(), cutoff.date().isoformat(), 0.02)
+    if not session_guard["allowed"]:
+        events.append("EXP PORTFEL: blokada nowych wejść — dzienny limit straty 2%.")
+
     # Fill pending signals only at the first daily Open strictly after the signal bar.
     pending = []
     for signal in current["pending_entries"]:
-        if current["halted"]:
+        if current["halted"] or current.get("daily_halted", False):
             continue
         ticker = signal["ticker"]
         frame = frames.get(ticker)
@@ -642,6 +664,11 @@ def advance_experimental_portfolio(
         if (len(current["positions"]) >= EXPERIMENTAL_MAX_POSITIONS
                 or any(p["ticker"] == ticker for p in current["positions"])):
             events.append(f"EXP {ticker}: sygnał wygasł — limit pozycji lub ticker już otwarty")
+            continue
+        liquidity = liquidity_assessment(frame.loc[frame["Date"] <= signal_date], signal.get("currency", ""))
+        action_check = corporate_action_gap_check(frame.loc[frame["Date"] <= signal_date])
+        if not liquidity.get("passed") or not action_check.get("clear"):
+            events.append(f"EXP {ticker}: sygnał wygasł — kontrola płynności/zdarzeń korporacyjnych nie przeszła.")
             continue
         atr = _positive(signal.get("atr"))
         entry = float(bar["Open"])

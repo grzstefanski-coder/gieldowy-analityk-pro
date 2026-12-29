@@ -13,6 +13,55 @@ from market_worker import evaluate_matured, has_forecast_for_session
 from signal_engine import TARGET_RETURN_THRESHOLD, train_and_signal, calibrate_probability, backtest_oos_probabilities, backtest_long_signals, calculate_position_size, simulate_portfolio_backtest, chronological_backtest_split, validate_market_data, benchmark_buy_hold_return, equal_weight_strategy_return, simulate_buy_hold_benchmark, label_trades_by_market_regime, assess_backtest_robustness, compare_backtest_horizons, summarize_forecast_performance, assess_strategy_deterioration
 
 st.set_page_config(page_title="Giełdowy Analityk PRO", page_icon="📈", layout="wide")
+
+# Latest broad-market coverage snapshot (published by the scheduled audit).
+COVERAGE_SNAPSHOT_PATH = Path("data/market_coverage_latest.json")
+if COVERAGE_SNAPSHOT_PATH.exists():
+    try:
+        coverage_snapshot = json.loads(COVERAGE_SNAPSHOT_PATH.read_text(encoding="utf-8"))
+        st.subheader("Pokrycie szerokiego rynku")
+        st.caption(
+            f"Aktualizacja: {coverage_snapshot.get('generated_at', 'brak daty')} · "
+            f"Cel: minimum {coverage_snapshot.get('target_coverage_pct', 80)}% świeżych notowań"
+        )
+        coverage_markets = coverage_snapshot.get("markets", {})
+        coverage_cols = st.columns(4)
+        for col, market_name in zip(coverage_cols, ("GPW", "USA", "Europa", "Japonia")):
+            market_data = coverage_markets.get(market_name, {})
+            if market_data.get("coverage_pct") is not None:
+                col.metric(
+                    market_name,
+                    f"{market_data.get('coverage_pct', 0):.1f}%",
+                    f"{market_data.get('fresh_quotes', 0)}/{market_data.get('active_equities', 0)} spółek",
+                )
+            else:
+                col.metric(market_name, "BRAK DANYCH", "katalog lub notowania niedostępne")
+        if coverage_snapshot.get("goal_met"):
+            st.success("Cel pokrycia rynku ≥80% osiągnięty na wszystkich czterech rynkach.")
+        else:
+            st.warning("Cel pokrycia ≥80% nie został jeszcze osiągnięty na wszystkich rynkach.")
+        source_errors = coverage_snapshot.get("source_errors", {})
+        if source_errors:
+            st.caption("Problemy z katalogami: " + " · ".join(
+                f"{name}: {reason}" for name, reason in source_errors.items()
+            ))
+        candidate_rows = []
+        for market_name, market_data in coverage_markets.items():
+            for candidate in market_data.get("top_candidates", []):
+                candidate_rows.append({"Rynek": market_name, **candidate})
+        if candidate_rows:
+            st.markdown("**Kandydaci z szerokiego skanera technicznego**")
+            st.caption("Wstępny filtr techniczny, nie sygnał ML ani automatyczne zlecenie.")
+            st.dataframe(
+                pd.DataFrame(candidate_rows).head(30),
+                use_container_width=True,
+                hide_index=True,
+            )
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        st.warning(f"Nie można odczytać raportu pokrycia rynku: {type(exc).__name__}")
+else:
+    st.info("Raport szerokiego pokrycia rynku pojawi się po pierwszym pełnym audycie.")
+
 DATA_DIR = Path("data")
 PORTFOLIO_FILE = DATA_DIR / "paper_portfolio.json"
 FORECAST_FILE = DATA_DIR / "forecast_log.json"

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
+from market_safety import update_daily_loss_guard, liquidity_assessment
 
 INITIAL_CASH_PLN = 2000.0
 FEE_RATE = 0.001
@@ -346,6 +347,10 @@ def advance_intraday_portfolio(
     current["positions"] = retained
     current["cash"] = round(cash, 4)
 
+    intraday_guard = update_daily_loss_guard(current, _equity(current, marks), cutoff.date().isoformat(), 0.015)
+    if not intraday_guard["allowed"]:
+        events.append("INTRADAY: blokada nowych wejść — dzienny limit straty 1,5%.")
+
     # Evaluate every newly completed 5m bar since the previous scan. The first
     # run starts at the latest bar only; backfilled stale bars never create entries.
     for ticker, frame in frames.items():
@@ -380,7 +385,7 @@ def advance_intraday_portfolio(
             current["signals"].append(signal)
             current["signals"] = current["signals"][-500:]
             if (age > MAX_ENTRY_SIGNAL_AGE_MINUTES or market not in open_markets
-                    or current["halted"]):
+                    or current["halted"] or current.get("daily_halted", False)):
                 continue
             if ticker in closed_tickers or scored["direction"] == "WAIT":
                 continue
@@ -398,6 +403,10 @@ def advance_intraday_portfolio(
                         "GBP" if symbol.endswith(".L") else
                         "CHF" if symbol.endswith(".SW") else "USD")
             fx = rates.get(currency)
+            liquidity = liquidity_assessment(frame.loc[:bar_index], currency, intraday=True)
+            if not liquidity.get("passed"):
+                events.append(f"INTRADAY {ticker}: bez wejścia — płynność {liquidity.get('status')}")
+                continue
             if fx is None:
                 events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak świeżego FX")
                 continue
