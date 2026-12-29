@@ -378,7 +378,9 @@ def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
     gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rs = gain / loss.replace(0, float("nan"))
-    rsi = float((100 - 100 / (1 + rs)).fillna(50).iloc[-1])
+    rsi_series = 100 - 100 / (1 + rs)
+    rsi_series = rsi_series.where(loss != 0, 100).fillna(50)
+    rsi = float(rsi_series.iloc[-1])
     baseline_volume = float(volume.iloc[-21:-1].median())
     volume_ratio = float(volume.iloc[-1] / baseline_volume) if baseline_volume > 0 else 0.0
     last = float(close.iloc[-1])
