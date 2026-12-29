@@ -34,7 +34,7 @@ BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
     "warrant", "warrants", "right", "rights", "subscription", "subscriptions", "preferred", "preference",
     "depositary share", "depositary receipt", "unit", "when issued",
-    "when distributed", "bond", "debenture", "note", "certificate", "units", "reit", "etp", "etn", "etc",
+    "when distributed", "bond", "debenture", "note", "certificate", "units", "reit", "etp", "etn", "etc", "real estate investment corporation", "real estate investment fund",
     "exchange traded fund", " etf", "fund", "trust unit",
 )
 EU_MARKET_SUFFIX = {
@@ -367,7 +367,7 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
     """Batch-download a full market universe and count only fresh, structurally valid bars."""
     symbols = universe["ticker"].astype(str).drop_duplicates().tolist()
     fetch = downloader or yf.download
-    valid, failures = set(), []
+    valid, analysis_ready, failures = set(), set(), []
     secondary = {"checked": 0, "verified": 0, "mismatch": 0,
                  "unavailable": 0, "not_supported": 0}
     asof = datetime.now(timezone.utc)
@@ -383,9 +383,11 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
             continue
         for ticker in batch:
             frame = extract_symbol_frame(raw, ticker)
-            if len(frame) < 20:
-                failures.append({"ticker": ticker, "reason": "brak_20_swiec"})
+            if len(frame) < 1:
+                failures.append({"ticker": ticker, "reason": "brak_prawidlowego_OHLCV"})
                 continue
+            if len(frame) >= 60:
+                analysis_ready.add(ticker)
             last = pd.Timestamp(frame.index[-1])
             last = last.tz_localize("UTC") if last.tzinfo is None else last.tz_convert("UTC")
             age_days = (asof - last).total_seconds() / 86400
@@ -409,6 +411,7 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
             time.sleep(sleep_seconds)
     coverage = calculate_coverage(len(symbols), len(valid))
     coverage.update({"market": market, "attempted": len(symbols),
+                     "analysis_ready_60_bars": len(analysis_ready),
                      "batches": math.ceil(len(symbols) / batch_size),
                      "secondary_source": secondary,
                      "as_of": asof.isoformat(timespec="seconds")})
