@@ -19,6 +19,25 @@ def sample_prices(rows=620, seed=7):
     })
 
 
+class LogisticRegressionCompatibilityTests(unittest.TestCase):
+    def test_regularization_factory_uses_supported_api_with_equivalent_strength(self):
+        import inspect
+        from signal_engine import _logistic_regression
+        model = _logistic_regression(0.5, solver="lbfgs", random_state=42)
+        params = model.get_params()
+        if "alpha" in inspect.signature(type(model)).parameters:
+            self.assertAlmostEqual(params["alpha"], 2.0)
+        else:
+            self.assertAlmostEqual(params["C"], 0.5)
+
+    def test_regularization_factory_rejects_invalid_values(self):
+        from signal_engine import _logistic_regression
+        for value in (0, -1, float("nan"), float("inf"), "bad"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    _logistic_regression(value)
+
+
 class SignalEngineTests(unittest.TestCase):
     def test_flat_price_series_has_neutral_rsi(self):
         data = pd.DataFrame({"Close": np.full(120, 100.0)})
