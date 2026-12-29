@@ -92,10 +92,11 @@ def has_current_session_bar(hist: pd.DataFrame, market: str,
 
 
 def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
-    """Return true only in the first hour after the regular daily close.
+    """Allow daily-candle scans any time after the exchange close on weekdays.
 
-    The scanner uses daily candles, so new signals are generated after the
-    exchange closes and the completed session bar is available.
+    Scheduled GitHub Actions runs can be delayed or skipped. The scanner still
+    requires a fresh bar dated to the exchange's local session and deduplicates
+    forecasts by session, so retries do not create duplicate signals.
     """
     cfg = UNIVERSE.get(market)
     if cfg is None:
@@ -108,13 +109,13 @@ def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
         return False
     current = local.time().replace(tzinfo=None)
     close_times = {
-        "USA": (time(16, 0), time(17, 0)),
-        "Japonia": (time(15, 30), time(16, 30)),
-        "GPW": (time(17, 5), time(18, 5)),
-        "Europa": (time(17, 30), time(18, 30)),
+        "USA": time(16, 0),
+        "Japonia": time(15, 30),
+        "GPW": time(17, 5),
+        "Europa": time(17, 30),
     }
-    window = close_times.get(market)
-    return bool(window and window[0] <= current < window[1])
+    close_time = close_times.get(market)
+    return bool(close_time and current >= close_time)
 
 
 def download_yahoo_history(symbol: str, period: str = "3y", interval: str = "1d",
@@ -824,7 +825,7 @@ def run() -> int:
     active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
-    # New daily-candle signals are generated only in the exchange's post-close scan window.
+    # New daily-candle signals may be generated any time after local close;\n    # fresh-session-bar validation and per-session deduplication make retries safe.
     open_position_tickers = {str(p.get("ticker", "")).strip().upper() for p in paper_state.get("positions", []) if isinstance(p, dict) and p.get("ticker")}
     pending_tickers = {
         str(item.get("ticker", "")).strip().upper()
