@@ -5,3 +5,4 @@ pandas>=2.2
 plotly>=5.24
 requests>=2.32
 scikit-learn>=1.5
+xlrd>=2.0.1
