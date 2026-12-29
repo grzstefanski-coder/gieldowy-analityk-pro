@@ -339,5 +339,51 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
         self.assertEqual(state["positions"], [])
         self.assertEqual(state["closed_trades"], [])
         self.assertEqual(state["strategy"], "MOMENTUM_BREAKOUT_PULLBACK_V1")
+
+    def test_target_exit_books_fee_adjusted_profit(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(sessions=71)
+        history.loc[70, "Open"] = 110.0
+        history.loc[70, "High"] = 125.0
+        history.loc[70, "Low"] = 109.0
+        history.loc[70, "Close"] = 123.0
+        state = empty_experimental_state()
+        state["cash"] = 1600.0
+        state["positions"] = [{
+            "ticker": "AAPL", "market": "USA", "currency": "USD",
+            "strategy": "TEST", "quantity": 1.0, "entry_price": 100.0,
+            "entry_cost_pln": 400.0, "stop_price": 90.0, "target_price": 120.0,
+            "last_processed_date": history.iloc[69]["Date"].isoformat(),
+            "market_value_pln": 440.0,
+        }]
+        state, events = advance_experimental_portfolio(
+            state, {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[70]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        trade = state["closed_trades"][-1]
+        self.assertEqual(trade["exit_reason"], "TARGET")
+        self.assertEqual(trade["exit_price"], 120.0)
+        self.assertAlmostEqual(trade["pnl_pln"], 79.52, places=2)
+        self.assertGreater(state["cash"], 1600.0)
+
+    def test_pending_entry_waits_when_fx_rate_is_unavailable(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(sessions=71)
+        state = empty_experimental_state()
+        state["pending_entries"] = [{
+            "ticker": "AAPL", "market": "USA", "currency": "USD",
+            "signal_date": history.iloc[-2]["Date"].isoformat(),
+            "atr": 1.0, "setup": "BREAKOUT_20D",
+        }]
+        state, events = advance_experimental_portfolio(
+            state, {"AAPL": history}, {},
+            as_of=history.iloc[-1]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        self.assertEqual(len(state["pending_entries"]), 1)
+        self.assertEqual(state["cash"], 2000.0)
+        self.assertFalse(any("OTWARCIE" in event for event in events))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
