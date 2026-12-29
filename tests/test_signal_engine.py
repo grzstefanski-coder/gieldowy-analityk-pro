@@ -1311,7 +1311,8 @@ class CriticalHardeningRoundTwoTests(unittest.TestCase):
 
     def test_liquidity_uses_quote_currency_for_european_venues(self):
         from signal_engine import assess_liquidity_quality
-        data = self.make_data(100_000)
+        close = np.full(20, 100.0)
+        data = pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(20, 100_000)})
         for ticker in ("SAP.DE", "ASML.AS", "MC.PA", "BPOST.BR", "EDP.LS", "RYA.IR", "ENI.MI"):
             with self.subTest(ticker=ticker):
                 result = assess_liquidity_quality(data, market="Europa", ticker=ticker)
