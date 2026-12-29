@@ -391,8 +391,11 @@ def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
     symbol = str(ticker).upper()
     currency = ("PLN" if symbol.endswith(".WA") else
                 "JPY" if symbol.endswith(".T") else
-                "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI", ".OL"))
-                else "USD")
+                "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI")) else
+                "GBP" if symbol.endswith(".L") else
+                "CHF" if symbol.endswith(".SW") else
+                "NOK" if symbol.endswith(".OL") else
+                "USD" if "." not in symbol else "UNKNOWN")
     liquidity = liquidity_assessment(frame, currency)
     if not liquidity.get("passed") or not corporate_action_gap_check(frame).get("clear"):
         return None
