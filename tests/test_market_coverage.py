@@ -140,6 +140,35 @@ class QuoteExtractionTests(unittest.TestCase):
 
 
 class BatchScanTests(unittest.TestCase):
+    def test_scan_rejects_invalid_batch_size_and_delay(self):
+        universe = pd.DataFrame({"ticker": ["AAA"]})
+        for kwargs in ({"batch_size": 0}, {"batch_size": True},
+                       {"batch_size": 1001}, {"sleep_seconds": -0.1},
+                       {"sleep_seconds": float("inf")}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    scan_market("USA", universe, downloader=Mock(), **kwargs)
+
+    def test_scan_rejects_universe_without_ticker_column(self):
+        with self.assertRaisesRegex(ValueError, "ticker column"):
+            scan_market("USA", pd.DataFrame({"symbol": ["AAA"]}), downloader=Mock())
+
+    @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
+    def test_scan_ignores_blank_and_duplicate_tickers(self, _cross_check):
+        idx = pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")])
+        columns = pd.MultiIndex.from_product(
+            [["AAA"], ["Open", "High", "Low", "Close", "Volume"]]
+        )
+        raw = pd.DataFrame([[10, 11, 9, 10.5, 100]], index=idx, columns=columns)
+        downloader = Mock(return_value=raw)
+        universe = pd.DataFrame({"ticker": ["AAA", "", None, "AAA", "   "]})
+        result, _failures = scan_market(
+            "USA", universe, downloader=downloader, sleep_seconds=0,
+        )
+        self.assertEqual(result["attempted"], 1)
+        self.assertEqual(result["fresh_quotes"], 1)
+        self.assertEqual(downloader.call_count, 1)
+
     @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
     def test_batch_scan_reports_actual_fresh_quotes(self, _cross_check):
         idx = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=25, freq="B")
