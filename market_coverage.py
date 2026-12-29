@@ -448,6 +448,17 @@ def run(output_dir: str = "coverage-report") -> int:
                 ("GPW", "USA", "Europa", "Japonia"))
     )
     (out / "market_coverage.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    dashboard_report = {
+        "generated_at": report["generated_at"],
+        "target_coverage_pct": report["target_coverage_pct"],
+        "scope": report["scope"],
+        "source_errors": report["source_errors"],
+        "markets": report["markets"],
+        "goal_met": report["goal_met"],
+    }
+    (out / "dashboard.json").write_text(
+        json.dumps(dashboard_report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     for market, frame in universes.items():
         frame.to_csv(out / f"universe_{market.lower()}.csv", index=False)
     pd.DataFrame([
