@@ -627,6 +627,46 @@ with tab_portfolio:
                     mime="application/json",
                 )
                 st.caption(f"Ostatni zapis: {paper_rows[0].get('updated_at', '—')} • limity: maks. 5 pozycji, 20% na pozycję, 40% na rynek, ryzyko 1% kapitału na transakcję.")
+                experimental = forward_state.get("experimental_portfolio") or {}
+                if isinstance(experimental, dict) and experimental.get("strategy") == "MOMENTUM_BREAKOUT_PULLBACK_V1":
+                    st.divider()
+                    st.markdown("### 🧪 Eksperymentalny portfel — momentum / breakout")
+                    st.caption("Niezależny ledger 2 000 zł. Nie miesza się z portfelem ML powyżej. Sygnały są wykonywane dopiero na kolejnej sesji.")
+                    exp_cash = float(experimental.get("cash", 0) or 0)
+                    exp_equity = float(experimental.get("equity_pln", exp_cash) or 0)
+                    exp_positions = experimental.get("positions", [])
+                    exp_pending = experimental.get("pending_entries", [])
+                    exp_closed = experimental.get("closed_trades", [])
+                    exp_start = float(experimental.get("starting_cash", 2000) or 2000)
+                    e1, e2, e3, e4, e5 = st.columns(5)
+                    e1.metric("Kapitał netto", f"{exp_equity:,.2f} zł")
+                    e2.metric("Gotówka", f"{exp_cash:,.2f} zł")
+                    e3.metric("Otwarte", str(len(exp_positions)))
+                    e4.metric("Oczekujące", str(len(exp_pending)))
+                    e5.metric("Zamknięte", str(len(exp_closed)))
+                    e6, e7 = st.columns(2)
+                    e6.metric("Wynik od startu", f"{exp_equity - exp_start:+,.2f} zł")
+                    e7.metric("Obsunięcie od szczytu", f"{float(experimental.get('drawdown_pct', 0) or 0):.2f}%")
+                    if experimental.get("halted"):
+                        st.error("Eksperymentalna strategia zatrzymała nowe wejścia po obsunięciu 15%.")
+                    if exp_pending:
+                        st.markdown("**Sygnały oczekujące na następną sesję**")
+                        st.dataframe(pd.DataFrame(exp_pending), width="stretch", hide_index=True)
+                    if exp_positions:
+                        st.markdown("**Otwarte pozycje eksperymentalne**")
+                        st.dataframe(pd.DataFrame(exp_positions), width="stretch", hide_index=True)
+                    if exp_closed:
+                        st.markdown("**Zamknięte transakcje eksperymentalne**")
+                        exp_closed_frame = pd.DataFrame(exp_closed)
+                        if "exit_date" in exp_closed_frame:
+                            exp_closed_frame = exp_closed_frame.sort_values("exit_date", ascending=False)
+                        st.dataframe(exp_closed_frame.head(50), width="stretch", hide_index=True)
+                    st.caption(
+                        f"Strategia: {experimental.get('strategy')} • "
+                        f"aktualizacja: {experimental.get('updated_at', '—')} • "
+                        "limity: 4 pozycje, 15% kapitału na pozycję, 50% ekspozycji łącznie, "
+                        "ryzyko 0,5% kapitału na transakcję."
+                    )
             else:
                 st.info("Portfel autonomiczny zostanie utworzony przez skaner po wykonaniu migracji Supabase.")
         except (requests.RequestException, ValueError, TypeError) as exc:
