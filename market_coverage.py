@@ -21,6 +21,7 @@ import yfinance as yf
 NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
+NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
 TARGET_COVERAGE = 0.80
@@ -47,7 +48,7 @@ def _get(url: str, timeout: int = 30, session=requests):
 
 def _is_common_equity(name: str) -> bool:
     text = str(name or "").lower()
-    return not any(word in text for word in EXCLUDED_SECURITY_WORDS)
+    return not any(re.search(rf"\b{re.escape(word.strip())}\b", text) for word in EXCLUDED_SECURITY_WORDS)
 
 
 def _records(rows, market: str, source: str) -> pd.DataFrame:
@@ -104,7 +105,7 @@ def load_us_universe(session=requests) -> pd.DataFrame:
 
 def _find_column(frame: pd.DataFrame, terms: tuple[str, ...]) -> str | None:
     for col in frame.columns:
-        normalized = re.sub(r"[^a-z0-9ąćęłńóśźż]", "", str(col).lower())
+        normalized = re.sub(r"[^a-z0-9ąćęłńóśźż]", "", str(col).lower()).replace("ł", "l").replace("ó", "o").replace("ś", "s").replace("ć", "c").replace("ń", "n").replace("ż", "z").replace("ź", "z").replace("ą", "a").replace("ę", "e")
         if any(term in normalized for term in terms):
             return col
     return None
