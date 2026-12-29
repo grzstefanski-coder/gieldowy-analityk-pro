@@ -1010,6 +1010,31 @@ class LiquidityQualityTests(unittest.TestCase):
         data.loc[0, "Close"] = np.nan
         self.assertEqual(assess_liquidity_quality(data)["liquidity_label"], "BRAK DANYCH")
 
+
+class EmptyFeatureImputationTests(unittest.TestCase):
+    def test_all_missing_volume_feature_is_kept_without_imputer_warning(self):
+        import warnings
+        import numpy as np
+        import pandas as pd
+        from signal_engine import FEATURES, _model
+
+        rng = np.random.default_rng(42)
+        features = pd.DataFrame(rng.normal(size=(80, len(FEATURES))), columns=FEATURES)
+        features["volume_ratio"] = np.nan
+        labels = np.array([0, 1] * 40)
+
+        model = _model(n_estimators=50)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model.fit(features, labels)
+
+        self.assertEqual(len(model.named_steps["imputer"].statistics_), len(FEATURES))
+        self.assertTrue(model.named_steps["imputer"].keep_empty_features)
+        self.assertFalse(any(
+            "Skipping features without any observed values" in str(item.message)
+            for item in caught
+        ))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
 
