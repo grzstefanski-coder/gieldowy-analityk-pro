@@ -111,7 +111,7 @@ def load_us_universe(session=requests) -> pd.DataFrame:
 
 def _find_column(frame: pd.DataFrame, terms: tuple[str, ...]) -> str | None:
     for col in frame.columns:
-        normalized = re.sub(r"[^a-z0-9ąćęłńóśźż]", "", str(col).lower()).replace("ł", "l").replace("ó", "o").replace("ś", "s").replace("ć", "c").replace("ń", "n").replace("ż", "z").replace("ź", "z").replace("ą", "a").replace("ę", "e")
+        normalized = re.sub(r"[^a-z0-9ąćęłńóśźżぁ-んァ-ン一-龯]", "", str(col).lower()).replace("ł", "l").replace("ó", "o").replace("ś", "s").replace("ć", "c").replace("ń", "n").replace("ż", "z").replace("ź", "z").replace("ą", "a").replace("ę", "e")
         if any(term in normalized for term in terms):
             return col
     return None
