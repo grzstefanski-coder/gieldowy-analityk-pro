@@ -215,8 +215,6 @@ class ForwardPaperTradingTests(unittest.TestCase):
         self.assertEqual(state["positions"], [])
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class ExperimentalPaperPortfolioTests(unittest.TestCase):
@@ -271,3 +269,5 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
         self.assertEqual(state["positions"], [])
         self.assertEqual(state["closed_trades"], [])
         self.assertEqual(state["strategy"], "MOMENTUM_BREAKOUT_PULLBACK_V1")
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
