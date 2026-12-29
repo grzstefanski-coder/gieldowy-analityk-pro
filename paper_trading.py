@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
+from trade_learning import review_closed_trades, learning_summary
+
 INITIAL_CASH_PLN = 2000.0
 MAX_POSITIONS = 5
 MAX_POSITION_EQUITY = 0.20
@@ -446,6 +448,8 @@ def advance_paper_portfolio(
         current["halted"] = True
         events.append("PORTFEL: blokada nowych wejść — obsunięcie osiągnęło 15%.")
     current["equity_pln"] = round(equity, 4)
+    review_closed_trades(current)
+    current["learning_summary"] = learning_summary(current)
     current["updated_at"] = datetime.now(timezone.utc).isoformat()
     return current, events
 
@@ -468,7 +472,7 @@ def empty_experimental_state(starting_cash: float = EXPERIMENTAL_INITIAL_CASH_PL
         "version": 1, "strategy": "MOMENTUM_BREAKOUT_PULLBACK_V1",
         "currency": "PLN", "starting_cash": cash, "cash": cash,
         "positions": [], "pending_entries": [], "closed_trades": [],
-        "processed_sessions": [], "peak_equity": cash, "halted": False,
+        "processed_sessions": [], "learning_log": [], "peak_equity": cash, "halted": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -517,13 +521,13 @@ def advance_experimental_portfolio(
         raise ValueError("experimental paper state must be an object")
     for key, default in (
         ("positions", []), ("pending_entries", []), ("closed_trades", []),
-        ("processed_sessions", []), ("cash", EXPERIMENTAL_INITIAL_CASH_PLN),
+        ("processed_sessions", []), ("learning_log", []), ("cash", EXPERIMENTAL_INITIAL_CASH_PLN),
         ("starting_cash", EXPERIMENTAL_INITIAL_CASH_PLN),
         ("peak_equity", EXPERIMENTAL_INITIAL_CASH_PLN), ("halted", False),
     ):
         current.setdefault(key, default)
     if any(not isinstance(current.get(key), list) for key in
-           ("positions", "pending_entries", "closed_trades", "processed_sessions")):
+           ("positions", "pending_entries", "closed_trades", "processed_sessions", "learning_log")):
         raise ValueError("experimental state lists are malformed")
     if not isinstance(current["halted"], bool):
         raise ValueError("experimental halted flag is malformed")
