@@ -6,6 +6,8 @@ validation period. Signals remain experimental, not investment advice.
 """
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -29,6 +31,22 @@ VALIDATION_FOLDS = 3
 TARGET_RETURN_THRESHOLD = 0.005
 MIN_CALIBRATION_SAMPLES = 40
 MIN_CALIBRATION_CLASS_SAMPLES = 10
+
+
+def _logistic_regression(c_value: float, **kwargs) -> LogisticRegression:
+    """Bridge scikit-learn's C-to-alpha API transition without changing L2 strength."""
+    try:
+        regularization = float(c_value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("c_value must be finite and positive") from exc
+    if not np.isfinite(regularization) or regularization <= 0:
+        raise ValueError("c_value must be finite and positive")
+    parameters = inspect.signature(LogisticRegression).parameters
+    if "alpha" in parameters:
+        kwargs["alpha"] = 1.0 / regularization
+    else:
+        kwargs["C"] = regularization
+    return LogisticRegression(**kwargs)
 
 
 def build_features(data: pd.DataFrame) -> pd.DataFrame:
@@ -229,8 +247,8 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         challenger = Pipeline([
             ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
             ("scaler", StandardScaler()),
-            ("logistic", LogisticRegression(
-                C=0.1, class_weight="balanced", max_iter=1000,
+            ("logistic", _logistic_regression(
+                0.1, class_weight="balanced", max_iter=1000,
                 solver="lbfgs", random_state=42,
             )),
         ])
@@ -1049,7 +1067,7 @@ def calibrate_probability(raw_probability: float, forecasts: list,
     clipped = np.clip(x, 1e-5, 1 - 1e-5)
     logits = np.log(clipped / (1 - clipped)).reshape(-1, 1)
     try:
-        candidate = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
+        candidate = _logistic_regression(0.5, solver="lbfgs", random_state=42)
         candidate.fit(logits[:split], train_y)
         holdout = candidate.predict_proba(logits[split:])[:, 1]
         baseline_brier = float(np.mean((x[split:] - holdout_y) ** 2))
@@ -1066,7 +1084,7 @@ def calibrate_probability(raw_probability: float, forecasts: list,
                 "reason": "Kalibracja nie poprawia wyniku na niezależnym fragmencie; zachowano model bazowy.",
                 "baseline_brier": baseline_brier, "candidate_brier": candidate_brier}
     try:
-        final = LogisticRegression(C=0.5, solver="lbfgs", random_state=42)
+        final = _logistic_regression(0.5, solver="lbfgs", random_state=42)
         final.fit(logits, y)
         calibrated = float(final.predict_proba([[np.log(raw / (1 - raw))]])[0, 1])
     except (ValueError, FloatingPointError):
