@@ -8,6 +8,7 @@ on:
       - 'signal_engine.py'
       - 'notifications.py'
       - 'paper_trading.py'
+      - 'intraday_trading.py'
       - '.github/workflows/market-scan.yml'
   schedule:
     # GitHub cron uses UTC. The worker itself checks each exchange's local session.
