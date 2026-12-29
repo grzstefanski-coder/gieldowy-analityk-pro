@@ -184,7 +184,7 @@ class EuropeUniverseFallbackTests(unittest.TestCase):
 
     @patch("market_coverage.load_xetra_universe")
     @patch("market_coverage.load_euronext_universe")
-    def test_euronext_plus_xetra_is_not_mislabeled_as_all_europe(self, load_euronext, load_xetra):
+    def test_euronext_plus_xetra_is_not_mislabeled_as_all_europe(self, load_xetra, load_euronext):
         load_euronext.return_value = pd.DataFrame({"ticker": ["ASML.AS"]})
         load_xetra.return_value = pd.DataFrame({"ticker": ["SAP.DE"]})
         result = load_europe_universe()
