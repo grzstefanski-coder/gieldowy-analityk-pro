@@ -28,7 +28,7 @@ GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
-XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
+XETRA_SHARES_PAGE = "https://cashmarket.deutsche-boerse.com/cash-en/trading/Equities/list-of-tradable-shares/xetra"
 XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
@@ -158,9 +158,12 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
         if sheet.empty:
             continue
         header_idx = None
-        for idx in range(min(15, len(sheet))):
-            values = " ".join(str(x).lower() for x in sheet.iloc[idx].tolist())
-            if any(k in values for k in ("code", "コード", "銘柄コード", "issue code")):
+        for idx in range(min(25, len(sheet))):
+            labels = [str(value).strip() for value in sheet.iloc[idx].tolist()]
+            probe = pd.DataFrame(columns=labels)
+            code_header = _find_column(probe, ("code", "コード", "銘柄コード"))
+            name_header = _find_column(probe, ("issue", "銘柄名", "name"))
+            if code_header and name_header:
                 header_idx = idx
                 break
         if header_idx is None:
@@ -175,12 +178,19 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
             continue
         for _, row in frame.iterrows():
             code = str(row.get(code_col, "")).strip()
+            code = re.sub(r"\.0$", "", code)
+            code = re.sub(r"\s+", "", code)
             name = str(row.get(name_col, "")).strip()
             segment = str(row.get(segment_col, "")) if segment_col else ""
             product = str(row.get(product_col, "")) if product_col else ""
+            product_text = product.lower()
+            common_product = (
+                not product_text
+                or any(word in product_text for word in ("stock", "株式", "prime", "standard", "growth", "tokyo pro"))
+            )
             if not re.fullmatch(r"[0-9A-Z]{4,5}", code.upper()) or not name or name.lower() == "nan":
                 continue
-            if product and not any(word in product.lower() for word in ("stock", "株式")):
+            if not common_product or not _is_common_equity(name):
                 continue
             if not _is_common_equity(name):
                 continue
@@ -244,10 +254,11 @@ def _parse_xetra_share_page(html: str) -> list[dict]:
     """Extract official Xetra share rows (name + ISIN) from one paginated page."""
     text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
     pattern = re.compile(
-        r"\b\d+\.\s*Shares\s+(.*?)\s*\([A-Z]{3}\)\s*ISIN:\s*([A-Z0-9]{12})\s*CCP eligible\s*Market:\s*XETR",
+        r"(?:\b\d+\.\s*)?Shares\s+(.*?)\s*\(([A-Z]{3})\)\s*"
+        r"ISIN:\s*([A-Z0-9]{12})\s*CCP eligible\s*Market:\s*XETR",
         re.IGNORECASE,
     )
-    return [{"name": match.group(1).strip(), "isin": match.group(2).upper()}
+    return [{"name": match.group(1).strip(), "isin": match.group(3).upper()}
             for match in pattern.finditer(text)]
 
 
@@ -313,7 +324,13 @@ def load_europe_universe() -> pd.DataFrame:
     xetra = load_xetra_universe()
     combined = pd.concat([euronext, xetra], ignore_index=True)
     combined = combined.drop_duplicates("ticker").reset_index(drop=True)
-    combined.attrs["scope_complete"] = True
+    # Euronext + Xetra is a useful large subset, not the whole European continent.
+    # Do not let a high percentage within this subset masquerade as 80% of Europe.
+    combined.attrs["scope_complete"] = False
+    combined.attrs["scope_error"] = (
+        "European universe currently covers Euronext venues + Xetra only; "
+        "London Stock Exchange, SIX Swiss Exchange and other European venues are not yet included."
+    )
     return combined
 
 def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
@@ -391,8 +408,11 @@ def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
     symbol = str(ticker).upper()
     currency = ("PLN" if symbol.endswith(".WA") else
                 "JPY" if symbol.endswith(".T") else
-                "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI", ".OL"))
-                else "USD")
+                "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI")) else
+                "GBP" if symbol.endswith(".L") else
+                "CHF" if symbol.endswith(".SW") else
+                "NOK" if symbol.endswith(".OL") else
+                "USD" if "." not in symbol else "UNKNOWN")
     liquidity = liquidity_assessment(frame, currency)
     if not liquidity.get("passed") or not corporate_action_gap_check(frame).get("clear"):
         return None

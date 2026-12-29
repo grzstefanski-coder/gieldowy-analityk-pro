@@ -977,7 +977,8 @@ class LiquidityQualityTests(unittest.TestCase):
 
     def test_zero_volume_sessions_reduce_liquidity(self):
         from signal_engine import assess_liquidity_quality
-        data = self.make_data(100_000)
+        close = np.full(20, 100.0)
+        data = pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(20, 100_000)})
         data.loc[:2, "Volume"] = 0
         result = assess_liquidity_quality(data, market="USA")
         self.assertGreater(result["zero_volume_days_pct"], 0)
@@ -1307,6 +1308,31 @@ class CriticalHardeningRoundTwoTests(unittest.TestCase):
         from signal_engine import assess_breakout_risk_reward
         result=assess_breakout_risk_reward({"entry_reference":True,"stop_reference":90,"target_reference":120})
         self.assertFalse(result["risk_reward_passed"])
+
+    def test_liquidity_uses_quote_currency_for_european_venues(self):
+        from signal_engine import assess_liquidity_quality
+        close = np.full(20, 100.0)
+        data = pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(20, 100_000)})
+        for ticker in ("SAP.DE", "ASML.AS", "MC.PA", "BPOST.BR", "EDP.LS", "RYA.IR", "ENI.MI"):
+            with self.subTest(ticker=ticker):
+                result = assess_liquidity_quality(data, market="Europa", ticker=ticker)
+                self.assertEqual(result["liquidity_label"], "WYSOKA PŁYNNOŚĆ")
+        self.assertEqual(
+            assess_liquidity_quality(data, market="Europa", ticker="HSBA.L")["liquidity_label"],
+            "WYSOKA PŁYNNOŚĆ",
+        )
+        self.assertEqual(
+            assess_liquidity_quality(data, market="Europa", ticker="NESN.SW")["liquidity_label"],
+            "WYSOKA PŁYNNOŚĆ",
+        )
+
+    def test_unsupported_nok_turnover_fails_closed(self):
+        from signal_engine import assess_liquidity_quality
+        close = np.full(20, 100.0)
+        data = pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(20, 100_000)})
+        result = assess_liquidity_quality(data, market="Europa", ticker="EQNR.OL")
+        self.assertEqual(result["liquidity_label"], "BRAK DANYCH")
+        self.assertIn("Nieobsługiwana waluta", result["liquidity_reason"])
 
     def test_liquidity_rejects_unknown_market(self):
         from signal_engine import assess_liquidity_quality

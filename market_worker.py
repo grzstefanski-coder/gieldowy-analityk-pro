@@ -5,6 +5,7 @@ in the process environment. It only records paper forecasts; it never places ord
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time as time_module
@@ -26,7 +27,7 @@ from paper_trading import empty_paper_state, advance_paper_portfolio, empty_expe
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 from intraday_trading import empty_intraday_state, advance_intraday_portfolio, find_intraday_candidates
 from market_data_sources import cross_check_daily_close
-from market_safety import exchange_session_open
+from market_safety import exchange_session_open, exchange_timezone_for_ticker
 
 HORIZON = 10
 UNIVERSE = {
@@ -40,7 +41,8 @@ UNIVERSE = {
     },
     "Europa": {
         "benchmark": "^STOXX50E", "tz": "Europe/Berlin",
-        "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA", "OR.PA", "AIR.PA", "SAN.PA", "ALV.DE"],
+        "symbols": ["SAP.DE", "ASML.AS", "SIE.DE", "MC.PA", "OR.PA", "AIR.PA", "SAN.PA", "ALV.DE",
+                    "BPOST.BR", "EDP.LS", "RYA.IR", "ENI.MI", "EQNR.OL", "HSBA.L", "NESN.SW"],
     },
     "Japonia": {
         "benchmark": "^N225", "tz": "Asia/Tokyo",
@@ -49,18 +51,20 @@ UNIVERSE = {
 }
 
 
-def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
-    """Approximate regular cash-session hours; exchange holidays are not yet calendar-aware."""
+def market_is_open(market: str, now_utc: datetime | None = None,
+                   ticker: str | None = None) -> bool:
+    """Check the instrument's own exchange calendar, with a conservative hours fallback."""
     cfg = UNIVERSE.get(market)
     if cfg is None:
         return False
     instant = now_utc or datetime.now(timezone.utc)
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=timezone.utc)
-    calendar_status = exchange_session_open(market, instant)
+    calendar_status = exchange_session_open(market, instant, ticker=ticker)
     if calendar_status is not None:
         return calendar_status
-    local = instant.astimezone(ZoneInfo(cfg["tz"]))
+    timezone_name = exchange_timezone_for_ticker(market, ticker) or cfg["tz"]
+    local = instant.astimezone(ZoneInfo(timezone_name))
     if local.weekday() >= 5:
         return False
     current = local.time().replace(tzinfo=None)
@@ -74,7 +78,8 @@ def market_is_open(market: str, now_utc: datetime | None = None) -> bool:
 
 
 def has_current_session_bar(hist: pd.DataFrame, market: str,
-                           now_utc: datetime | None = None) -> bool:
+                           now_utc: datetime | None = None,
+                           ticker: str | None = None) -> bool:
     """Require a bar dated today in the exchange's local calendar before creating signals.
 
     This conservative check also suppresses signal creation on exchange holidays
@@ -88,7 +93,8 @@ def has_current_session_bar(hist: pd.DataFrame, market: str,
         instant = now_utc or datetime.now(timezone.utc)
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=timezone.utc)
-        local_date = instant.astimezone(ZoneInfo(cfg["tz"])).date()
+        timezone_name = exchange_timezone_for_ticker(market, ticker) or cfg["tz"]
+        local_date = instant.astimezone(ZoneInfo(timezone_name)).date()
         parsed = pd.to_datetime(hist["Date"], errors="coerce", utc=True)
         if parsed.empty or parsed.isna().any():
             return False
@@ -829,6 +835,74 @@ def update_market_intelligence(notification_state: dict, symbols: list[str],
     return updated
 
 
+def load_coverage_candidates(
+    snapshot_path: str = "data/market_coverage_latest.json",
+    now_utc=None, per_market: int = 4, max_age_hours: float = 72.0,
+) -> dict[str, list[str]]:
+    """Load a fresh audit snapshot and rotate a small, auditable candidate batch per market.
+
+    The broad audit remains a technical pre-screen, not an order generator. Every
+    candidate is rechecked with fresh history, the ML quality gate and portfolio
+    risk controls before it can enter paper trading.
+    """
+    try:
+        limit = int(per_market)
+        age_limit = float(max_age_hours)
+        if isinstance(per_market, bool) or float(per_market) != limit or limit < 1:
+            return {}
+        if not np.isfinite(age_limit) or age_limit <= 0:
+            return {}
+        with open(snapshot_path, "r", encoding="utf-8") as handle:
+            snapshot = json.load(handle)
+        generated = pd.to_datetime(snapshot.get("generated_at"), errors="coerce", utc=True)
+        now = pd.Timestamp(now_utc or datetime.now(timezone.utc))
+        now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
+        if pd.isna(generated):
+            return {}
+        age_seconds = (now - generated).total_seconds()
+        if age_seconds < -300 or age_seconds > age_limit * 3600:
+            return {}
+        market_data = snapshot.get("markets", {})
+        if not isinstance(market_data, dict):
+            return {}
+        slot = int(now.timestamp() // 900)
+        selected = {}
+        for market in UNIVERSE:
+            detail = market_data.get(market, {})
+            # Partial venue universes may still provide useful candidates; the
+            # report keeps scope_complete=False so they never count as full Europe.
+            if (not isinstance(detail, dict)
+                    or int(detail.get("fresh_quotes", 0) or 0) <= 0):
+                continue
+            candidates = []
+            seen = set()
+            for item in detail.get("top_candidates", []):
+                if not isinstance(item, dict):
+                    continue
+                ticker = str(item.get("ticker", "")).strip().upper()
+                direction = str(item.get("direction", "")).upper()
+                try:
+                    score = float(item.get("score"))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if (not ticker or len(ticker) > 32 or ticker in seen
+                        or direction not in {"LONG", "SHORT"}
+                        or not np.isfinite(score) or score < 4):
+                    continue
+                seen.add(ticker)
+                candidates.append(ticker)
+            if not candidates:
+                continue
+            start = (slot * limit) % len(candidates)
+            selected[market] = [
+                candidates[(start + offset) % len(candidates)]
+                for offset in range(min(limit, len(candidates)))
+            ]
+        return selected
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+
+
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
@@ -863,6 +937,11 @@ def run() -> int:
             notifications_changed = True
     active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
+    coverage_candidates = load_coverage_candidates()
+    if coverage_candidates:
+        print("COVERAGE ML QUEUE: " + "; ".join(
+            f"{market}={','.join(symbols)}" for market, symbols in coverage_candidates.items()
+        ))
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New daily-candle signals may be generated any time after local close;\n    # fresh-session-bar validation and per-session deduplication make retries safe.
     experimental_existing = paper_state.get("experimental_portfolio", {})
@@ -889,14 +968,42 @@ def run() -> int:
         for item in experimental_existing.get("pending_entries", [])
         if isinstance(item, dict) and item.get("ticker")
     }
+    pending_market_symbols = {market: set() for market in UNIVERSE}
+    for item in forecasts:
+        if (isinstance(item, dict) and item.get("source") == "ML Agent"
+                and item.get("status", "Oczekuje") == "Oczekuje"):
+            market = item.get("market")
+            ticker = str(item.get("ticker", "")).strip().upper()
+            if market in pending_market_symbols and ticker:
+                pending_market_symbols[market].add(ticker)
+    for portfolio_items in (
+        paper_state.get("positions", []),
+        experimental_existing.get("positions", []),
+        experimental_existing.get("pending_entries", []),
+    ):
+        for item in portfolio_items:
+            if not isinstance(item, dict):
+                continue
+            market = item.get("market")
+            ticker = str(item.get("ticker", "")).strip().upper()
+            if market in pending_market_symbols and ticker:
+                pending_market_symbols[market].add(ticker)
     histories_for_paper = {}
     eligible_experimental_signal_tickers = set()
     added = updated = evaluated = errors = 0
     for market in UNIVERSE:
         market_active = market in active_set
-        symbols_to_scan = (UNIVERSE[market]["symbols"] if market_active else
-                           [symbol for symbol in UNIVERSE[market]["symbols"]
-                            if symbol.upper() in pending_tickers])
+        if market_active:
+            symbols_to_scan = list(dict.fromkeys(
+                UNIVERSE[market]["symbols"]
+                + coverage_candidates.get(market, [])
+                + sorted(pending_market_symbols[market])
+            ))
+        else:
+            symbols_to_scan = sorted(pending_market_symbols[market] | {
+                symbol for symbol in UNIVERSE[market]["symbols"]
+                if symbol.upper() in pending_tickers
+            })
         if not market_active and not symbols_to_scan:
             continue
         benchmark_trend = {}
@@ -905,7 +1012,7 @@ def run() -> int:
             try:
                 benchmark_raw = download_yahoo_history(benchmark_symbol, period="3y", interval="1d")
                 benchmark_hist = normalize_history(benchmark_raw, benchmark_symbol)
-                if history_is_fresh(benchmark_hist) and has_current_session_bar(benchmark_hist, market):
+                if history_is_fresh(benchmark_hist) and has_current_session_bar(benchmark_hist, market, ticker=benchmark_symbol):
                     benchmark_trend = analyze_trend_momentum(benchmark_hist)
                 else:
                     benchmark_trend = {"trend_state": "BRAK DANYCH", "reason": "Brak świeżej świecy benchmarku z bieżącej sesji."}
@@ -944,7 +1051,7 @@ def run() -> int:
                             resolved_today += 1
                             daily_wins += int(new_status == "Trafna")
                             daily_losses += int(new_status == "Nietrafna")
-                if market not in active_set or not has_current_session_bar(hist, market):
+                if market not in active_set or not has_current_session_bar(hist, market, ticker=symbol):
                     continue
                 quality = validate_signal_history(hist)
                 if not quality.get("valid", False):
@@ -998,7 +1105,7 @@ def run() -> int:
                 breakout.update(analyze_breakout_context(hist))
                 trend = analyze_trend_momentum(hist)
                 breakout.update(trend)
-                liquidity = assess_liquidity_quality(hist, market=market)
+                liquidity = assess_liquidity_quality(hist, market=market, ticker=symbol)
                 breakout.update(liquidity)
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
@@ -1206,13 +1313,30 @@ def run() -> int:
             str(pos.get("ticker", "")).strip().upper()
             for pos in intraday_state.get("positions", []) if isinstance(pos, dict)
         }
+        intraday_open_tickers = set()
         for market, config in UNIVERSE.items():
-            market_open_now = market_is_open(market)
-            if market_open_now:
-                intraday_markets_open.add(market)
-            candidates = config["symbols"] if market_open_now else [
-                ticker for ticker in config["symbols"] if ticker.upper() in existing_intraday
-            ]
+            if market == "Europa":
+                open_symbols = [
+                    ticker for ticker in config["symbols"]
+                    if market_is_open(market, ticker=ticker)
+                ]
+                intraday_open_tickers.update(open_symbols)
+                if open_symbols:
+                    intraday_markets_open.add(market)
+                candidates = list(dict.fromkeys(
+                    open_symbols + [
+                        ticker for ticker in config["symbols"]
+                        if ticker.upper() in existing_intraday
+                    ]
+                ))
+            else:
+                market_open_now = market_is_open(market)
+                if market_open_now:
+                    intraday_markets_open.add(market)
+                    intraday_open_tickers.update(config["symbols"])
+                candidates = config["symbols"] if market_open_now else [
+                    ticker for ticker in config["symbols"] if ticker.upper() in existing_intraday
+                ]
             for symbol in candidates:
                 intraday_ticker_markets[symbol] = market
                 try:
@@ -1242,6 +1366,7 @@ def run() -> int:
             markets_open=intraday_markets_open,
             ticker_markets=intraday_ticker_markets,
             one_minute_histories=one_minute_histories,
+            open_tickers=intraday_open_tickers,
         )
         next_paper_state["intraday_portfolio"] = intraday_state
         paper_events.extend(intraday_events)

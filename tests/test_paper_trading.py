@@ -206,6 +206,32 @@ class ForwardPaperTradingTests(unittest.TestCase):
         )
         self.assertEqual(state["positions"], [])
 
+    def test_stale_pending_forecast_expires_after_seven_days(self):
+        history = self._history()
+        forecast = self._forecast(history, signal_date="2026-01-05T00:00:00Z")
+        state, events = advance_paper_portfolio(
+            empty_paper_state(), [forecast], {"AAPL": history.iloc[:1].copy()},
+            {"USD": 4.0}, as_of=pd.Timestamp("2026-01-14T00:00:00Z"),
+        )
+        self.assertIn("forecast-1", state["processed_forecast_ids"])
+        self.assertEqual(state["positions"], [])
+        self.assertTrue(any("wygasł" in event for event in events))
+
+    def test_daily_loss_halt_consumes_pending_ml_entry(self):
+        history = self._history()
+        forecast = self._forecast(history)
+        state = empty_paper_state()
+        state["daily_session_key"] = history.iloc[15]["Date"].date().isoformat()
+        state["daily_session_start_equity"] = 2000.0
+        state["daily_halted"] = True
+        state, events = advance_paper_portfolio(
+            state, [forecast], {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[15]["Date"],
+        )
+        self.assertIn("forecast-1", state["processed_forecast_ids"])
+        self.assertEqual(state["positions"], [])
+        self.assertTrue(any("blokada ryzyka" in event for event in events))
+
     def test_never_opens_on_or_before_signal_session(self):
         history = self._history()
         state, _ = advance_paper_portfolio(

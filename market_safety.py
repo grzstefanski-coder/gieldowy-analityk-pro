@@ -69,10 +69,39 @@ def update_daily_loss_guard(state: dict, equity: float, session_key: str,
             "daily_loss_pct": state["daily_loss_pct"]}
 
 
-def exchange_session_open(market: str, instant) -> bool | None:
-    """Return exchange-calendars session status, or None when calendar is unavailable."""
-    calendar_names = {"USA": "XNYS", "Japonia": "XTKS", "GPW": "XWAR", "Europa": "XETR"}
-    name = calendar_names.get(str(market))
+EUROPE_VENUES = {
+    ".DE": ("XETR", "Europe/Berlin"), ".AS": ("XAMS", "Europe/Amsterdam"),
+    ".PA": ("XPAR", "Europe/Paris"), ".BR": ("XBRU", "Europe/Brussels"),
+    ".LS": ("XLIS", "Europe/Lisbon"), ".IR": ("XDUB", "Europe/Dublin"),
+    ".MI": ("XMIL", "Europe/Rome"), ".OL": ("XOSL", "Europe/Oslo"),
+    ".L": ("XLON", "Europe/London"), ".SW": ("XSWX", "Europe/Zurich"),
+}
+
+
+def exchange_calendar_for_ticker(market: str, ticker: str | None = None) -> str | None:
+    """Resolve a venue-specific calendar; unknown European suffixes fall back to Xetra."""
+    if market == "Europa" and ticker:
+        symbol = str(ticker).strip().upper()
+        for suffix, (calendar, _timezone) in EUROPE_VENUES.items():
+            if symbol.endswith(suffix):
+                return calendar
+    return {"USA": "XNYS", "Japonia": "XTKS", "GPW": "XWAR", "Europa": "XETR"}.get(str(market))
+
+
+def exchange_timezone_for_ticker(market: str, ticker: str | None = None) -> str | None:
+    """Return local venue timezone for session-date comparisons."""
+    if market == "Europa" and ticker:
+        symbol = str(ticker).strip().upper()
+        for suffix, (_calendar, timezone_name) in EUROPE_VENUES.items():
+            if symbol.endswith(suffix):
+                return timezone_name
+    return {"USA": "America/New_York", "Japonia": "Asia/Tokyo",
+            "GPW": "Europe/Warsaw", "Europa": "Europe/Berlin"}.get(str(market))
+
+
+def exchange_session_open(market: str, instant, ticker: str | None = None) -> bool | None:
+    """Return venue-specific exchange-calendars status, or None when unavailable."""
+    name = exchange_calendar_for_ticker(market, ticker)
     if not name:
         return None
     try:

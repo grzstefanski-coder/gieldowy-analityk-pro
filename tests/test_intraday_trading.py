@@ -83,6 +83,17 @@ class IntradayTradingTests(unittest.TestCase):
         self.assertEqual(state["positions"][0]["side"], "SHORT")
         self.assertTrue(any("OTWARCIE SHORT" in event for event in events))
 
+    def test_closed_venue_ticker_cannot_enter_while_other_european_venue_is_open(self):
+        bars = make_bars("up")
+        as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=6)
+        state, _ = advance_intraday_portfolio(
+            empty_intraday_state(), {"ASML.AS": bars}, {"EUR": 1.0},
+            markets_open={"Europa"}, ticker_markets={"ASML.AS": "Europa"},
+            as_of=as_of, one_minute_histories={"ASML.AS": make_micro("up", as_of)},
+            open_tickers=set(),
+        )
+        self.assertEqual(state["positions"], [])
+
     def test_intraday_signal_is_processed_only_once_per_bar(self):
         bars = make_bars("up")
         as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=6)

@@ -909,7 +909,7 @@ def assess_breakout_risk_reward(breakout: dict, min_reward_risk: float = 1.5,
 
 
 def assess_liquidity_quality(data: pd.DataFrame, market: str = "USA",
-                            lookback: int = 20) -> dict:
+                             lookback: int = 20, ticker: str | None = None) -> dict:
     """Estimate tradability from daily turnover and zero-volume frequency.
 
     Turnover is measured in the instrument's quote currency; thresholds differ
@@ -929,6 +929,23 @@ def assess_liquidity_quality(data: pd.DataFrame, market: str = "USA",
         if (isinstance(lookback, bool) or float(lookback) != n or n < 5
                 or len(data) < n or market not in {"GPW", "USA", "Europa", "Japonia"}):
             return {**empty, "liquidity_reason": "Nieprawidłowy rynek lub zakres danych do oceny płynności."}
+        currency = {"GPW": "PLN", "USA": "USD", "Europa": "EUR", "Japonia": "JPY"}[market]
+        if ticker:
+            symbol = str(ticker).strip().upper()
+            if symbol.endswith(".WA"):
+                currency = "PLN"
+            elif symbol.endswith(".T"):
+                currency = "JPY"
+            elif symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI")):
+                currency = "EUR"
+            elif symbol.endswith(".L"):
+                currency = "GBP"
+            elif symbol.endswith(".SW"):
+                currency = "CHF"
+            elif symbol.endswith(".OL"):
+                currency = "NOK"
+            elif "." in symbol:
+                currency = "UNKNOWN"
         recent = data.tail(n)
         high = pd.to_numeric(recent["High"], errors="coerce")
         low = pd.to_numeric(recent["Low"], errors="coerce")
@@ -945,12 +962,16 @@ def assess_liquidity_quality(data: pd.DataFrame, market: str = "USA",
         zero_pct = float((volume <= 0).mean() * 100.0)
         range_pct = float(((high - low) / close * 100.0).median())
         thresholds = {
-            "GPW": (1_000_000.0, 250_000.0),
-            "USA": (5_000_000.0, 1_000_000.0),
-            "Europa": (2_000_000.0, 500_000.0),
-            "Japonia": (300_000_000.0, 75_000_000.0),
+            "PLN": (1_000_000.0, 250_000.0),
+            "USD": (5_000_000.0, 1_000_000.0),
+            "EUR": (2_000_000.0, 500_000.0),
+            "JPY": (300_000_000.0, 75_000_000.0),
+            "GBP": (2_000_000.0, 500_000.0),
+            "CHF": (2_000_000.0, 500_000.0),
         }
-        strong, acceptable = thresholds.get(market, thresholds["USA"])
+        if currency not in thresholds:
+            return {**empty, "liquidity_reason": f"Nieobsługiwana waluta notowania: {currency}; sygnał zablokowany."}
+        strong, acceptable = thresholds[currency]
         if zero_pct >= 10 or median_turnover < acceptable:
             label, factor = "NISKA PŁYNNOŚĆ", 0.50
         elif median_turnover < strong or zero_pct > 0:

@@ -62,6 +62,29 @@ class UniverseFilterTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["ticker"], "1000.T")
         read_excel.assert_called_once()
 
+    @patch("market_coverage.pd.read_excel")
+    def test_jpx_loader_accepts_numeric_codes_and_segment_product_labels(self, read_excel):
+        rows = [
+            ["List of TSE-listed Issues"],
+            ["Code"],
+            ["Effective Date", "Local Code", "Name (English)", "Section/Products"],
+        ]
+        rows.extend([
+            ["20261130", "13010.0" if i == 0 else str(13010 + i),
+             "KYOKUYO CO.,LTD." if i == 0 else f"Company {i}", "Prime Market"]
+            for i in range(500)
+        ])
+        rows.append(["20261130", "99990", "Example ETF", "ETFs"])
+        read_excel.return_value = {"Issues": pd.DataFrame(rows)}
+        response = Mock()
+        response.content = b"fake-xlsx"
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        result = load_jpx_universe(session=session)
+        self.assertEqual(len(result), 500)
+        self.assertEqual(result.iloc[0]["ticker"], "13010.T")
+
     def test_coverage_threshold_uses_active_listing_denominator(self):
         result = calculate_coverage(1000, 800)
         self.assertEqual(result["required_quotes"], 800)
@@ -166,6 +189,16 @@ class EuropeUniverseFallbackTests(unittest.TestCase):
         self.assertFalse(result.attrs["scope_complete"])
         self.assertIn("Xetra-only", result.attrs["scope_error"])
 
+    @patch("market_coverage.load_xetra_universe")
+    @patch("market_coverage.load_euronext_universe")
+    def test_euronext_plus_xetra_is_not_mislabeled_as_all_europe(self, load_xetra, load_euronext):
+        load_euronext.return_value = pd.DataFrame({"ticker": ["ASML.AS"]})
+        load_xetra.return_value = pd.DataFrame({"ticker": ["SAP.DE"]})
+        result = load_europe_universe()
+        self.assertEqual(set(result["ticker"]), {"ASML.AS", "SAP.DE"})
+        self.assertFalse(result.attrs["scope_complete"])
+        self.assertIn("not yet included", result.attrs["scope_error"])
+
     def test_market_loader_surfaces_partial_scope_warning(self):
         frame = pd.DataFrame({"ticker": ["SAP.DE"]})
         frame.attrs["scope_complete"] = False
@@ -175,6 +208,17 @@ class EuropeUniverseFallbackTests(unittest.TestCase):
         self.assertIn("Xetra-only", errors["Europa"])
 
 class XetraParserTests(unittest.TestCase):
+    def test_extracts_current_unumbered_share_row_format(self):
+        html = """
+        <div>Shares</div>
+        <h3>029 GROUP SE INH O.N. (EUR)</h3>
+        <div>ISIN: DE000A2LQ2D0</div>
+        <div>CCP eligible</div>
+        <div>Market: XETR</div>
+        """
+        rows = _parse_xetra_share_page(html)
+        self.assertEqual(rows, [{"name": "029 GROUP SE INH O.N.", "isin": "DE000A2LQ2D0"}])
+
     def test_extracts_share_name_and_isin(self):
         html = """
         <div>1. Shares</div>

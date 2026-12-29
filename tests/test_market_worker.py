@@ -1,6 +1,8 @@
+import json
+import tempfile
 import unittest
 from unittest.mock import patch
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -59,6 +61,56 @@ class MarketUniverseCoverageTests(unittest.TestCase):
                 self.assertTrue(config["tz"])
                 all_symbols.extend(symbols)
         self.assertEqual(len(all_symbols), len(set(all_symbols)))
+
+
+
+class BroadCoverageCandidateQueueTests(unittest.TestCase):
+    def test_only_fresh_high_score_candidates_are_rotated_into_daily_ml_queue(self):
+        from market_worker import load_coverage_candidates
+        now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        snapshot = {
+            "generated_at": now.isoformat(),
+            "markets": {
+                "USA": {
+                    "fresh_quotes": 90, "scope_complete": True,
+                    "top_candidates": [
+                        {"ticker": "AAA", "direction": "LONG", "score": 5},
+                        {"ticker": "BBB", "direction": "SHORT", "score": 4},
+                        {"ticker": "CCC", "direction": "LONG", "score": 3},
+                        {"ticker": "AAA", "direction": "LONG", "score": 5},
+                    ],
+                },
+                "Europa": {
+                    "fresh_quotes": 50, "scope_complete": False,
+                    "top_candidates": [{"ticker": "SAP.DE", "direction": "LONG", "score": 5}],
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/coverage.json"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(snapshot, handle)
+            result = load_coverage_candidates(path, now_utc=now, per_market=4)
+        self.assertEqual(set(result), {"USA", "Europa"})
+        self.assertEqual(set(result["USA"]), {"AAA", "BBB"})
+        self.assertEqual(result["Europa"], ["SAP.DE"])
+
+    def test_stale_coverage_snapshot_is_ignored(self):
+        from market_worker import load_coverage_candidates
+        now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        snapshot = {
+            "generated_at": (now - timedelta(days=4)).isoformat(),
+            "markets": {"USA": {
+                "fresh_quotes": 90, "scope_complete": True,
+                "top_candidates": [{"ticker": "AAA", "direction": "LONG", "score": 5}],
+            }},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/coverage.json"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(snapshot, handle)
+            result = load_coverage_candidates(path, now_utc=now)
+        self.assertEqual(result, {})
 
 
 class YahooDownloadRetryTests(unittest.TestCase):
@@ -452,7 +504,7 @@ class MarketClosedEvaluationSchedulingTests(unittest.TestCase):
         source = inspect.getsource(market_worker.run)
         self.assertIn("for market in UNIVERSE:", source)
         self.assertIn("if evaluate_matured(forecasts, symbol, hist):", source)
-        self.assertIn("if market not in active_set or not has_current_session_bar(hist, market):", source)
+        self.assertIn("if market not in active_set or not has_current_session_bar(hist, market, ticker=symbol):", source)
         self.assertNotIn("if not active:\n", source)
 
 
@@ -598,7 +650,8 @@ class ScannerWorkloadControlTests(unittest.TestCase):
         import market_worker
         source = inspect.getsource(market_worker.run)
         self.assertIn("pending_tickers = {", source)
-        self.assertIn("symbols_to_scan = (UNIVERSE[market][\"symbols\"] if market_active else", source)
+        self.assertIn("coverage_candidates.get(market, [])", source)
+        self.assertIn("symbols_to_scan = sorted(pending_market_symbols[market] | {", source)
         self.assertIn("if not market_active and not symbols_to_scan:", source)
         self.assertIn("if market_active and benchmark_symbol:", source)
 
