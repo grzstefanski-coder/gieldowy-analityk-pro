@@ -372,10 +372,6 @@ class XetraParserTests(unittest.TestCase):
         self.assertEqual(rows, [{"name": "Example AG INH O.N.", "isin": "DE0001234567"}])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class XetraReferenceCsvTests(unittest.TestCase):
     def test_xetra_loader_uses_current_official_csv_and_filters_non_equities(self):
         from market_coverage import load_xetra_universe, XETRA_REFERENCE_CSV
@@ -393,7 +389,7 @@ class XetraReferenceCsvTests(unittest.TestCase):
             "Published;Active;Pending Company;DE0000000501;PEND;XETR;XETR;XETR;EUR;Shares",
             "Active;Pending deletion;Old Company;DE0000000502;OLD;XETR;XETR;XETR;EUR;Shares",
         ])
-        response = Mock(text="Market: XETR\\nDate Last Update: 29.12.2026\\n" + headers + "\\n" + "\\n".join(records))
+        response = Mock(text=chr(10).join(["Market: XETR", "Date Last Update: 29.12.2026", headers] + records))
         response.raise_for_status.return_value = None
         session = Mock()
         session.get.return_value = response
@@ -416,3 +412,7 @@ class XetraReferenceCsvTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "schema not recognized"):
             load_xetra_universe(session=session)
+
+
+if __name__ == "__main__":
+    unittest.main()
