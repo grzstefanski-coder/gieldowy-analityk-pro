@@ -27,9 +27,12 @@ OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
-EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
-XETRA_SHARES_PAGE = "https://cashmarket.deutsche-boerse.com/cash-en/trading/Equities/list-of-tradable-shares/xetra"
-XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
+EURONEXT_LIST = (
+    "https://live.euronext.com/pd/data/stocks/download"
+    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXDUB%2CXLIS%2CXMIL%2CXOSL"
+    "&display_datapoints=dp_stocks&display_filters=df_stocks"
+)
+XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
@@ -40,7 +43,7 @@ EXCLUDED_SECURITY_WORDS = (
 )
 EU_MARKET_SUFFIX = {
     "XAMS": ".AS", "XPAR": ".PA", "XBRU": ".BR",
-    "XLIS": ".LS", "XDUB": ".IR", "MTAA": ".MI", "EXGM": ".MI",
+    "XLIS": ".LS", "XDUB": ".IR", "XMIL": ".MI", "MTAA": ".MI", "EXGM": ".MI",
     "XMLI": ".MI", "ALXP": ".PA", "ALXB": ".BR", "ALXL": ".LS",
     "XOSL": ".OL", "MERK": ".OL",
 }
@@ -231,51 +234,52 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
     return result
 
 
-def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFrame:
-    """Read paginated Euronext official equity directory and retain primary cash markets."""
+def load_euronext_universe(session=requests) -> pd.DataFrame:
+    """Read Euronext's public all-markets equities export, not its JS-only listing shell."""
+    response = _get(EURONEXT_LIST, timeout=45, session=session)
+    if not response.text.strip() or "<html" in response.text[:500].lower():
+        raise ValueError("Euronext equities export returned an empty or HTML response")
+    try:
+        frame = pd.read_csv(StringIO(response.text), sep=None, engine="python", dtype=str).fillna("")
+    except Exception as exc:
+        raise ValueError(f"Euronext equities export could not be parsed: {type(exc).__name__}: {exc}") from exc
+    name_col = _find_column(frame, ("name", "issuer"))
+    isin_col = _find_column(frame, ("isin",))
+    ticker_col = _find_column(frame, ("symbol", "ticker"))
+    market_col = _find_column(frame, ("market", "mic"))
+    if not all((name_col, isin_col, ticker_col, market_col)):
+        raise ValueError(
+            "Euronext equities export schema not recognized: expected Name, ISIN, Symbol and Market"
+        )
+
+    market_aliases = {
+        "ams": "XAMS", "amsterdam": "XAMS",
+        "brx": "XBRU", "brussels": "XBRU",
+        "dub": "XDUB", "dublin": "XDUB",
+        "lis": "XLIS", "lisbon": "XLIS",
+        "mil": "XMIL", "milan": "XMIL",
+        "osl": "XOSL", "oslo": "XOSL", "oslo børs": "XOSL",
+        "par": "XPAR", "paris": "XPAR",
+    }
     rows = []
-    seen_pages = set()
-    for page in range(max_pages):
-        url = EURONEXT_LIST if page == 0 else f"{EURONEXT_LIST}?page={page}"
-        response = _get(url, session=session)
-        tables = pd.read_html(StringIO(response.text))
-        found = False
-        for table in tables:
-            cols = {str(c).strip().lower(): c for c in table.columns}
-            name_col = next((v for k, v in cols.items() if k in ("name", "instrument name")), None)
-            isin_col = next((v for k, v in cols.items() if "isin" in k), None)
-            ticker_col = next((v for k, v in cols.items() if "symbol" in k or "ticker" in k), None)
-            market_col = next((v for k, v in cols.items() if k == "market"), None)
-            if not all((name_col, isin_col, ticker_col, market_col)):
-                continue
-            found = True
-            for _, row in table.iterrows():
-                name = str(row.get(name_col, "")).strip()
-                isin = str(row.get(isin_col, "")).strip()
-                ticker = str(row.get(ticker_col, "")).strip()
-                market_code = str(row.get(market_col, "")).strip().upper()
-                suffix = euronext_yahoo_suffix(market_code)
-                if not suffix or not ticker or not isin or not _is_common_equity(name):
-                    continue
-                rows.append({"ticker": ticker + suffix, "name": name, "isin": isin,
-                             "listing_type": "common_equity"})
-            break
-        if not found:
-            if page == 0:
-                raise ValueError("Euronext listing table schema not recognized")
-            break
-        page_fingerprint = tuple(sorted({
-            str(row.get(ticker_col, "")).strip() + "|" + str(row.get(isin_col, "")).strip()
-            for _, row in table.iterrows()
-        })) if found else ()
-        if not page_fingerprint or page_fingerprint in seen_pages:
-            break
-        seen_pages.add(page_fingerprint)
-        if page > 0 and not tables:
-            break
-    result = _records(rows, "Europa", "Euronext official equities directory")
+    for _, row in frame.iterrows():
+        name = str(row.get(name_col, "")).strip()
+        isin = str(row.get(isin_col, "")).strip().upper()
+        ticker = str(row.get(ticker_col, "")).strip()
+        market = str(row.get(market_col, "")).strip().upper()
+        market_code = market_aliases.get(market.lower(), market)
+        suffix = euronext_yahoo_suffix(market_code)
+        if not suffix or not ticker or not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{10}", isin):
+            continue
+        if not _is_common_equity(name):
+            continue
+        symbol = ticker if ticker.upper().endswith(suffix) else ticker + suffix
+        rows.append({"ticker": symbol, "name": name, "isin": isin,
+                     "listing_type": "common_equity"})
+
+    result = _records(rows, "Europa", "Euronext official public equities export")
     if len(result) < 300:
-        raise ValueError(f"Euronext directory unexpectedly small: {len(result)}")
+        raise ValueError(f"Euronext active common-equity directory unexpectedly small: {len(result)}")
     return result
 
 
@@ -291,49 +295,63 @@ def _parse_xetra_share_page(html: str) -> list[dict]:
             for match in pattern.finditer(text)]
 
 
-def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
-    """Join Deutsche Börse official Xetra share list to its official ticker reference CSV."""
-    shares_by_isin = {}
-    seen_pages = set()
-    for page in range(1, max_pages + 1):
-        url = XETRA_SHARES_PAGE if page == 1 else f"{XETRA_SHARES_PAGE}?pageNum={page}"
-        response = _get(url, timeout=30, session=session)
-        page_rows = _parse_xetra_share_page(response.text)
-        fingerprint = tuple(sorted(row["isin"] for row in page_rows))
-        if not fingerprint or fingerprint in seen_pages:
-            if page == 1:
-                raise ValueError("Xetra official shares page schema not recognized")
-            break
-        seen_pages.add(fingerprint)
-        for row in page_rows:
-            shares_by_isin[row["isin"]] = row["name"]
-        if len(page_rows) < 10:
-            break
-    if len(shares_by_isin) < 500:
-        raise ValueError(f"Xetra share master unexpectedly small: {len(shares_by_isin)}")
-    reference = _get(XETRA_REFERENCE_CSV, timeout=45, session=session)
-    frame = pd.read_csv(StringIO(reference.text), sep=";", skiprows=2, dtype=str).fillna("")
+def _discover_xetra_reference_csv_url(html: str) -> str:
+    """Find the current official Xetra CSV download link from its instrument directory page."""
+    soup = BeautifulSoup(html, "html.parser")
+    for anchor in soup.find_all("a", href=True):
+        label = " ".join(anchor.get_text(" ", strip=True).lower().split())
+        href = str(anchor.get("href", "")).strip()
+        if "all tradable instruments" in label and "xetra" in label and href.lower().endswith(".csv"):
+            if href.startswith("/"):
+                return "https://www.cashmarket.deutsche-boerse.com" + href
+            if href.startswith("https://www.cashmarket.deutsche-boerse.com/"):
+                return href
+    raise ValueError("Xetra official directory page did not expose its all-tradable-instruments CSV")
+
+
+def load_xetra_universe(session=requests) -> pd.DataFrame:
+    """Read the current official Xetra all-tradable-instruments CSV master."""
+    listing_page = _get(XETRA_SHARES_PAGE, timeout=30, session=session)
+    csv_url = _discover_xetra_reference_csv_url(listing_page.text)
+    response = _get(csv_url, timeout=45, session=session)
+    frame = pd.read_csv(StringIO(response.text), sep=";", skiprows=2, dtype=str).fillna("")
     isin_col = _find_column(frame, ("isin",))
     mnemonic_col = _find_column(frame, ("mnemonic",))
+    instrument_col = next(
+        (col for col in frame.columns if re.sub(r"[^a-z]", "", str(col).lower()) == "instrument"),
+        None,
+    )
+    type_col = _find_column(frame, ("instrumenttype",))
     status_col = _find_column(frame, ("instrumentstatus",))
     product_status_col = _find_column(frame, ("productstatus",))
-    if not isin_col or not mnemonic_col or not status_col or not product_status_col:
-        raise ValueError("Xetra reference CSV schema not recognized")
+    if not all((isin_col, mnemonic_col, instrument_col, type_col, status_col, product_status_col)):
+        raise ValueError(
+            "Xetra reference CSV schema not recognized: expected Instrument, ISIN, "
+            "Mnemonic, Instrument Type, Instrument Status and Product Status"
+        )
+
     rows = []
     for _, row in frame.iterrows():
         isin = str(row.get(isin_col, "")).strip().upper()
         mnemonic = str(row.get(mnemonic_col, "")).strip()
-        if isin not in shares_by_isin or not mnemonic:
+        name = str(row.get(instrument_col, "")).strip()
+        instrument_type = str(row.get(type_col, "")).strip().lower()
+        instrument_status = str(row.get(status_col, "")).strip().lower()
+        product_status = str(row.get(product_status_col, "")).strip().lower()
+        if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{10}", isin) or not mnemonic or not name:
             continue
-        if (str(row.get(status_col, "")).strip().lower() != "active"
-                or str(row.get(product_status_col, "")).strip().lower() != "active"):
+        if instrument_status != "active" or product_status != "active":
             continue
-        rows.append({"ticker": mnemonic.replace(".", "-") + ".DE",
-                     "name": shares_by_isin[isin], "isin": isin,
-                     "listing_type": "common_equity"})
-    result = _records(rows, "Europa", "Deutsche Börse Xetra official shares + reference data")
-    if len(result) < 0.8 * len(shares_by_isin):
-        raise ValueError(f"Xetra ticker mapping incomplete: {len(result)}/{len(shares_by_isin)}")
+        if instrument_type not in {"shares", "share", "equity", "equities"}:
+            continue
+        if not _is_common_equity(name):
+            continue
+        rows.append({"ticker": mnemonic.replace(".", "-") + ".DE", "name": name,
+                     "isin": isin, "listing_type": "common_equity"})
+
+    result = _records(rows, "Europa", "Deutsche Börse Xetra official all-tradable-instruments CSV")
+    if len(result) < 500:
+        raise ValueError(f"Xetra active common-equity master unexpectedly small: {len(result)}")
     return result
 
 

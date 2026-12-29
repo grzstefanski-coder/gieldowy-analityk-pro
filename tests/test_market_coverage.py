@@ -372,5 +372,86 @@ class XetraParserTests(unittest.TestCase):
         self.assertEqual(rows, [{"name": "Example AG INH O.N.", "isin": "DE0001234567"}])
 
 
+class XetraReferenceCsvTests(unittest.TestCase):
+    def test_xetra_loader_uses_current_official_csv_and_filters_non_equities(self):
+        from market_coverage import load_xetra_universe, XETRA_SHARES_PAGE
+
+        headers = (
+            "Product Status;Instrument Status;Instrument;ISIN;Mnemonic;"
+            "MIC Code;Primary Market MIC Code;Reporting Market;Settlement Currency;Instrument Type"
+        )
+        records = [
+            f"Active;Active;Example Company {i};DE{i:010d};EX{i};XETR;XETR;XETR;EUR;Shares"
+            for i in range(500)
+        ]
+        records.extend([
+            "Active;Active;Example ETF;IE0000000001;ETF1;XETR;XETR;XETR;EUR;ETFs",
+            "Published;Active;Pending Company;DE0000000501;PEND;XETR;XETR;XETR;EUR;Shares",
+            "Active;Pending deletion;Old Company;DE0000000502;OLD;XETR;XETR;XETR;EUR;Shares",
+        ])
+        page_response = Mock(text='<a href="/resource/blob/1528/current/data/t7-xetr-allTradableInstruments.csv">T7 (Xetra) All tradable instruments</a>')
+        csv_response = Mock(text=chr(10).join(["Market: XETR", "Date Last Update: 29.12.2026", headers] + records))
+        page_response.raise_for_status.return_value = None
+        csv_response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.side_effect = [page_response, csv_response]
+
+        result = load_xetra_universe(session=session)
+
+        self.assertIn("Tradable-Instruments-Xetra", XETRA_SHARES_PAGE)
+        self.assertEqual(len(result), 500)
+        self.assertEqual(result.iloc[0]["ticker"], "EX0.DE")
+        self.assertEqual(result.iloc[0]["isin"], "DE0000000000")
+        self.assertFalse(result["ticker"].str.contains("ETF1|PEND|OLD").any())
+
+    def test_xetra_loader_fails_closed_when_reference_schema_changes(self):
+        from market_coverage import load_xetra_universe
+
+        page_response = Mock(text='<a href="/download.csv">T7 (Xetra) All tradable instruments</a>')
+        csv_response = Mock(text=chr(10).join(["Market: XETR", "Date Last Update: 29.12.2026", "Name;Code", "A;B"]))
+        page_response.raise_for_status.return_value = None
+        csv_response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.side_effect = [page_response, csv_response]
+
+        with self.assertRaisesRegex(ValueError, "schema not recognized"):
+            load_xetra_universe(session=session)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class EuronextExportTests(unittest.TestCase):
+    def test_euronext_loader_parses_public_export_and_maps_market_suffixes(self):
+        from market_coverage import load_euronext_universe, EURONEXT_LIST
+
+        records = ["Name,ISIN,Symbol,Market"]
+        records.extend(
+            f"Example Company {i},NL000000{i:04d},EX{i},Ams"
+            for i in range(300)
+        )
+        records.append("Example ETF,IE0000000001,ETF1,Amsterdam")
+        response = Mock(text=chr(10).join(records))
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+
+        result = load_euronext_universe(session=session)
+
+        self.assertIn("/pd/data/stocks/download", EURONEXT_LIST)
+        self.assertEqual(len(result), 300)
+        self.assertEqual(result.iloc[0]["ticker"], "EX0.AS")
+        self.assertEqual(result.iloc[0]["isin"], "NL0000000000")
+
+    def test_euronext_loader_fails_closed_on_empty_or_html_export(self):
+        from market_coverage import load_euronext_universe
+
+        for payload in ("", "<html><body>blocked</body></html>"):
+            with self.subTest(payload=payload):
+                response = Mock(text=payload)
+                response.raise_for_status.return_value = None
+                session = Mock()
+                session.get.return_value = response
+                with self.assertRaisesRegex(ValueError, "empty or HTML"):
+                    load_euronext_universe(session=session)
