@@ -28,7 +28,7 @@ GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
-XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
+XETRA_SHARES_PAGE = "https://cashmarket.deutsche-boerse.com/cash-en/trading/Equities/list-of-tradable-shares/xetra"
 XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
@@ -175,12 +175,19 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
             continue
         for _, row in frame.iterrows():
             code = str(row.get(code_col, "")).strip()
+            code = re.sub(r"\.0$", "", code)
+            code = re.sub(r"\s+", "", code)
             name = str(row.get(name_col, "")).strip()
             segment = str(row.get(segment_col, "")) if segment_col else ""
             product = str(row.get(product_col, "")) if product_col else ""
+            product_text = product.lower()
+            common_product = (
+                not product_text
+                or any(word in product_text for word in ("stock", "株式", "prime", "standard", "growth", "tokyo pro"))
+            )
             if not re.fullmatch(r"[0-9A-Z]{4,5}", code.upper()) or not name or name.lower() == "nan":
                 continue
-            if product and not any(word in product.lower() for word in ("stock", "株式")):
+            if not common_product or not _is_common_equity(name):
                 continue
             if not _is_common_equity(name):
                 continue
@@ -244,10 +251,11 @@ def _parse_xetra_share_page(html: str) -> list[dict]:
     """Extract official Xetra share rows (name + ISIN) from one paginated page."""
     text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
     pattern = re.compile(
-        r"\b\d+\.\s*Shares\s+(.*?)\s*\([A-Z]{3}\)\s*ISIN:\s*([A-Z0-9]{12})\s*CCP eligible\s*Market:\s*XETR",
+        r"(?:\b\d+\.\s*)?Shares\s+(.*?)\s*\(([A-Z]{3})\)\s*"
+        r"ISIN:\s*([A-Z0-9]{12})\s*CCP eligible\s*Market:\s*XETR",
         re.IGNORECASE,
     )
-    return [{"name": match.group(1).strip(), "isin": match.group(2).upper()}
+    return [{"name": match.group(1).strip(), "isin": match.group(3).upper()}
             for match in pattern.finditer(text)]
 
 
