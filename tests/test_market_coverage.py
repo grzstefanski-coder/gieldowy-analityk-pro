@@ -4,7 +4,7 @@ import pandas as pd
 
 from market_coverage import (
     _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column,
-    load_gpw_universe, load_jpx_universe, JPX_LIST,
+    load_gpw_universe, load_jpx_universe, JPX_LIST, euronext_yahoo_suffix,
     load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
 )
 
@@ -15,6 +15,12 @@ class UniverseFilterTests(unittest.TestCase):
             self.assertFalse(_is_common_equity(name))
         self.assertTrue(_is_common_equity("Example Corp Class A Common Stock"))
         self.assertTrue(_is_common_equity("United Parcel Service Inc."))
+
+    def test_euronext_primary_and_growth_mics_map_to_yahoo(self):
+        self.assertEqual(euronext_yahoo_suffix("XPAR"), ".PA")
+        self.assertEqual(euronext_yahoo_suffix("MTAA"), ".MI")
+        self.assertEqual(euronext_yahoo_suffix("XBRU, XAMS"), ".BR")
+        self.assertEqual(euronext_yahoo_suffix("BGEM"), None)
 
     def test_jpx_japanese_column_labels_are_recognized(self):
         frame = pd.DataFrame(columns=["コード", "銘柄名", "市場区分"])
