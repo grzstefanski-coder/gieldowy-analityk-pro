@@ -67,7 +67,12 @@ def _score(frame: pd.DataFrame) -> dict | None:
     vwap = float((typical.tail(24) * volume.tail(24)).sum() / max(float(volume.tail(24).sum()), 1.0))
     vol_base = float(volume.iloc[-21:-1].median())
     vol_ratio = float(volume.iloc[-1] / vol_base) if vol_base > 0 else 0.0
-    atr = float((high - low).rolling(14).mean().iloc[-1])
+    previous_close = close.shift(1)
+    true_range = pd.concat([
+        high - low, (high - previous_close).abs(),
+        (low - previous_close).abs(),
+    ], axis=1).max(axis=1)
+    atr = float(true_range.rolling(14).mean().iloc[-1])
     if not np.isfinite(atr) or atr <= 0:
         return None
     last = float(close.iloc[-1])
