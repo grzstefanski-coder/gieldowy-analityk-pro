@@ -13,6 +13,7 @@ class UniverseFilterTests(unittest.TestCase):
         for name in ("ABC Warrant", "ABC Preferred Stock", "ABC ETF", "ABC Bond"):
             self.assertFalse(_is_common_equity(name))
         self.assertTrue(_is_common_equity("Example Corp Class A Common Stock"))
+        self.assertTrue(_is_common_equity("United Parcel Service Inc."))
 
     def test_coverage_threshold_uses_active_listing_denominator(self):
         result = calculate_coverage(1000, 800)
@@ -58,6 +59,7 @@ class BatchScanTests(unittest.TestCase):
         self.assertEqual(result["coverage_pct"], 100.0)
         self.assertTrue(result["target_met"])
         self.assertEqual(failures, [])
+        self.assertEqual(result["secondary_source"]["checked"], 2)
 
 
 if __name__ == "__main__":
