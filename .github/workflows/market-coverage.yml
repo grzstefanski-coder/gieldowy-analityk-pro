@@ -9,8 +9,8 @@ on:
       - 'requirements.txt'
       - '.github/workflows/market-coverage.yml'
   schedule:
-    # After the European close; all daily listings should have completed bars.
-    - cron: "30 18 * * 1-5"
+    # After the US close so all four markets have completed daily bars.
+    - cron: "30 23 * * 1-5"
   workflow_dispatch:
 
 permissions:
