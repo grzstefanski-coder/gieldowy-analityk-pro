@@ -85,9 +85,9 @@ def exchange_session_open(market: str, instant) -> bool | None:
             session = pd.Timestamp(ts.date())
             if not calendar.is_session(session):
                 return False
-            opened = calendar.session_open(session)
-            closed = calendar.session_close(session)
-            return bool(opened <= ts <= closed + pd.Timedelta(minutes=5))
+            local = ts.tz_convert("Europe/Warsaw")
+            minute_of_day = local.hour * 60 + local.minute
+            return bool(calendar.is_session(session) and 9 * 60 <= minute_of_day < 17 * 60 + 5)
         return bool(calendar.is_open_on_minute(ts))
     except Exception:
         return None
