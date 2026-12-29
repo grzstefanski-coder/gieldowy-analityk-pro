@@ -33,6 +33,10 @@ EURONEXT_LIST = (
     "&display_datapoints=dp_stocks&display_filters=df_stocks"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
+# Deutsche Börse published this production reference-data URL when it moved the files
+# to cashmarket.deutsche-boerse.com in November 2025. Prefer the direct CSV over
+# scraping a JavaScript-driven download page whose link markup changes frequently.
+XETRA_REFERENCE_CSV_URL = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
@@ -235,12 +239,43 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
 
 
 def load_euronext_universe(session=requests) -> pd.DataFrame:
-    """Read Euronext's public all-markets equities export, not its JS-only listing shell."""
-    response = _get(EURONEXT_LIST, timeout=45, session=session)
-    if not response.text.strip() or "<html" in response.text[:500].lower():
-        raise ValueError("Euronext equities export returned an empty or HTML response")
+    """Read Euronext's public all-markets equities export using its multipart form."""
+    # The endpoint does not return the export for a plain GET. The download form
+    # fields are submitted as multipart/form-data, as used by Euronext's own UI.
+    form_fields = {
+        "args[download_format]": (None, "csv"),
+        "args[fe_layout]": (None, "ver"),
+        "args[fe_decimal_separator]": (None, "."),
+        "args[fe_date_format]": (None, "d/m/y"),
+    }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; GieldowyAnalitykPRO/1.0)",
+        "Referer": "https://live.euronext.com/en/products/equities/list",
+    }
     try:
-        frame = pd.read_csv(StringIO(response.text), sep=None, engine="python", dtype=str).fillna("")
+        response = session.post(EURONEXT_LIST, files=form_fields, timeout=45, headers=headers)
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        raise ValueError(f"Euronext equities export request failed: {type(exc).__name__}: {exc}") from exc
+    payload = str(getattr(response, "text", "") or "").strip()
+    if not payload or payload[:500].lower().lstrip().startswith(("<html", "<!doctype")):
+        raise ValueError("Euronext equities export returned an empty or HTML response")
+    # Euronext prepends three metadata rows to its vertical CSV export. Detect
+    # the actual header instead of assuming a fixed preamble length.
+    lines = payload.splitlines()
+    header_index = next(
+        (i for i, line in enumerate(lines[:12])
+         if all(token in re.sub(r"[^a-z]", "", line.lower())
+                for token in ("name", "isin", "symbol", "market"))),
+        None,
+    )
+    if header_index is None:
+        raise ValueError("Euronext export did not contain the expected Name/ISIN/Symbol/Market header")
+    try:
+        frame = pd.read_csv(
+            StringIO("\\n".join(lines[header_index:])),
+            sep=";", dtype=str,
+        ).fillna("")
     except Exception as exc:
         raise ValueError(f"Euronext equities export could not be parsed: {type(exc).__name__}: {exc}") from exc
     name_col = _find_column(frame, ("name", "issuer"))
@@ -310,11 +345,19 @@ def _discover_xetra_reference_csv_url(html: str) -> str:
 
 
 def load_xetra_universe(session=requests) -> pd.DataFrame:
-    """Read the current official Xetra all-tradable-instruments CSV master."""
-    listing_page = _get(XETRA_SHARES_PAGE, timeout=30, session=session)
-    csv_url = _discover_xetra_reference_csv_url(listing_page.text)
-    response = _get(csv_url, timeout=45, session=session)
-    frame = pd.read_csv(StringIO(response.text), sep=";", skiprows=2, dtype=str).fillna("")
+    """Read Deutsche Börse's official Xetra all-tradable-instruments CSV master."""
+    response = _get(XETRA_REFERENCE_CSV_URL, timeout=45, session=session)
+    # The production file currently has two metadata rows before the CSV header.
+    # Detect the header row so a harmless metadata-format change cannot shift columns.
+    lines = response.text.splitlines()
+    header_index = next(
+        (i for i, line in enumerate(lines[:10])
+         if "isin" in line.lower() and "mnemonic" in line.lower()),
+        None,
+    )
+    if header_index is None:
+        raise ValueError("Xetra reference CSV did not contain an ISIN/Mnemonic header")
+    frame = pd.read_csv(StringIO("\\n".join(lines[header_index:])), sep=";", dtype=str).fillna("")
     isin_col = _find_column(frame, ("isin",))
     mnemonic_col = _find_column(frame, ("mnemonic",))
     instrument_col = next(
@@ -331,6 +374,13 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
         )
 
     rows = []
+    status_counts = {
+        "instrument_status": frame[status_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
+        "product_status": frame[product_status_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
+        "instrument_type": frame[type_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
+    }
+    active_statuses = {"active", "tradable", "trading"}
+    share_types = {"shares", "share", "equity", "equities", "common shares", "common stock"}
     for _, row in frame.iterrows():
         isin = str(row.get(isin_col, "")).strip().upper()
         mnemonic = str(row.get(mnemonic_col, "")).strip()
@@ -340,9 +390,9 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
         product_status = str(row.get(product_status_col, "")).strip().lower()
         if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{10}", isin) or not mnemonic or not name:
             continue
-        if instrument_status != "active" or product_status != "active":
+        if instrument_status not in active_statuses or product_status not in active_statuses:
             continue
-        if instrument_type not in {"shares", "share", "equity", "equities"}:
+        if instrument_type not in share_types:
             continue
         if not _is_common_equity(name):
             continue
@@ -351,7 +401,10 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
 
     result = _records(rows, "Europa", "Deutsche Börse Xetra official all-tradable-instruments CSV")
     if len(result) < 500:
-        raise ValueError(f"Xetra active common-equity master unexpectedly small: {len(result)}")
+        raise ValueError(
+            "Xetra active common-equity master unexpectedly small: "
+            f"{len(result)}; source row count={len(frame)}; status/type diagnostics={status_counts}"
+        )
     return result
 
 
