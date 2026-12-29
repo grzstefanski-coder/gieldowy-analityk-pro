@@ -1003,7 +1003,7 @@ def run() -> int:
                 breakout.update(analyze_breakout_context(hist))
                 trend = analyze_trend_momentum(hist)
                 breakout.update(trend)
-                liquidity = assess_liquidity_quality(hist, market=market)
+                liquidity = assess_liquidity_quality(hist, market=market, ticker=symbol)
                 breakout.update(liquidity)
                 raw_probability = result.get("probability_up")
                 if raw_probability is None:
