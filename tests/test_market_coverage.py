@@ -374,3 +374,45 @@ class XetraParserTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class XetraReferenceCsvTests(unittest.TestCase):
+    def test_xetra_loader_uses_current_official_csv_and_filters_non_equities(self):
+        from market_coverage import load_xetra_universe, XETRA_REFERENCE_CSV
+
+        headers = (
+            "Product Status;Instrument Status;Instrument;ISIN;Mnemonic;"
+            "MIC Code;Primary Market MIC Code;Reporting Market;Settlement Currency;Instrument Type"
+        )
+        records = [
+            f"Active;Active;Example Company {i};DE{i:010d};EX{i};XETR;XETR;XETR;EUR;Shares"
+            for i in range(500)
+        ]
+        records.extend([
+            "Active;Active;Example ETF;IE0000000001;ETF1;XETR;XETR;XETR;EUR;ETFs",
+            "Published;Active;Pending Company;DE0000000501;PEND;XETR;XETR;XETR;EUR;Shares",
+            "Active;Pending deletion;Old Company;DE0000000502;OLD;XETR;XETR;XETR;EUR;Shares",
+        ])
+        response = Mock(text="Market: XETR\\nDate Last Update: 29.12.2026\\n" + headers + "\\n" + "\\n".join(records))
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+
+        result = load_xetra_universe(session=session)
+
+        self.assertIn("2c43aa8de36aa91bb82252ec52a056d1", XETRA_REFERENCE_CSV)
+        self.assertEqual(len(result), 500)
+        self.assertEqual(result.iloc[0]["ticker"], "EX0.DE")
+        self.assertEqual(result.iloc[0]["isin"], "DE0000000000")
+        self.assertFalse(result["ticker"].str.contains("ETF1|PEND|OLD").any())
+
+    def test_xetra_loader_fails_closed_when_reference_schema_changes(self):
+        from market_coverage import load_xetra_universe
+
+        response = Mock(text="Market: XETR\\nDate Last Update: 29.12.2026\\nName;Code\\nA;B")
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+
+        with self.assertRaisesRegex(ValueError, "schema not recognized"):
+            load_xetra_universe(session=session)
