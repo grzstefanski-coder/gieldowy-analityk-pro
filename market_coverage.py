@@ -26,7 +26,7 @@ NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
-JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xlsx"
+JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
 XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
 XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
@@ -118,34 +118,24 @@ def _find_column(frame: pd.DataFrame, terms: tuple[str, ...]) -> str | None:
 
 
 def load_gpw_universe(session=requests) -> pd.DataFrame:
-    """Read official GPW Main Market and NewConnect directories."""
+    """Read the complete official GPW Main Market company directory (NewConnect is separate)."""
+    response = _get(GPW_LIST, session=session)
+    row_pattern = re.compile(
+        r'href="spolka\?isin=([A-Z0-9]+)">\s*<strong class="name">\s*(.*?)\s*'
+        r'<span class="grey">\(([^)]*)\)</span>',
+        re.IGNORECASE | re.DOTALL,
+    )
     rows = []
-    for url, venue in ((GPW_LIST, "GPW Main Market"), (NEWCONNECT_LIST, "NewConnect")):
-        response = _get(url, session=session)
-        tables = pd.read_html(StringIO(response.text))
-        matched = False
-        for table in tables:
-            ticker_col = _find_column(table, ("ticker", "skrot", "symbol"))
-            name_col = _find_column(table, ("nazwa", "spolka", "emitent"))
-            if not ticker_col or not name_col:
-                continue
-            matched = True
-            isin_col = _find_column(table, ("isin",))
-            for _, row in table.iterrows():
-                ticker = str(row.get(ticker_col, "")).strip()
-                name = str(row.get(name_col, "")).strip()
-                if not ticker or ticker.lower() == "nan" or not _is_common_equity(name):
-                    continue
-                rows.append({"ticker": ticker.removesuffix(".WA") + ".WA",
-                             "name": name,
-                             "isin": str(row.get(isin_col, "")) if isin_col else "",
-                             "listing_type": "common_equity", "venue": venue})
-            break
-        if not matched:
-            raise ValueError(f"Official GPW directory schema not recognized: {venue}")
-    result = _records(rows, "GPW", "GPW official Main Market + NewConnect directories")
+    for isin, raw_name, ticker in row_pattern.findall(response.text):
+        name = BeautifulSoup(raw_name, "html.parser").get_text(" ", strip=True)
+        ticker = ticker.strip()
+        if not ticker or not name or not _is_common_equity(name):
+            continue
+        rows.append({"ticker": ticker + ".WA", "name": name, "isin": isin,
+                     "listing_type": "common_equity"})
+    result = _records(rows, "GPW", "GPW official Main Market company directory")
     if len(result) < 100:
-        raise ValueError(f"GPW universe unexpectedly small: {len(result)}")
+        raise ValueError(f"GPW Main Market directory unexpectedly small: {len(result)}")
     return result
 
 def load_jpx_universe(session=requests) -> pd.DataFrame:
@@ -484,7 +474,7 @@ def run(output_dir: str = "coverage-report") -> int:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target_coverage_pct": 80,
-        "scope": "active ordinary/common shares on GPW Main Market + NewConnect, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
+        "scope": "active ordinary/common shares on GPW Main Market, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
         "source_errors": source_errors,
         "markets": {},
         "failures": {},
