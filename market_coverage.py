@@ -26,7 +26,7 @@ NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
-JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xlsx"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
 XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
 XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
@@ -151,7 +151,7 @@ def load_gpw_universe(session=requests) -> pd.DataFrame:
 def load_jpx_universe(session=requests) -> pd.DataFrame:
     """Read JPX's official listed-issues Excel master, retaining domestic common stocks."""
     response = _get(JPX_LIST, session=session)
-    sheets = pd.read_excel(BytesIO(response.content), sheet_name=None, header=None, engine="xlrd")
+    sheets = pd.read_excel(BytesIO(response.content), sheet_name=None, header=None, dtype=str)
     rows = []
     for sheet in sheets.values():
         if sheet.empty:
