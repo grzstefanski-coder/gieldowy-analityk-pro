@@ -1120,7 +1120,7 @@ def run() -> int:
                     probability = raw_probability
                 if not result.get("quality_gate_passed", False):
                     signal = "OMIŃ / NISKA JAKOŚĆ"
-                elif probability >= 0.62:
+                elif probability >= 0.58:
                     signal = "KUP"
                 elif probability <= 0.38:
                     signal = "SPRZEDAJ / UNIKAJ"

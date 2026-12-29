@@ -100,7 +100,7 @@ APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
 
 Aby uruchomić osobny, trwały portfel testowy, wykonaj jednorazowo w Supabase SQL Editor plik `supabase_paper_trading_migration.sql`. Nie zmienia on tabeli `app_state` ani istniejącego portfela ręcznego. Skaner sam utworzy początkowy rachunek testowy o wartości 2 000 PLN.
 
-- Tylko sygnały ML `KUP` z zaliczoną bramką jakości i prawdopodobieństwem co najmniej 62%.
+- Tylko sygnały ML `KUP` z zaliczoną bramką jakości i prawdopodobieństwem co najmniej 58%.
 - Wejście jest księgowane po pierwszym dziennym Open ściśle po dacie sygnału; nigdy po cenie z sesji, która wygenerowała sygnał.
 - Wielkość pozycji wynika z budżetu ryzyka 1% kapitału, początkowego stopu 2 ATR, limitu 20% kapitału na pozycję i 40% na rynek.
 - Maksymalnie 5 równoczesnych pozycji; bez dźwigni i bez krótkiej sprzedaży.
