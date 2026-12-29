@@ -299,17 +299,18 @@ def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
 
 def load_europe_universe() -> pd.DataFrame:
     """Combine official Euronext + Xetra shares; retain Xetra as explicitly partial fallback."""
-    xetra = load_xetra_universe()
     try:
         euronext = load_euronext_universe()
     except Exception as exc:
         # Keep a measurable Xetra subset, but never claim continent-wide coverage.
+        xetra = load_xetra_universe()
         xetra.attrs["scope_complete"] = False
         xetra.attrs["scope_error"] = (
             f"Euronext listing directory unavailable; current Europe universe is Xetra-only: "
             f"{type(exc).__name__}: {exc}"
         )
         return xetra
+    xetra = load_xetra_universe()
     combined = pd.concat([euronext, xetra], ignore_index=True)
     combined = combined.drop_duplicates("ticker").reset_index(drop=True)
     combined.attrs["scope_complete"] = True
