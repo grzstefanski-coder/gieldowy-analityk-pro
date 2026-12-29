@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: broad-market-coverage
@@ -28,7 +28,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          persist-credentials: true
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -46,3 +46,18 @@ jobs:
           path: coverage-report/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Publish latest coverage snapshot for the dashboard
+        if: always() && hashFiles('coverage-report/dashboard.json') != ''
+        run: |
+          mkdir -p data
+          cp coverage-report/dashboard.json data/market_coverage_latest.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/market_coverage_latest.json
+          if git diff --cached --quiet; then
+            echo "Coverage dashboard snapshot unchanged."
+            exit 0
+          fi
+          git commit -m "Update market coverage dashboard snapshot"
+          git push
