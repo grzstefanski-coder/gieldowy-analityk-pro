@@ -215,5 +215,59 @@ class ForwardPaperTradingTests(unittest.TestCase):
         self.assertEqual(state["positions"], [])
 
 
+
+
+class ExperimentalPaperPortfolioTests(unittest.TestCase):
+    def _history(self, breakout=False, sessions=70):
+        dates = pd.bdate_range("2026-01-05", periods=sessions, tz="UTC")
+        close = [100.0 + i * 0.15 for i in range(sessions)]
+        high = [value + 1.0 for value in close]
+        low = [value - 1.0 for value in close]
+        volume = [10000] * sessions
+        if breakout:
+            close[-1] = max(high[-21:-1]) + 2.0
+            high[-1] = close[-1] + 1.0
+            low[-1] = close[-1] - 1.0
+            volume[-1] = 20000
+        return pd.DataFrame({
+            "Date": dates, "Open": close, "High": high, "Low": low,
+            "Close": close, "Volume": volume,
+        })
+
+    def test_creates_breakout_signal_but_waits_for_next_session_open(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(breakout=True)
+        state, events = advance_experimental_portfolio(
+            empty_experimental_state(), {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[-1]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 0)
+        self.assertEqual(len(state["pending_entries"]), 1)
+        self.assertTrue(any("SYGNAŁ BREAKOUT_20D" in event for event in events))
+
+    def test_opens_pending_breakout_at_next_session_open(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(breakout=True, sessions=71)
+        initial = empty_experimental_state()
+        initial, _ = advance_experimental_portfolio(
+            initial, {"AAPL": history.iloc[:-1].copy()}, {"USD": 4.0},
+            as_of=history.iloc[-2]["Date"],
+        )
+        self.assertEqual(len(initial["pending_entries"]), 1)
+        state, events = advance_experimental_portfolio(
+            initial, {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[-1]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 1)
+        self.assertLess(state["cash"], 2000.0)
+        self.assertTrue(any("OTWARCIE" in event for event in events))
+
+    def test_experimental_portfolio_is_isolated_and_starts_with_2000_pln(self):
+        from paper_trading import empty_experimental_state
+        state = empty_experimental_state()
+        self.assertEqual(state["cash"], 2000.0)
+        self.assertEqual(state["positions"], [])
+        self.assertEqual(state["closed_trades"], [])
+        self.assertEqual(state["strategy"], "MOMENTUM_BREAKOUT_PULLBACK_V1")
 if __name__ == "__main__":
     unittest.main(verbosity=2)
