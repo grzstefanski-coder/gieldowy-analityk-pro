@@ -273,7 +273,7 @@ def load_euronext_universe(session=requests) -> pd.DataFrame:
         raise ValueError("Euronext export did not contain the expected Name/ISIN/Symbol/Market header")
     try:
         frame = pd.read_csv(
-            StringIO("\\n".join(lines[header_index:])),
+            StringIO("\n".join(lines[header_index:])),
             sep=";", dtype=str,
         ).fillna("")
     except Exception as exc:
@@ -357,7 +357,7 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
     )
     if header_index is None:
         raise ValueError("Xetra reference CSV did not contain an ISIN/Mnemonic header")
-    frame = pd.read_csv(StringIO("\\n".join(lines[header_index:])), sep=";", dtype=str).fillna("")
+    frame = pd.read_csv(StringIO("\n".join(lines[header_index:])), sep=";", dtype=str).fillna("")
     isin_col = _find_column(frame, ("isin",))
     mnemonic_col = _find_column(frame, ("mnemonic",))
     instrument_col = next(
