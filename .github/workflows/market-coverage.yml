@@ -8,6 +8,13 @@ on:
       - 'tests/test_market_coverage.py'
       - 'requirements.txt'
       - '.github/workflows/market-coverage.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'market_coverage.py'
+      - 'tests/test_market_coverage.py'
+      - 'requirements.txt'
+      - '.github/workflows/market-coverage.yml'
   schedule:
     # After the US close so all four markets have completed daily bars.
     - cron: "30 23 * * 1-5"
