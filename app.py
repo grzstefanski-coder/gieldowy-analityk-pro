@@ -721,6 +721,21 @@ with tab_portfolio:
                 if intra_signals:
                     st.markdown("**Ostatnie prognozy kierunku (5m)**")
                     st.dataframe(pd.DataFrame(intra_signals).tail(30).iloc[::-1], width="stretch", hide_index=True)
+                learning_intra = intraday.get("learning_summary") or {}
+                st.markdown("**🧠 Nauka na wynikach intraday**")
+                st.write(
+                    f"Przeanalizowane transakcje: {learning_intra.get('reviewed_trades', 0)} • "
+                    f"skuteczność: {learning_intra.get('win_rate_pct', 'n/d')}% • "
+                    f"wynik netto: {learning_intra.get('net_pnl_pln', 0):+.2f} zł • "
+                    f"próba: {learning_intra.get('assessment', 'DESCRIPTIVE_ONLY')}"
+                )
+                side_rows = [
+                    {"Kierunek": side, **metrics}
+                    for side, metrics in (learning_intra.get("by_side") or {}).items()
+                ]
+                if side_rows:
+                    st.dataframe(pd.DataFrame(side_rows), width="stretch", hide_index=True)
+                st.caption("Wnioski są opisowe. Parametry strategii nie zmieniają się automatycznie; najpierw wymagany jest test shadow.")
                 if intra_closed:
                     st.markdown("**Ostatnie zamknięte transakcje intraday**")
                     intra_closed_frame = pd.DataFrame(intra_closed)
