@@ -107,7 +107,7 @@ def _model(n_estimators: int = 250, max_depth: int | None = 5,
     if max_depth is not None and (isinstance(max_depth, bool) or int(max_depth) < 2 or int(max_depth) > 20 or float(max_depth) != int(max_depth)):
         raise ValueError("max_depth must be None or an integer between 2 and 20")
     return Pipeline([
-        ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+        ("imputer", SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)),
         ("forest", RandomForestClassifier(
             n_estimators=trees, max_depth=max_depth, min_samples_leaf=leaf,
             max_features="sqrt", class_weight="balanced_subsample",
@@ -245,7 +245,7 @@ def train_and_signal(data: pd.DataFrame, horizon: int = FORWARD_SESSIONS,
         # Challenger is evaluated on exactly the same purged chronological folds.
         # It is diagnostic only and never supplies production or paper orders.
         challenger = Pipeline([
-            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)),
             ("scaler", StandardScaler()),
             ("logistic", _logistic_regression(
                 0.1, class_weight="balanced", max_iter=1000,
