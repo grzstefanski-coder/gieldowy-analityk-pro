@@ -951,6 +951,19 @@ def run() -> int:
                     print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
                     errors += 1
                     continue
+                latest_session = pd.Timestamp(hist.iloc[-1]["Date"]).date()
+                existing = next((
+                    x for x in reversed(forecasts)
+                    if isinstance(x, dict)
+                    and has_forecast_for_session([x], symbol, latest_session, HORIZON)
+                ), None)
+                if forecast_already_scanned_for_session(existing, latest_session):
+                    # Keep experimental portfolio lifecycle processing active, but
+                    # do not re-query the secondary provider for an already checked
+                    # ticker/session on every 15-minute worker invocation.
+                    eligible_experimental_signal_tickers.add(symbol.upper())
+                    print(f"{market} {symbol}: pominięto ponowne trenowanie — sesja {latest_session} ma już prognozę.")
+                    continue
                 # Independent provider check: a same-session disagreement above
                 # 2% blocks new signals; missing Stooq coverage is reported but
                 # does not silently substitute an unverified quote.
@@ -982,15 +995,6 @@ def run() -> int:
                 # Only a market whose local close window is active may create new
                 # experimental signals. Pending fills/exits still use all fresh histories.
                 eligible_experimental_signal_tickers.add(symbol.upper())
-                latest_session = pd.Timestamp(hist.iloc[-1]["Date"]).date()
-                existing = next((
-                    x for x in reversed(forecasts)
-                    if isinstance(x, dict)
-                    and has_forecast_for_session([x], symbol, latest_session, HORIZON)
-                ), None)
-                if forecast_already_scanned_for_session(existing, latest_session):
-                    print(f"{market} {symbol}: pominięto ponowne trenowanie — sesja {latest_session} ma już prognozę.")
-                    continue
                 result = train_and_signal(hist, horizon=HORIZON)
                 model_diagnostics = model_diagnostics_snapshot(result)
                 horizon_models = train_horizon_suite(hist, primary_result=result)
