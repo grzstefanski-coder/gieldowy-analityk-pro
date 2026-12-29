@@ -4,7 +4,7 @@ import pandas as pd
 
 from market_coverage import (
     _is_common_equity, calculate_coverage, extract_symbol_frame,
-    load_us_universe, scan_market, _parse_xetra_share_page,
+    load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
 )
 
 
@@ -76,6 +76,22 @@ class BatchScanTests(unittest.TestCase):
         self.assertEqual(result["fresh_quotes"], 1)
         self.assertEqual(result["analysis_ready_60_bars"], 0)
         self.assertEqual(failures, [])
+
+    def test_daily_pre_screen_identifies_confirmed_breakout_candidate(self):
+        close = list(pd.Series(range(100, 170), dtype=float))
+        close[-1] = 180.0
+        frame = pd.DataFrame({
+            "Open": [value - 0.1 for value in close],
+            "High": [value + 0.2 for value in close],
+            "Low": [value - 0.2 for value in close],
+            "Close": close,
+            "Volume": [1000] * 69 + [2500],
+        }, index=pd.date_range("2026-01-01", periods=70, tz="UTC"))
+        result = score_daily_setup(frame, "TEST")
+        self.assertIsNotNone(result)
+        self.assertEqual(result["ticker"], "TEST")
+        self.assertEqual(result["direction"], "LONG")
+        self.assertGreaterEqual(result["score"], 3)
 
 
 class XetraParserTests(unittest.TestCase):
