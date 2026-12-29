@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: broad-market-coverage
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   coverage:
