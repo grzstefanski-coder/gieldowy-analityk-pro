@@ -236,6 +236,7 @@ def advance_intraday_portfolio(
     fx_rates: dict[str, float], markets_open: set[str] | None = None,
     ticker_markets: dict[str, str] | None = None, as_of=None,
     one_minute_histories: dict[str, pd.DataFrame] | None = None,
+    open_tickers: set[str] | None = None,
 ) -> tuple[dict, list[str]]:
     """Process newly completed 5m bars; simulate long and short entries/exits."""
     current = empty_intraday_state() if state is None else deepcopy(state)
@@ -263,6 +264,7 @@ def advance_intraday_portfolio(
             continue
     market_map = ticker_markets or {}
     open_markets = set(markets_open or set())
+    open_symbols = {str(symbol).strip().upper() for symbol in open_tickers} if open_tickers is not None else None
     frames, marks, events = {}, {}, []
     for ticker, raw in (histories or {}).items():
         frame = _frame(raw)
@@ -384,7 +386,8 @@ def advance_intraday_portfolio(
             }
             current["signals"].append(signal)
             current["signals"] = current["signals"][-500:]
-            if (age > MAX_ENTRY_SIGNAL_AGE_MINUTES or market not in open_markets
+            ticker_is_open = (ticker.upper() in open_symbols) if open_symbols is not None else market in open_markets
+            if (age > MAX_ENTRY_SIGNAL_AGE_MINUTES or not ticker_is_open
                     or current["halted"] or current.get("daily_halted", False)):
                 continue
             if ticker in closed_tickers or scored["direction"] == "WAIT":
@@ -399,9 +402,11 @@ def advance_intraday_portfolio(
             symbol = str(ticker).upper()
             currency = ("PLN" if symbol.endswith(".WA") else
                         "JPY" if symbol.endswith(".T") else
-                        "EUR" if symbol.endswith((".DE", ".AS", ".PA")) else
+                        "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI")) else
+                        "NOK" if symbol.endswith(".OL") else
                         "GBP" if symbol.endswith(".L") else
-                        "CHF" if symbol.endswith(".SW") else "USD")
+                        "CHF" if symbol.endswith(".SW") else
+                        "USD" if "." not in symbol else None)
             fx = rates.get(currency)
             liquidity = liquidity_assessment(frame.loc[:bar_index], currency, intraday=True)
             if not liquidity.get("passed"):
