@@ -20,6 +20,7 @@ import yfinance as yf
 from bs4 import BeautifulSoup
 
 from market_data_sources import cross_check_daily_close
+from market_safety import liquidity_assessment, corporate_action_gap_check
 
 NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
@@ -372,6 +373,14 @@ def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
     volume = pd.to_numeric(frame["Volume"], errors="coerce").reindex(close.index)
     if len(close) < 60 or (close <= 0).any() or (volume < 0).any():
         return None
+    symbol = str(ticker).upper()
+    currency = ("PLN" if symbol.endswith(".WA") else
+                "JPY" if symbol.endswith(".T") else
+                "EUR" if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI", ".OL"))
+                else "USD")
+    liquidity = liquidity_assessment(frame, currency)
+    if not liquidity.get("passed") or not corporate_action_gap_check(frame).get("clear"):
+        return None
     ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
     ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
     delta = close.diff()
@@ -400,6 +409,8 @@ def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
         "ticker": ticker, "direction": side, "score": int(score),
         "close": round(last, 6), "rsi14": round(rsi, 2),
         "volume_ratio": round(volume_ratio, 2),
+        "median_turnover": liquidity.get("median_turnover"),
+        "turnover_currency": currency,
         "ema20": round(ema20, 6), "ema50": round(ema50, 6),
         "breakout": bool(last > prior_high) if side == "LONG" else bool(last < prior_low),
     }
