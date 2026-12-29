@@ -158,9 +158,12 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
         if sheet.empty:
             continue
         header_idx = None
-        for idx in range(min(15, len(sheet))):
-            values = " ".join(str(x).lower() for x in sheet.iloc[idx].tolist())
-            if any(k in values for k in ("code", "コード", "銘柄コード", "issue code")):
+        for idx in range(min(25, len(sheet))):
+            labels = [str(value).strip() for value in sheet.iloc[idx].tolist()]
+            probe = pd.DataFrame(columns=labels)
+            code_header = _find_column(probe, ("code", "コード", "銘柄コード"))
+            name_header = _find_column(probe, ("issue", "銘柄名", "name"))
+            if code_header and name_header:
                 header_idx = idx
                 break
         if header_idx is None:
