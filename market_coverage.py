@@ -26,7 +26,7 @@ NASDAQ_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt"
 OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
-JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
 XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
 XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
@@ -40,8 +40,19 @@ EXCLUDED_SECURITY_WORDS = (
 )
 EU_MARKET_SUFFIX = {
     "XAMS": ".AS", "XPAR": ".PA", "XBRU": ".BR",
-    "XLIS": ".LS", "XDUB": ".IR", "XMIL": ".MI", "XOSL": ".OL",
+    "XLIS": ".LS", "XDUB": ".IR", "MTAA": ".MI", "EXGM": ".MI",
+    "XMLI": ".MI", "ALXP": ".PA", "ALXB": ".BR", "ALXL": ".LS",
+    "XOSL": ".OL", "MERK": ".OL",
 }
+
+
+def euronext_yahoo_suffix(market_codes: str) -> str | None:
+    """Map one or more Euronext MICs to Yahoo suffix, preferring the first supported venue."""
+    for code in str(market_codes or "").upper().split(","):
+        suffix = EU_MARKET_SUFFIX.get(code.strip())
+        if suffix:
+            return suffix
+    return None
 
 
 def _get(url: str, timeout: int = 30, session=requests):
@@ -111,47 +122,37 @@ def load_us_universe(session=requests) -> pd.DataFrame:
 
 def _find_column(frame: pd.DataFrame, terms: tuple[str, ...]) -> str | None:
     for col in frame.columns:
-        normalized = re.sub(r"[^a-z0-9ąćęłńóśźż]", "", str(col).lower()).replace("ł", "l").replace("ó", "o").replace("ś", "s").replace("ć", "c").replace("ń", "n").replace("ż", "z").replace("ź", "z").replace("ą", "a").replace("ę", "e")
+        normalized = re.sub(r"[^a-z0-9ąćęłńóśźżぁ-んァ-ンー一-龯]", "", str(col).lower()).replace("ł", "l").replace("ó", "o").replace("ś", "s").replace("ć", "c").replace("ń", "n").replace("ż", "z").replace("ź", "z").replace("ą", "a").replace("ę", "e")
         if any(term in normalized for term in terms):
             return col
     return None
 
 
 def load_gpw_universe(session=requests) -> pd.DataFrame:
-    """Read official GPW Main Market and NewConnect directories."""
+    """Read the complete official GPW Main Market company directory (NewConnect is separate)."""
+    response = _get(GPW_LIST, session=session)
+    row_pattern = re.compile(
+        r'href="spolka\?isin=([A-Z0-9]+)">\s*<strong class="name">\s*(.*?)\s*'
+        r'<span class="grey">\(([^)]*)\)</span>',
+        re.IGNORECASE | re.DOTALL,
+    )
     rows = []
-    for url, venue in ((GPW_LIST, "GPW Main Market"), (NEWCONNECT_LIST, "NewConnect")):
-        response = _get(url, session=session)
-        tables = pd.read_html(StringIO(response.text))
-        matched = False
-        for table in tables:
-            ticker_col = _find_column(table, ("ticker", "skrot", "symbol"))
-            name_col = _find_column(table, ("nazwa", "spolka", "emitent"))
-            if not ticker_col or not name_col:
-                continue
-            matched = True
-            isin_col = _find_column(table, ("isin",))
-            for _, row in table.iterrows():
-                ticker = str(row.get(ticker_col, "")).strip()
-                name = str(row.get(name_col, "")).strip()
-                if not ticker or ticker.lower() == "nan" or not _is_common_equity(name):
-                    continue
-                rows.append({"ticker": ticker.removesuffix(".WA") + ".WA",
-                             "name": name,
-                             "isin": str(row.get(isin_col, "")) if isin_col else "",
-                             "listing_type": "common_equity", "venue": venue})
-            break
-        if not matched:
-            raise ValueError(f"Official GPW directory schema not recognized: {venue}")
-    result = _records(rows, "GPW", "GPW official Main Market + NewConnect directories")
+    for isin, raw_name, ticker in row_pattern.findall(response.text):
+        name = BeautifulSoup(raw_name, "html.parser").get_text(" ", strip=True)
+        ticker = ticker.strip()
+        if not ticker or not name or not _is_common_equity(name):
+            continue
+        rows.append({"ticker": ticker + ".WA", "name": name, "isin": isin,
+                     "listing_type": "common_equity"})
+    result = _records(rows, "GPW", "GPW official Main Market company directory")
     if len(result) < 100:
-        raise ValueError(f"GPW universe unexpectedly small: {len(result)}")
+        raise ValueError(f"GPW Main Market directory unexpectedly small: {len(result)}")
     return result
 
 def load_jpx_universe(session=requests) -> pd.DataFrame:
     """Read JPX's official listed-issues Excel master, retaining domestic common stocks."""
     response = _get(JPX_LIST, session=session)
-    sheets = pd.read_excel(BytesIO(response.content), sheet_name=None, header=None, engine="xlrd")
+    sheets = pd.read_excel(BytesIO(response.content), sheet_name=None, header=None, dtype=str)
     rows = []
     for sheet in sheets.values():
         if sheet.empty:
@@ -214,7 +215,7 @@ def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFram
                 isin = str(row.get(isin_col, "")).strip()
                 ticker = str(row.get(ticker_col, "")).strip()
                 market_code = str(row.get(market_col, "")).strip().upper()
-                suffix = EU_MARKET_SUFFIX.get(market_code)
+                suffix = euronext_yahoo_suffix(market_code)
                 if not suffix or not ticker or not isin or not _is_common_equity(name):
                     continue
                 rows.append({"ticker": ticker + suffix, "name": name, "isin": isin,
@@ -297,11 +298,23 @@ def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
 
 
 def load_europe_universe() -> pd.DataFrame:
-    """Combine the Euronext cash-equity directory and Xetra official share master."""
-    euronext = load_euronext_universe()
+    """Combine official Euronext + Xetra shares; retain Xetra as explicitly partial fallback."""
+    try:
+        euronext = load_euronext_universe()
+    except Exception as exc:
+        # Keep a measurable Xetra subset, but never claim continent-wide coverage.
+        xetra = load_xetra_universe()
+        xetra.attrs["scope_complete"] = False
+        xetra.attrs["scope_error"] = (
+            f"Euronext listing directory unavailable; current Europe universe is Xetra-only: "
+            f"{type(exc).__name__}: {exc}"
+        )
+        return xetra
     xetra = load_xetra_universe()
     combined = pd.concat([euronext, xetra], ignore_index=True)
-    return combined.drop_duplicates("ticker").reset_index(drop=True)
+    combined = combined.drop_duplicates("ticker").reset_index(drop=True)
+    combined.attrs["scope_complete"] = True
+    return combined
 
 def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
     """Load each market independently; never substitute a stale static watchlist."""
@@ -318,6 +331,8 @@ def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.Dat
             if frame.empty:
                 raise ValueError("empty universe")
             universes[market] = frame
+            if frame.attrs.get("scope_complete") is False:
+                errors[market] = frame.attrs.get("scope_error", "partial universe source")
         except Exception as exc:
             errors[market] = f"{type(exc).__name__}: {exc}"
     return universes, errors
@@ -484,7 +499,7 @@ def run(output_dir: str = "coverage-report") -> int:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target_coverage_pct": 80,
-        "scope": "active ordinary/common shares on GPW Main Market + NewConnect, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
+        "scope": "active ordinary/common shares on GPW Main Market, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
         "source_errors": source_errors,
         "markets": {},
         "failures": {},
@@ -496,6 +511,10 @@ def run(output_dir: str = "coverage-report") -> int:
             print(f"COVERAGE {market}: UNIVERSE_UNAVAILABLE — {source_errors.get(market)}")
             continue
         coverage, failures = scan_market(market, universes[market])
+        scope_complete = universes[market].attrs.get("scope_complete", True)
+        coverage["scope_complete"] = bool(scope_complete)
+        if not scope_complete:
+            coverage["target_met"] = False
         report["markets"][market] = coverage
         report["failures"][market] = failures
         print(
@@ -506,6 +525,7 @@ def run(output_dir: str = "coverage-report") -> int:
         )
     report["goal_met"] = (
         len(report["markets"]) == 4
+        and not source_errors
         and all(report["markets"].get(market, {}).get("target_met") for market in
                 ("GPW", "USA", "Europa", "Japonia"))
     )

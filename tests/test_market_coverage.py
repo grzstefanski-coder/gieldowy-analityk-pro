@@ -3,7 +3,9 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from market_coverage import (
-    _is_common_equity, calculate_coverage, extract_symbol_frame,
+    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column,
+    load_gpw_universe, load_jpx_universe, load_europe_universe, load_market_universes,
+    JPX_LIST, euronext_yahoo_suffix,
     load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
 )
 
@@ -14,6 +16,51 @@ class UniverseFilterTests(unittest.TestCase):
             self.assertFalse(_is_common_equity(name))
         self.assertTrue(_is_common_equity("Example Corp Class A Common Stock"))
         self.assertTrue(_is_common_equity("United Parcel Service Inc."))
+
+    def test_euronext_primary_and_growth_mics_map_to_yahoo(self):
+        self.assertEqual(euronext_yahoo_suffix("XPAR"), ".PA")
+        self.assertEqual(euronext_yahoo_suffix("MTAA"), ".MI")
+        self.assertEqual(euronext_yahoo_suffix("XBRU, XAMS"), ".BR")
+        self.assertEqual(euronext_yahoo_suffix("BGEM"), None)
+
+    def test_jpx_japanese_column_labels_are_recognized(self):
+        frame = pd.DataFrame(columns=["コード", "銘柄名", "市場区分"])
+        self.assertEqual(_find_column(frame, ("コード",)), "コード")
+        self.assertEqual(_find_column(frame, ("銘柄名",)), "銘柄名")
+        self.assertEqual(_find_column(frame, ("市場区分",)), "市場区分")
+
+    def test_gpw_loader_parses_official_company_rows(self):
+        rows = []
+        for i in range(100):
+            rows.append(
+                f'<a href="spolka?isin=PL{i:010d}"><strong class="name">'
+                f'Company {i}<span class="grey">(CMP{i})</span></strong></a>'
+            )
+        response = Mock()
+        response.text = "\n".join(rows)
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        result = load_gpw_universe(session=session)
+        self.assertEqual(len(result), 100)
+        self.assertEqual(result.iloc[0]["ticker"], "CMP0.WA")
+        self.assertEqual(result.iloc[0]["isin"], "PL0000000000")
+
+    @patch("market_coverage.pd.read_excel")
+    def test_jpx_loader_reads_current_xlsx_and_keeps_domestic_stocks(self, read_excel):
+        rows = [["Effective Date", "Local Code", "Name (English)", "Section/Products"]]
+        rows.extend([["20261130", str(1000 + i), f"Company {i}", "Prime Market (Domestic Stocks)"] for i in range(500)])
+        read_excel.return_value = {"Issues": pd.DataFrame(rows)}
+        response = Mock()
+        response.content = b"fake-xlsx"
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        result = load_jpx_universe(session=session)
+        self.assertTrue(JPX_LIST.endswith("data_e.xlsx"))
+        self.assertEqual(len(result), 500)
+        self.assertEqual(result.iloc[0]["ticker"], "1000.T")
+        read_excel.assert_called_once()
 
     def test_coverage_threshold_uses_active_listing_denominator(self):
         result = calculate_coverage(1000, 800)
@@ -93,6 +140,25 @@ class BatchScanTests(unittest.TestCase):
         self.assertEqual(result["direction"], "LONG")
         self.assertGreaterEqual(result["score"], 3)
 
+
+
+class EuropeUniverseFallbackTests(unittest.TestCase):
+    @patch("market_coverage.load_euronext_universe", side_effect=ValueError("directory unavailable"))
+    @patch("market_coverage.load_xetra_universe")
+    def test_xetra_fallback_is_marked_partial(self, load_xetra, _load_euronext):
+        load_xetra.return_value = pd.DataFrame({"ticker": ["SAP.DE"]})
+        result = load_europe_universe()
+        self.assertEqual(result["ticker"].tolist(), ["SAP.DE"])
+        self.assertFalse(result.attrs["scope_complete"])
+        self.assertIn("Xetra-only", result.attrs["scope_error"])
+
+    def test_market_loader_surfaces_partial_scope_warning(self):
+        frame = pd.DataFrame({"ticker": ["SAP.DE"]})
+        frame.attrs["scope_complete"] = False
+        frame.attrs["scope_error"] = "Xetra-only partial universe"
+        universes, errors = load_market_universes({"Europa": lambda: frame})
+        self.assertIn("Europa", universes)
+        self.assertIn("Xetra-only", errors["Europa"])
 
 class XetraParserTests(unittest.TestCase):
     def test_extracts_share_name_and_isin(self):
