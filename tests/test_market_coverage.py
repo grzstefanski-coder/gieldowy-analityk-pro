@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from market_coverage import (
-    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column,
+    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column, _get,
     load_gpw_universe, load_jpx_universe, load_europe_universe, load_market_universes,
     JPX_LIST, euronext_yahoo_suffix,
     load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
