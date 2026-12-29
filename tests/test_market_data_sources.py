@@ -22,6 +22,9 @@ class StooqMappingTests(unittest.TestCase):
 
 class StooqCrossCheckTests(unittest.TestCase):
     def setUp(self):
+        self.env_patcher = patch.dict("os.environ", {"STOOQ_API_KEY": "test-key"})
+        self.env_patcher.start()
+        self.addCleanup(self.env_patcher.stop)
         self.primary = pd.DataFrame({
             "Date": [pd.Timestamp("2026-12-28T00:00:00Z")],
             "Close": [100.0],
@@ -34,6 +37,7 @@ class StooqCrossCheckTests(unittest.TestCase):
         response.raise_for_status.return_value = None
         get.return_value = response
         result = cross_check_daily_close("AAPL", self.primary)
+        self.assertEqual(get.call_args.kwargs["params"]["apikey"], "test-key")
         self.assertEqual(result["status"], "verified")
         self.assertAlmostEqual(result["divergence_pct"], 0.498, places=2)
 
@@ -52,6 +56,13 @@ class StooqCrossCheckTests(unittest.TestCase):
         response.raise_for_status.return_value = None
         get.return_value = response
         self.assertEqual(cross_check_daily_close("AAPL", self.primary)["status"], "date_mismatch")
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("market_data_sources.requests.get")
+    def test_missing_api_key_is_reported_without_request(self, get):
+        result = cross_check_daily_close("AAPL", self.primary)
+        self.assertEqual(result["status"], "requires_api_key")
+        get.assert_not_called()
 
     @patch("market_data_sources.requests.get")
     def test_missing_secondary_data_is_reported(self, get):
