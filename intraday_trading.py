@@ -212,6 +212,7 @@ def advance_intraday_portfolio(
 
     # Manage positions from bars strictly newer than the last processed timestamp.
     retained = []
+    closed_tickers = set()
     for pos in current["positions"]:
         ticker = pos["ticker"]
         frame = frames.get(ticker)
@@ -267,6 +268,7 @@ def advance_intraday_portfolio(
             })
             events.append(f"INTRADAY {ticker}: {side} zamknięta {reason}, wynik {pnl:+.2f} PLN")
             closed = True
+            closed_tickers.add(ticker)
             break
         if not closed:
             pos["last_processed_bar"] = frame.iloc[-1]["Date"].isoformat()
@@ -310,7 +312,7 @@ def advance_intraday_portfolio(
             if (age > MAX_ENTRY_SIGNAL_AGE_MINUTES or market not in open_markets
                     or current["halted"]):
                 continue
-            if scored["direction"] == "WAIT":
+            if ticker in closed_tickers or scored["direction"] == "WAIT":
                 continue
             if not _one_minute_confirms((one_minute_histories or {}).get(ticker), scored["direction"], cutoff):
                 events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak potwierdzenia 1m")
