@@ -366,7 +366,7 @@ def advance_paper_portfolio(
             events.append(f"{ticker}: pominięto — brak kursu {currency}/PLN")
             continue
         currency = _currency(ticker)
-        liquidity = liquidity_assessment(frame, currency or "")
+        liquidity = liquidity_assessment(frame.loc[frame["Date"] <= signal_date], currency or "")
         action_check = corporate_action_gap_check(frame.loc[frame["Date"] <= signal_date])
         if not liquidity.get("passed"):
             current["processed_forecast_ids"].append(forecast_id)
