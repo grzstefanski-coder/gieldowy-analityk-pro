@@ -262,6 +262,66 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
         self.assertLess(state["cash"], 2000.0)
         self.assertTrue(any("OTWARCIE" in event for event in events))
 
+
+    def test_pending_signal_is_not_duplicated_when_same_session_is_rescanned(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(breakout=True)
+        state, _ = advance_experimental_portfolio(
+            empty_experimental_state(), {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[-1]["Date"],
+        )
+        state, _ = advance_experimental_portfolio(
+            state, {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[-1]["Date"],
+        )
+        self.assertEqual(len(state["pending_entries"]), 1)
+        self.assertEqual(len(state["processed_sessions"]), 1)
+
+    def test_stop_loss_closes_position_and_books_fee_adjusted_pnl(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(sessions=71)
+        history.loc[70, "Open"] = 110.0
+        history.loc[70, "High"] = 111.0
+        history.loc[70, "Low"] = 105.0
+        history.loc[70, "Close"] = 108.0
+        state = empty_experimental_state()
+        state["cash"] = 1600.0
+        state["positions"] = [{
+            "ticker": "AAPL", "market": "USA", "currency": "USD",
+            "strategy": "TEST", "quantity": 1.0, "entry_price": 100.0,
+            "entry_cost_pln": 400.0, "stop_price": 106.0, "target_price": 120.0,
+            "last_processed_date": history.iloc[69]["Date"].isoformat(),
+            "market_value_pln": 440.0,
+        }]
+        state, events = advance_experimental_portfolio(
+            state, {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[70]["Date"],
+        )
+        self.assertEqual(len(state["positions"]), 0)
+        trade = state["closed_trades"][-1]
+        self.assertEqual(trade["exit_reason"], "STOP")
+        self.assertEqual(trade["exit_price"], 106.0)
+        self.assertAlmostEqual(trade["pnl_pln"], 23.576, places=3)
+        self.assertGreater(state["cash"], 1600.0)
+
+    def test_drawdown_halt_discards_pending_entries_without_opening(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        history = self._history(breakout=True, sessions=71)
+        state = empty_experimental_state()
+        state["halted"] = True
+        state["pending_entries"] = [{
+            "ticker": "AAPL", "market": "USA", "currency": "USD",
+            "signal_date": history.iloc[-2]["Date"].isoformat(),
+            "atr": 1.0, "setup": "BREAKOUT_20D",
+        }]
+        state, events = advance_experimental_portfolio(
+            state, {"AAPL": history}, {"USD": 4.0},
+            as_of=history.iloc[-1]["Date"],
+        )
+        self.assertEqual(state["positions"], [])
+        self.assertEqual(state["pending_entries"], [])
+        self.assertTrue(state["halted"])
+
     def test_experimental_portfolio_is_isolated_and_starts_with_2000_pln(self):
         from paper_trading import empty_experimental_state
         state = empty_experimental_state()
