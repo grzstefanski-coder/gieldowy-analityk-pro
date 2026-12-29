@@ -33,7 +33,7 @@ HORIZON = 10
 UNIVERSE = {
     "GPW": {
         "benchmark": "WIG20.WA", "tz": "Europe/Warsaw",
-        "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA", "CDR.WA", "DNP.WA", "SPL.WA"],
+        "symbols": ["PKN.WA", "KGH.WA", "ALE.WA", "PKO.WA", "PZU.WA", "CDR.WA", "DNP.WA", "EBP.WA"],
     },
     "USA": {
         "benchmark": "^GSPC", "tz": "America/New_York",
