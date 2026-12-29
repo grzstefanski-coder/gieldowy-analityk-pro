@@ -21,6 +21,7 @@ STOP_ATR = 1.5
 TARGET_ATR = 2.0
 MAX_HOLDING_BARS = 24
 MAX_BAR_AGE_MINUTES = 20
+MAX_ENTRY_SIGNAL_AGE_MINUTES = 10
 
 
 def empty_intraday_state() -> dict:
@@ -301,7 +302,7 @@ def advance_intraday_portfolio(
             }
             current["signals"].append(signal)
             current["signals"] = current["signals"][-500:]
-            if (age > MAX_BAR_AGE_MINUTES or market not in open_markets
+            if (age > MAX_ENTRY_SIGNAL_AGE_MINUTES or market not in open_markets
                     or current["halted"]):
                 continue
             if scored["direction"] == "WAIT":
