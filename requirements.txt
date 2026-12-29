@@ -7,3 +7,4 @@ requests>=2.32
 scikit-learn>=1.5
 xlrd>=2.0.1
 beautifulsoup4>=4.12
+exchange-calendars>=4.5
