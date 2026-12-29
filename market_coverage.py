@@ -32,9 +32,9 @@ XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
-    "warrant", "right", "subscription", "preferred", "preference",
+    "warrant", "warrants", "right", "rights", "subscription", "subscriptions", "preferred", "preference",
     "depositary share", "depositary receipt", "unit", "when issued",
-    "when distributed", "bond", "debenture", "note", "certificate",
+    "when distributed", "bond", "debenture", "note", "certificate", "units", "reit", "etp", "etn", "etc",
     "exchange traded fund", " etf", "fund", "trust unit",
 )
 EU_MARKET_SUFFIX = {
@@ -274,7 +274,8 @@ def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
     isin_col = _find_column(frame, ("isin",))
     mnemonic_col = _find_column(frame, ("mnemonic",))
     status_col = _find_column(frame, ("instrumentstatus",))
-    if not isin_col or not mnemonic_col or not status_col:
+    product_status_col = _find_column(frame, ("productstatus",))
+    if not isin_col or not mnemonic_col or not status_col or not product_status_col:
         raise ValueError("Xetra reference CSV schema not recognized")
     rows = []
     for _, row in frame.iterrows():
@@ -282,7 +283,8 @@ def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
         mnemonic = str(row.get(mnemonic_col, "")).strip()
         if isin not in shares_by_isin or not mnemonic:
             continue
-        if str(row.get(status_col, "")).strip().lower() != "active":
+        if (str(row.get(status_col, "")).strip().lower() != "active"
+                or str(row.get(product_status_col, "")).strip().lower() != "active"):
             continue
         rows.append({"ticker": mnemonic.replace(".", "-") + ".DE",
                      "name": shares_by_isin[isin], "isin": isin,
