@@ -29,6 +29,11 @@ class PaperTradingInputGuardrailTests(unittest.TestCase):
             ("SAP.DE", "EUR"),
             ("HSBA.L", "GBP"),
             ("NESN.SW", "CHF"),
+            ("BPOST.BR", "EUR"),
+            ("EDP.LS", "EUR"),
+            ("RYA.IR", "EUR"),
+            ("ENI.MI", "EUR"),
+            ("EQNR.OL", "NOK"),
             ("UNKNOWN.XY", None),
         ]
         for ticker, expected in cases:
