@@ -1,6 +1,8 @@
+import json
+import tempfile
 import unittest
 from unittest.mock import patch
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -59,6 +61,55 @@ class MarketUniverseCoverageTests(unittest.TestCase):
                 self.assertTrue(config["tz"])
                 all_symbols.extend(symbols)
         self.assertEqual(len(all_symbols), len(set(all_symbols)))
+
+
+
+class BroadCoverageCandidateQueueTests(unittest.TestCase):
+    def test_only_fresh_high_score_candidates_are_rotated_into_daily_ml_queue(self):
+        from market_worker import load_coverage_candidates
+        now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        snapshot = {
+            "generated_at": now.isoformat(),
+            "markets": {
+                "USA": {
+                    "fresh_quotes": 90, "scope_complete": True,
+                    "top_candidates": [
+                        {"ticker": "AAA", "direction": "LONG", "score": 5},
+                        {"ticker": "BBB", "direction": "SHORT", "score": 4},
+                        {"ticker": "CCC", "direction": "LONG", "score": 3},
+                        {"ticker": "AAA", "direction": "LONG", "score": 5},
+                    ],
+                },
+                "Europa": {
+                    "fresh_quotes": 50, "scope_complete": False,
+                    "top_candidates": [{"ticker": "SAP.DE", "direction": "LONG", "score": 5}],
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/coverage.json"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(snapshot, handle)
+            result = load_coverage_candidates(path, now_utc=now, per_market=4)
+        self.assertEqual(set(result), {"USA"})
+        self.assertEqual(set(result["USA"]), {"AAA", "BBB"})
+
+    def test_stale_coverage_snapshot_is_ignored(self):
+        from market_worker import load_coverage_candidates
+        now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        snapshot = {
+            "generated_at": (now - timedelta(days=4)).isoformat(),
+            "markets": {"USA": {
+                "fresh_quotes": 90, "scope_complete": True,
+                "top_candidates": [{"ticker": "AAA", "direction": "LONG", "score": 5}],
+            }},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/coverage.json"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(snapshot, handle)
+            result = load_coverage_candidates(path, now_utc=now)
+        self.assertEqual(result, {})
 
 
 class YahooDownloadRetryTests(unittest.TestCase):
