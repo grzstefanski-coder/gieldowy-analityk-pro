@@ -67,7 +67,10 @@ def _get(url: str, timeout: int = 30, session=requests, retries: int = 2):
     for attempt in range(retries + 1):
         try:
             response = session.get(url, timeout=timeout, headers=headers)
-            status = int(getattr(response, "status_code", 200))
+            try:
+                status = int(getattr(response, "status_code", 200))
+            except (TypeError, ValueError, OverflowError):
+                status = 200
             if status == 429 or status >= 500:
                 response.raise_for_status()
                 raise requests.HTTPError(f"Transient HTTP status {status}")
