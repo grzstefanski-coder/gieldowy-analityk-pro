@@ -29,7 +29,7 @@ NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
-    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXLIS%2CXMLI%2CMLXB%2CENXB%2CENXL%2CTNLA%2CTNLB%2CXLDN%2CXESM%2CXMSM%2CXATL%2CVPXB%2CXOSL%2CXOAS%2CMERK"
+    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXDUB%2CXLIS%2CXMIL%2CXMLI%2CMLXB%2CENXB%2CENXL%2CTNLA%2CTNLB%2CXLDN%2CXESM%2CXMSM%2CXATL%2CVPXB%2CXOSL%2CXOAS%2CMERK"
     "&display_datapoints=dp_stocks&display_filters=df_stocks"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
@@ -383,7 +383,7 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
         "instrument_type": frame[type_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
     }
     active_statuses = {"active", "tradable", "trading"}
-    share_types = {"shares", "share", "equity", "equities", "common shares", "common stock"}
+    share_types = {"shares", "share", "cs", "equity", "equities", "common shares", "common stock"}
     for _, row in frame.iterrows():
         isin = str(row.get(isin_col, "")).strip().upper()
         mnemonic = str(row.get(mnemonic_col, "")).strip()
