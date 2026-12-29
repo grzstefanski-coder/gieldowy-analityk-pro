@@ -61,6 +61,8 @@ class MarketUniverseCoverageTests(unittest.TestCase):
                 self.assertTrue(config["tz"])
                 all_symbols.extend(symbols)
         self.assertEqual(len(all_symbols), len(set(all_symbols)))
+        self.assertIn("EBP.WA", UNIVERSE["GPW"]["symbols"])
+        self.assertNotIn("SPL.WA", UNIVERSE["GPW"]["symbols"])
 
 
 
