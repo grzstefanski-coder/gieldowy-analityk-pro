@@ -3,11 +3,56 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from market_coverage import (
-    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column,
+    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column, _get,
     load_gpw_universe, load_jpx_universe, load_europe_universe, load_market_universes,
     JPX_LIST, euronext_yahoo_suffix,
     load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
 )
+
+
+class ListingRequestRetryTests(unittest.TestCase):
+    def test_retries_transient_connection_error_then_succeeds(self):
+        import requests
+        response = Mock(status_code=200)
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.side_effect = [requests.ConnectionError("temporary"), response]
+        with patch("market_coverage.time.sleep"):
+            result = _get("https://example.test/list", session=session)
+        self.assertIs(result, response)
+        self.assertEqual(session.get.call_count, 2)
+
+    def test_does_not_retry_permanent_http_error(self):
+        import requests
+        response = Mock(status_code=404)
+        response.raise_for_status.side_effect = requests.HTTPError(
+            "not found", response=Mock(status_code=404)
+        )
+        session = Mock()
+        session.get.return_value = response
+        with self.assertRaises(requests.HTTPError):
+            _get("https://example.test/missing", session=session)
+        self.assertEqual(session.get.call_count, 1)
+
+    def test_retries_rate_limit_and_server_errors_with_bounded_attempts(self):
+        import requests
+        response = Mock(status_code=503)
+        response.raise_for_status.side_effect = requests.HTTPError(
+            "unavailable", response=Mock(status_code=503)
+        )
+        session = Mock()
+        session.get.return_value = response
+        with patch("market_coverage.time.sleep"):
+            with self.assertRaises(requests.HTTPError):
+                _get("https://example.test/list", session=session, retries=2)
+        self.assertEqual(session.get.call_count, 3)
+
+    def test_rejects_unbounded_request_settings(self):
+        for kwargs in ({"timeout": 0}, {"timeout": float("inf")},
+                       {"retries": -1}, {"retries": 6}, {"retries": True}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    _get("https://example.test/list", session=Mock(), **kwargs)
 
 
 class UniverseFilterTests(unittest.TestCase):
@@ -140,6 +185,35 @@ class QuoteExtractionTests(unittest.TestCase):
 
 
 class BatchScanTests(unittest.TestCase):
+    def test_scan_rejects_invalid_batch_size_and_delay(self):
+        universe = pd.DataFrame({"ticker": ["AAA"]})
+        for kwargs in ({"batch_size": 0}, {"batch_size": True},
+                       {"batch_size": 1001}, {"sleep_seconds": -0.1},
+                       {"sleep_seconds": float("inf")}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    scan_market("USA", universe, downloader=Mock(), **kwargs)
+
+    def test_scan_rejects_universe_without_ticker_column(self):
+        with self.assertRaisesRegex(ValueError, "ticker column"):
+            scan_market("USA", pd.DataFrame({"symbol": ["AAA"]}), downloader=Mock())
+
+    @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
+    def test_scan_ignores_blank_and_duplicate_tickers(self, _cross_check):
+        idx = pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")])
+        columns = pd.MultiIndex.from_product(
+            [["AAA"], ["Open", "High", "Low", "Close", "Volume"]]
+        )
+        raw = pd.DataFrame([[10, 11, 9, 10.5, 100]], index=idx, columns=columns)
+        downloader = Mock(return_value=raw)
+        universe = pd.DataFrame({"ticker": ["AAA", "", None, "AAA", "   "]})
+        result, _failures = scan_market(
+            "USA", universe, downloader=downloader, sleep_seconds=0,
+        )
+        self.assertEqual(result["attempted"], 1)
+        self.assertEqual(result["fresh_quotes"], 1)
+        self.assertEqual(downloader.call_count, 1)
+
     @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
     def test_batch_scan_reports_actual_fresh_quotes(self, _cross_check):
         idx = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=25, freq="B")
@@ -204,6 +278,31 @@ class BatchScanTests(unittest.TestCase):
         self.assertGreaterEqual(result["score"], 3)
 
 
+
+class CoverageStatusReportingTests(unittest.TestCase):
+    def test_partial_market_scope_is_explicit_in_dashboard_snapshot(self):
+        import json
+        import tempfile
+        from market_coverage import run
+
+        europe = pd.DataFrame({"ticker": ["SAP.DE"]})
+        europe.attrs["scope_complete"] = False
+        europe.attrs["scope_error"] = "Xetra unavailable; Euronext-only"
+        coverage = {
+            "active_equities": 1, "fresh_quotes": 1, "coverage_pct": 100.0,
+            "target_pct": 80.0, "target_met": True, "missing_quotes": 0,
+            "top_candidates": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("market_coverage.load_market_universes",
+                       return_value=({"Europa": europe}, {"Europa": "partial"})):
+                with patch("market_coverage.scan_market", return_value=(coverage, [])):
+                    result = run(directory)
+            with open(f"{directory}/dashboard.json", encoding="utf-8") as handle:
+                dashboard = json.load(handle)
+        self.assertEqual(result, 2)
+        self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE")
+        self.assertFalse(dashboard["markets"]["Europa"]["target_met"])
 
 class EuropeUniverseFallbackTests(unittest.TestCase):
     @patch("market_coverage.load_euronext_universe", side_effect=ValueError("directory unavailable"))
