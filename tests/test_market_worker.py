@@ -1026,3 +1026,29 @@ class OOSStrategyBenchmarkWorkerTests(unittest.TestCase):
         self.assertFalse(result["paper_trading_eligible"])
         self.assertEqual(result["oos_signal_count"], 0)
 
+
+
+class ScannerExitCodeTests(unittest.TestCase):
+    def test_isolated_invalid_symbol_does_not_fail_successful_scan(self):
+        from market_worker import scanner_exit_code
+        self.assertEqual(scanner_exit_code(
+            errors=0, added=0, evaluated=0, valid_histories=14, quality_skips=1
+        ), 0)
+
+    def test_scan_fails_when_all_histories_fail_quality_checks(self):
+        from market_worker import scanner_exit_code
+        self.assertEqual(scanner_exit_code(
+            errors=0, added=0, evaluated=0, valid_histories=0, quality_skips=8
+        ), 1)
+
+    def test_operational_errors_still_fail_when_no_useful_work_completed(self):
+        from market_worker import scanner_exit_code
+        self.assertEqual(scanner_exit_code(
+            errors=1, added=0, evaluated=0, valid_histories=0, quality_skips=0
+        ), 1)
+
+    def test_valid_history_does_not_hide_unrelated_operational_errors(self):
+        from market_worker import scanner_exit_code
+        self.assertEqual(scanner_exit_code(
+            errors=1, added=0, evaluated=0, valid_histories=3, quality_skips=0
+        ), 0)
