@@ -224,46 +224,96 @@ def advance_intraday_portfolio(
     current["positions"] = retained
     current["cash"] = round(cash, 4)
 
-    # Mark the most recent completed bar and evaluate a fresh signal once per bar.
+    # Evaluate every newly completed 5m bar since the previous scan. The first
+    # run starts at the latest bar only; backfilled stale bars never create entries.
     for ticker, frame in frames.items():
         market = market_map.get(ticker, "USA")
-        last = frame.iloc[-1]
-        stamp = pd.Timestamp(last["Date"])
-        age = (cutoff - stamp).total_seconds() / 60
-        if age < 0 or age > MAX_BAR_AGE_MINUTES:
-            continue
-        key = f"{ticker}:{stamp.isoformat()}"
-        if current["processed_bars"].get(ticker) == stamp.isoformat():
-            continue
-        current["processed_bars"][ticker] = stamp.isoformat()
-        scored = _score(frame)
-        if scored is None:
-            continue
-        signal = {
-            "ticker": ticker, "market": market, "bar_time": stamp.isoformat(),
-            **scored,
-        }
-        current["signals"].append(signal)
-        current["signals"] = current["signals"][-500:]
-        if market not in open_markets or current["halted"]:
-            continue
-        if scored["direction"] == "WAIT":
-            continue
-        if any(p["ticker"] == ticker for p in current["positions"]):
-            continue
-        if len(current["positions"]) >= MAX_POSITIONS:
-            continue
-        symbol = str(ticker).upper()
-        currency = ("PLN" if symbol.endswith(".WA") else
-                    "JPY" if symbol.endswith(".T") else
-                    "EUR" if symbol.endswith((".DE", ".AS", ".PA")) else
-                    "GBP" if symbol.endswith(".L") else
-                    "CHF" if symbol.endswith(".SW") else "USD")
-        fx = rates.get(currency)
-        if fx is None:
-            events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak świeżego FX")
-            continue
-        equity = _equity(current, marks)
+        previous_stamp = pd.to_datetime(
+            current["processed_bars"].get(ticker), errors="coerce", utc=True
+        )
+        if pd.isna(previous_stamp):
+            candidate_indices = [len(frame) - 1]
+        else:
+            candidate_indices = [
+                idx for idx, value in enumerate(frame["Date"])
+                if value > previous_stamp
+            ]
+        for bar_index in candidate_indices:
+            stamp = pd.Timestamp(frame.iloc[bar_index]["Date"])
+            age = (cutoff - stamp).total_seconds() / 60
+            if age < 0:
+                continue
+            current["processed_bars"][ticker] = stamp.isoformat()
+            prefix = frame.iloc[:bar_index + 1]
+            if len(prefix) < 35:
+                continue
+            scored = _score(prefix)
+            if scored is None:
+                continue
+            signal = {
+                "ticker": ticker, "market": market, "bar_time": stamp.isoformat(),
+                **scored,
+                "confidence_note": "heurystyczna zgodność reguł, nie skalibrowane prawdopodobieństwo",
+            }
+            current["signals"].append(signal)
+            current["signals"] = current["signals"][-500:]
+            if (age > MAX_BAR_AGE_MINUTES or market not in open_markets
+                    or current["halted"]):
+                continue
+            if scored["direction"] == "WAIT":
+                continue
+            if any(p["ticker"] == ticker for p in current["positions"]):
+                continue
+            if len(current["positions"]) >= MAX_POSITIONS:
+                continue
+            symbol = str(ticker).upper()
+            currency = ("PLN" if symbol.endswith(".WA") else
+                        "JPY" if symbol.endswith(".T") else
+                        "EUR" if symbol.endswith((".DE", ".AS", ".PA")) else
+                        "GBP" if symbol.endswith(".L") else
+                        "CHF" if symbol.endswith(".SW") else "USD")
+            fx = rates.get(currency)
+            if fx is None:
+                events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak świeżego FX")
+                continue
+            equity = _equity(current, marks)
+            exposure = sum(float(p["allocated_pln"]) for p in current["positions"])
+            allocation = min(equity * MAX_POSITION_EQUITY,
+                             max(0.0, equity * MAX_TOTAL_EXPOSURE - exposure),
+                             float(current["cash"]))
+            stop_distance = float(scored["atr"]) * STOP_ATR
+            risk_budget = equity * RISK_PER_TRADE
+            qty_by_risk = risk_budget / max(stop_distance * fx, 1e-9)
+            qty_by_alloc = allocation / max(float(scored["close"]) * fx, 1e-9)
+            qty = min(qty_by_risk, qty_by_alloc)
+            if qty <= 0 or not np.isfinite(qty):
+                continue
+            side = scored["direction"]
+            raw_entry = float(scored["close"])
+            entry = raw_entry * (1 + SLIPPAGE_RATE if side == "LONG" else 1 - SLIPPAGE_RATE)
+            notional = qty * entry * fx
+            fee = notional * FEE_RATE
+            cost = notional + fee
+            if cost > float(current["cash"]) + 1e-8:
+                continue
+            stop = entry - stop_distance if side == "LONG" else entry + stop_distance
+            target_distance = float(scored["atr"]) * TARGET_ATR
+            target = entry + target_distance if side == "LONG" else entry - target_distance
+            if stop <= 0 or target <= 0:
+                continue
+            position = {
+                "ticker": ticker, "market": market, "side": side,
+                "entry_date": stamp.isoformat(), "entry_price": entry, "quantity": round(qty, 8),
+                "fx_pln": fx, "allocated_pln": round(notional, 4),
+                "entry_fee_pln": round(fee, 4), "stop_price": stop, "target_price": target,
+                "atr_at_entry": scored["atr"], "bars_held": 0,
+                "last_processed_bar": stamp.isoformat(), "confidence": scored["confidence"],
+                "status": "OPEN",
+            }
+            current["positions"].append(position)
+            current["cash"] = round(float(current["cash"]) - cost, 4)
+            events.append(f"INTRADAY {ticker}: OTWARCIE {side} po {entry:.4f}; score={scored['confidence']:.0%}")
+    equity = _equity(current, marks)
         exposure = sum(float(p["allocated_pln"]) for p in current["positions"])
         allocation = min(equity * MAX_POSITION_EQUITY,
                          max(0.0, equity * MAX_TOTAL_EXPOSURE - exposure),
