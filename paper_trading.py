@@ -226,6 +226,7 @@ def advance_paper_portfolio(
         if frame.empty:
             continue
         frames[str(ticker).upper()] = frame
+        currency = _currency(ticker)
         fx = rates.get(currency)
         if fx:
             last = frame.iloc[-1]
