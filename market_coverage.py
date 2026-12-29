@@ -396,8 +396,14 @@ def extract_symbol_frame(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
     if not required.issubset(frame.columns):
         return pd.DataFrame()
     out = frame.loc[:, ["Open", "High", "Low", "Close", "Volume"]].copy()
-    out = out.apply(pd.to_numeric, errors="coerce").dropna()
+    out = out.apply(pd.to_numeric, errors="coerce")
+    # Reject NaN/inf, duplicate timestamps and malformed candles before they
+    # can inflate quote coverage or contaminate technical pre-screen results.
+    out = out.replace([float("inf"), float("-inf")], pd.NA).dropna()
+    out = out.sort_index(kind="stable")
+    out = out.loc[~out.index.duplicated(keep="last")]
     out = out[(out[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]
+    out = out[out["Volume"] >= 0]
     out = out[out["High"] >= out[["Open", "Close", "Low"]].max(axis=1)]
     out = out[out["Low"] <= out[["Open", "Close", "High"]].min(axis=1)]
     return out
