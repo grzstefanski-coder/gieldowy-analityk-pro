@@ -3,7 +3,8 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from market_coverage import (
-    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column, load_jpx_universe, JPX_LIST,
+    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column,
+    load_gpw_universe, load_jpx_universe, JPX_LIST,
     load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
 )
 
@@ -21,10 +22,27 @@ class UniverseFilterTests(unittest.TestCase):
         self.assertEqual(_find_column(frame, ("銘柄名",)), "銘柄名")
         self.assertEqual(_find_column(frame, ("市場区分",)), "市場区分")
 
+    def test_gpw_loader_parses_official_company_rows(self):
+        rows = []
+        for i in range(100):
+            rows.append(
+                f'<a href="spolka?isin=PL{i:010d}"><strong class="name">'
+                f'Company {i}<span class="grey">(CMP{i})</span></strong></a>'
+            )
+        response = Mock()
+        response.text = "\n".join(rows)
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        result = load_gpw_universe(session=session)
+        self.assertEqual(len(result), 100)
+        self.assertEqual(result.iloc[0]["ticker"], "CMP0.WA")
+        self.assertEqual(result.iloc[0]["isin"], "PL0000000000")
+
     @patch("market_coverage.pd.read_excel")
     def test_jpx_loader_reads_current_xlsx_and_keeps_domestic_stocks(self, read_excel):
-        rows = [["コード", "銘柄名", "市場・商品区分"]]
-        rows.extend([[str(1000 + i), f"Company {i}", "株式"] for i in range(500)])
+        rows = [["Effective Date", "Local Code", "Name (English)", "Section/Products"]]
+        rows.extend([["20261130", str(1000 + i), f"Company {i}", "Prime Market (Domestic Stocks)"] for i in range(500)])
         read_excel.return_value = {"Issues": pd.DataFrame(rows)}
         response = Mock()
         response.content = b"fake-xlsx"
@@ -32,7 +50,7 @@ class UniverseFilterTests(unittest.TestCase):
         session = Mock()
         session.get.return_value = response
         result = load_jpx_universe(session=session)
-        self.assertTrue(JPX_LIST.endswith("data_j.xlsx"))
+        self.assertTrue(JPX_LIST.endswith("data_e.xlsx"))
         self.assertEqual(len(result), 500)
         self.assertEqual(result.iloc[0]["ticker"], "1000.T")
         read_excel.assert_called_once()
