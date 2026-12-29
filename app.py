@@ -694,8 +694,9 @@ with tab_portfolio:
                 st.divider()
                 st.markdown("### ⚡ Autonomiczny portfel INTRADAY — świece 5-minutowe")
                 st.caption(
-                    "Oddzielny portfel symulowany 2 000 zł. Prognozuje LONG/SHORT na podstawie EMA 9/21, "
-                    "VWAP, RSI, wolumenu i wybicia. Uwzględnia prowizję i poślizg; dane Yahoo Finance "
+                    "Oddzielny portfel symulowany 2 000 zł. Analiza 1m (potwierdzenie), 5m (sygnał), "
+                    "15m i 60m (zgodność trendu); EMA 9/21, VWAP, RSI, wolumen i wybicia. "
+                    "Uwzględnia prowizję i poślizg; dane Yahoo Finance "
                     "mogą być opóźnione. Decyzje tylko na zamkniętych świecach."
                 )
                 intra_cash = float(intraday.get("cash", 2000) or 0)
