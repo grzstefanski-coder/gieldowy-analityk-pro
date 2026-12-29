@@ -426,11 +426,6 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
             if len(frame) < 1:
                 failures.append({"ticker": ticker, "reason": "brak_prawidlowego_OHLCV"})
                 continue
-            if len(frame) >= 60:
-                analysis_ready.add(ticker)
-                candidate = score_daily_setup(frame, ticker)
-                if candidate:
-                    candidates.append(candidate)
             last = pd.Timestamp(frame.index[-1])
             last = last.tz_localize("UTC") if last.tzinfo is None else last.tz_convert("UTC")
             age_days = (asof - last).total_seconds() / 86400
@@ -438,6 +433,11 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
                 failures.append({"ticker": ticker, "reason": "notowanie_nieaktualne"})
                 continue
             valid.add(ticker)
+            if len(frame) >= 60:
+                analysis_ready.add(ticker)
+                candidate = score_daily_setup(frame, ticker)
+                if candidate:
+                    candidates.append(candidate)
             # Independent Stooq cross-check on a deterministic sample per market.
             if secondary["checked"] < 20:
                 sample = frame.reset_index().rename(columns={"index": "Date"})
