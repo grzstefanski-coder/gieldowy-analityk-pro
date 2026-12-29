@@ -97,6 +97,25 @@ class BroadCoverageCandidateQueueTests(unittest.TestCase):
         self.assertEqual(set(result["USA"]), {"AAA", "BBB"})
         self.assertEqual(result["Europa"], ["SAP.DE"])
 
+    def test_candidate_queue_rejects_unbounded_rotation_and_snapshot_age(self):
+        from market_worker import load_coverage_candidates
+        now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        snapshot = {
+            "generated_at": now.isoformat(),
+            "markets": {"USA": {
+                "fresh_quotes": 90, "scope_complete": True,
+                "top_candidates": [{"ticker": "AAA", "direction": "LONG", "score": 5}],
+            }},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = f"{directory}/coverage.json"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(snapshot, handle)
+            self.assertEqual(load_coverage_candidates(path, now_utc=now, per_market=21), {})
+            self.assertEqual(load_coverage_candidates(path, now_utc=now, per_market=True), {})
+            self.assertEqual(load_coverage_candidates(path, now_utc=now, max_age_hours=169), {})
+            self.assertEqual(load_coverage_candidates(path, now_utc=now, max_age_hours=float("inf")), {})
+
     def test_stale_coverage_snapshot_is_ignored(self):
         from market_worker import load_coverage_candidates
         now = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
