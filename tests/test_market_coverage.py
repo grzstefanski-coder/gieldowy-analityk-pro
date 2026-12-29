@@ -62,6 +62,22 @@ class UniverseFilterTests(unittest.TestCase):
         self.assertEqual(result.iloc[0]["ticker"], "1000.T")
         read_excel.assert_called_once()
 
+    @patch("market_coverage.pd.read_excel")
+    def test_jpx_loader_accepts_numeric_codes_and_segment_product_labels(self, read_excel):
+        rows = [["Effective Date", "Local Code", "Name (English)", "Section/Products"]]
+        rows.extend([
+            ["20261130", "13010.0", "KYOKUYO CO.,LTD.", "Prime Market"],
+            ["20261130", "13050", "Example ETF", "ETFs"],
+        ])
+        read_excel.return_value = {"Issues": pd.DataFrame(rows)}
+        response = Mock()
+        response.content = b"fake-xlsx"
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        result = load_jpx_universe(session=session)
+        self.assertEqual(result["ticker"].tolist(), ["13010.T"])
+
     def test_coverage_threshold_uses_active_listing_denominator(self):
         result = calculate_coverage(1000, 800)
         self.assertEqual(result["required_quotes"], 800)
@@ -175,6 +191,17 @@ class EuropeUniverseFallbackTests(unittest.TestCase):
         self.assertIn("Xetra-only", errors["Europa"])
 
 class XetraParserTests(unittest.TestCase):
+    def test_extracts_current_unumbered_share_row_format(self):
+        html = """
+        <div>Shares</div>
+        <h3>029 GROUP SE INH O.N. (EUR)</h3>
+        <div>ISIN: DE000A2LQ2D0</div>
+        <div>CCP eligible</div>
+        <div>Market: XETR</div>
+        """
+        rows = _parse_xetra_share_page(html)
+        self.assertEqual(rows, [{"name": "029 GROUP SE INH O.N.", "isin": "DE000A2LQ2D0"}])
+
     def test_extracts_share_name_and_isin(self):
         html = """
         <div>1. Shares</div>
