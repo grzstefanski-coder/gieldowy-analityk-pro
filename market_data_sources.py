@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from io import StringIO
 import math
+import os
 
 import pandas as pd
 import requests
@@ -41,6 +42,9 @@ def cross_check_daily_close(symbol: str, primary: pd.DataFrame,
     mapped = stooq_symbol(symbol)
     if mapped is None:
         return {"status": "not_supported", "provider": "Stooq"}
+    api_key = os.environ.get("STOOQ_API_KEY", "").strip()
+    if not api_key:
+        return {"status": "requires_api_key", "provider": "Stooq", "symbol": mapped}
     if not isinstance(primary, pd.DataFrame) or primary.empty or not {"Date", "Close"}.issubset(primary.columns):
         return {"status": "primary_invalid", "provider": "Stooq"}
     try:
@@ -50,7 +54,7 @@ def cross_check_daily_close(symbol: str, primary: pd.DataFrame,
             return {"status": "primary_invalid", "provider": "Stooq"}
         response = requests.get(
             "https://stooq.com/q/d/l/",
-            params={"s": mapped, "i": "d"},
+            params={"s": mapped, "i": "d", "apikey": api_key},
             headers={"User-Agent": "GieldowyAnalitykPRO/1.0"},
             timeout=timeout,
         )
