@@ -698,7 +698,7 @@ def has_forecast_for_session(forecasts: list[dict], symbol: str,
 def scanner_exit_code(errors: int, added: int, evaluated: int,
                       valid_histories: int, quality_skips: int) -> int:
     """Fail on operational errors or when every scanned history fails quality checks."""
-    if errors and not (added or evaluated or valid_histories):
+    if errors and not (added or evaluated):
         return 1
     if quality_skips and not valid_histories:
         return 1
