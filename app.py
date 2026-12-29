@@ -689,6 +689,48 @@ with tab_portfolio:
                         "limity: 4 pozycje, 15% kapitału na pozycję, 50% ekspozycji łącznie, "
                         "ryzyko 0,5% kapitału na transakcję."
                     )
+
+                intraday = forward_state.get("intraday_portfolio") or {}
+                st.divider()
+                st.markdown("### ⚡ Autonomiczny portfel INTRADAY — świece 5-minutowe")
+                st.caption(
+                    "Oddzielny portfel symulowany 2 000 zł. Prognozuje LONG/SHORT na podstawie EMA 9/21, "
+                    "VWAP, RSI, wolumenu i wybicia. Uwzględnia prowizję i poślizg; dane Yahoo Finance "
+                    "mogą być opóźnione. Decyzje tylko na zamkniętych świecach."
+                )
+                intra_cash = float(intraday.get("cash", 2000) or 0)
+                intra_equity = float(intraday.get("equity_pln", intra_cash) or 0)
+                intra_positions = intraday.get("positions", [])
+                intra_closed = intraday.get("closed_trades", [])
+                intra_signals = intraday.get("signals", [])
+                q1, q2, q3, q4, q5 = st.columns(5)
+                q1.metric("Kapitał netto", f"{intra_equity:,.2f} zł")
+                q2.metric("Gotówka", f"{intra_cash:,.2f} zł")
+                q3.metric("Otwarte", str(len(intra_positions)))
+                q4.metric("Zamknięte", str(len(intra_closed)))
+                q5.metric("Sygnały", str(len(intra_signals)))
+                q6, q7 = st.columns(2)
+                q6.metric("Wynik od startu", f"{intra_equity - float(intraday.get('starting_cash', 2000) or 2000):+,.2f} zł")
+                q7.metric("Obsunięcie", f"{float(intraday.get('drawdown_pct', 0) or 0):.2f}%")
+                if intraday.get("halted"):
+                    st.error("Portfel intraday zablokował nowe wejścia po obsunięciu 10%.")
+                if intra_positions:
+                    st.markdown("**Otwarte pozycje intraday**")
+                    st.dataframe(pd.DataFrame(intra_positions), width="stretch", hide_index=True)
+                if intra_signals:
+                    st.markdown("**Ostatnie prognozy kierunku (5m)**")
+                    st.dataframe(pd.DataFrame(intra_signals).tail(30).iloc[::-1], width="stretch", hide_index=True)
+                if intra_closed:
+                    st.markdown("**Ostatnie zamknięte transakcje intraday**")
+                    intra_closed_frame = pd.DataFrame(intra_closed)
+                    if "exit_date" in intra_closed_frame:
+                        intra_closed_frame = intra_closed_frame.sort_values("exit_date", ascending=False)
+                    st.dataframe(intra_closed_frame.head(30), width="stretch", hide_index=True)
+                st.caption(
+                    "Limity intraday: maks. 2 pozycje, 15% kapitału na pozycję, 50% ekspozycji, "
+                    "ryzyko 0,5% na transakcję, stop 1,5 ATR, cel 2 ATR, maks. 24 świece (ok. 2 godz.). "
+                    "Po obsunięciu 10% nowe wejścia są blokowane."
+                )
             else:
                 st.info("Portfel autonomiczny zostanie utworzony przez skaner po wykonaniu migracji Supabase.")
         except (requests.RequestException, ValueError, TypeError) as exc:
