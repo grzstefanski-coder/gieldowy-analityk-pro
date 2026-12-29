@@ -66,9 +66,11 @@ class UniverseFilterTests(unittest.TestCase):
     def test_jpx_loader_accepts_numeric_codes_and_segment_product_labels(self, read_excel):
         rows = [["Effective Date", "Local Code", "Name (English)", "Section/Products"]]
         rows.extend([
-            ["20261130", "13010.0", "KYOKUYO CO.,LTD.", "Prime Market"],
-            ["20261130", "13050", "Example ETF", "ETFs"],
+            ["20261130", "13010.0" if i == 0 else str(13010 + i),
+             "KYOKUYO CO.,LTD." if i == 0 else f"Company {i}", "Prime Market"]
+            for i in range(500)
         ])
+        rows.append(["20261130", "99990", "Example ETF", "ETFs"])
         read_excel.return_value = {"Issues": pd.DataFrame(rows)}
         response = Mock()
         response.content = b"fake-xlsx"
@@ -76,7 +78,8 @@ class UniverseFilterTests(unittest.TestCase):
         session = Mock()
         session.get.return_value = response
         result = load_jpx_universe(session=session)
-        self.assertEqual(result["ticker"].tolist(), ["13010.T"])
+        self.assertEqual(len(result), 500)
+        self.assertEqual(result.iloc[0]["ticker"], "13010.T")
 
     def test_coverage_threshold_uses_active_listing_denominator(self):
         result = calculate_coverage(1000, 800)
