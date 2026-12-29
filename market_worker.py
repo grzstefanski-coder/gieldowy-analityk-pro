@@ -851,6 +851,7 @@ def run() -> int:
         if isinstance(item, dict) and item.get("ticker")
     }
     histories_for_paper = {}
+    eligible_experimental_signal_tickers = set()
     added = updated = evaluated = errors = 0
     for market in UNIVERSE:
         market_active = market in active_set
@@ -911,6 +912,9 @@ def run() -> int:
                     print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
                     errors += 1
                     continue
+                # Only a market whose local close window is active may create new
+                # experimental signals. Pending fills/exits still use all fresh histories.
+                eligible_experimental_signal_tickers.add(symbol.upper())
                 latest_session = pd.Timestamp(hist.iloc[-1]["Date"]).date()
                 existing = next((
                     x for x in reversed(forecasts)
@@ -1080,8 +1084,28 @@ def run() -> int:
         experimental_state = next_paper_state.get("experimental_portfolio")
         if not isinstance(experimental_state, dict):
             experimental_state = empty_experimental_state()
+        # Remove signals mistakenly generated from today's still-forming daily
+        # candle by the earlier implementation. Preserve prior-session signals.
+        retained_pending = []
+        for pending_signal in experimental_state.get("pending_entries", []):
+            pending_market = pending_signal.get("market")
+            market_cfg = UNIVERSE.get(pending_market, {})
+            pending_date = pd.to_datetime(pending_signal.get("signal_date"), errors="coerce", utc=True)
+            local_today = datetime.now(timezone.utc).astimezone(
+                ZoneInfo(market_cfg.get("tz", "UTC"))
+            ).date()
+            if (pending_market not in active_set and not pd.isna(pending_date)
+                    and pending_date.date() == local_today):
+                print(
+                    f"EXP ODRZUCENIE: {pending_signal.get('ticker')} — sygnał z niezamkniętej sesji "
+                    f"{pending_market} ({pending_date.date()})"
+                )
+                continue
+            retained_pending.append(pending_signal)
+        experimental_state["pending_entries"] = retained_pending
         experimental_state, experimental_events = advance_experimental_portfolio(
-            experimental_state, histories_for_paper, fx_rates
+            experimental_state, histories_for_paper, fx_rates,
+            signal_tickers=eligible_experimental_signal_tickers,
         )
         next_paper_state["experimental_portfolio"] = experimental_state
         paper_events.extend(experimental_events)
