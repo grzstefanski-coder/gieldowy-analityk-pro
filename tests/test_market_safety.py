@@ -4,6 +4,7 @@ import pandas as pd
 from market_safety import (
     liquidity_assessment, update_daily_loss_guard,
     corporate_action_gap_check, exchange_session_open,
+    exchange_calendar_for_ticker, exchange_timezone_for_ticker,
 )
 
 
@@ -51,6 +52,24 @@ class CorporateActionGuardTests(unittest.TestCase):
 class ExchangeCalendarTests(unittest.TestCase):
     def test_unknown_market_returns_unavailable(self):
         self.assertIsNone(exchange_session_open("unknown", pd.Timestamp("2026-12-29T12:00:00Z")))
+
+    def test_european_tickers_resolve_to_their_own_exchange_calendar(self):
+        cases = {
+            "SAP.DE": ("XETR", "Europe/Berlin"), "ASML.AS": ("XAMS", "Europe/Amsterdam"),
+            "MC.PA": ("XPAR", "Europe/Paris"), "BPOST.BR": ("XBRU", "Europe/Brussels"),
+            "EDP.LS": ("XLIS", "Europe/Lisbon"), "RYA.IR": ("XDUB", "Europe/Dublin"),
+            "ENI.MI": ("XMIL", "Europe/Rome"), "EQNR.OL": ("XOSL", "Europe/Oslo"),
+            "HSBA.L": ("XLON", "Europe/London"), "NESN.SW": ("XSWX", "Europe/Zurich"),
+        }
+        for ticker, expected in cases.items():
+            with self.subTest(ticker=ticker):
+                self.assertEqual(exchange_calendar_for_ticker("Europa", ticker), expected[0])
+                self.assertEqual(exchange_timezone_for_ticker("Europa", ticker), expected[1])
+
+    def test_non_european_calendar_mapping_is_stable(self):
+        self.assertEqual(exchange_calendar_for_ticker("USA", "AAPL"), "XNYS")
+        self.assertEqual(exchange_calendar_for_ticker("Japonia", "8031.T"), "XTKS")
+        self.assertEqual(exchange_calendar_for_ticker("GPW", "PKN.WA"), "XWAR")
 
 
 if __name__ == "__main__":
