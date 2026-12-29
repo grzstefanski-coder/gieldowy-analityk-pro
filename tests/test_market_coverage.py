@@ -1,0 +1,64 @@
+import unittest
+from unittest.mock import Mock, patch
+import pandas as pd
+
+from market_coverage import (
+    _is_common_equity, calculate_coverage, extract_symbol_frame,
+    load_us_universe, scan_market,
+)
+
+
+class UniverseFilterTests(unittest.TestCase):
+    def test_excludes_non_common_instruments(self):
+        for name in ("ABC Warrant", "ABC Preferred Stock", "ABC ETF", "ABC Bond"):
+            self.assertFalse(_is_common_equity(name))
+        self.assertTrue(_is_common_equity("Example Corp Class A Common Stock"))
+
+    def test_coverage_threshold_uses_active_listing_denominator(self):
+        result = calculate_coverage(1000, 800)
+        self.assertEqual(result["required_quotes"], 800)
+        self.assertTrue(result["target_met"])
+        self.assertFalse(calculate_coverage(1000, 799)["target_met"])
+        self.assertFalse(calculate_coverage(0, 0)["target_met"])
+
+
+class QuoteExtractionTests(unittest.TestCase):
+    def test_extracts_one_ticker_from_multiindex(self):
+        columns = pd.MultiIndex.from_product(
+            [["AAA", "BBB"], ["Open", "High", "Low", "Close", "Volume"]]
+        )
+        raw = pd.DataFrame([[10, 11, 9, 10.5, 100, 20, 21, 19, 20.5, 200]] * 25,
+                           index=pd.date_range("2026-01-01", periods=25, tz="UTC"),
+                           columns=columns)
+        result = extract_symbol_frame(raw, "AAA")
+        self.assertEqual(len(result), 25)
+        self.assertEqual(float(result["Close"].iloc[-1]), 10.5)
+
+    def test_extracts_single_ticker_frame(self):
+        raw = pd.DataFrame(
+            {"Open": [10] * 25, "High": [11] * 25, "Low": [9] * 25,
+             "Close": [10.5] * 25, "Volume": [100] * 25},
+            index=pd.date_range("2026-01-01", periods=25, tz="UTC"))
+        self.assertEqual(len(extract_symbol_frame(raw, "AAA")), 25)
+
+
+class BatchScanTests(unittest.TestCase):
+    def test_batch_scan_reports_actual_fresh_quotes(self):
+        idx = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=25, freq="B")
+        columns = pd.MultiIndex.from_product(
+            [["AAA", "BBB"], ["Open", "High", "Low", "Close", "Volume"]]
+        )
+        raw = pd.DataFrame([[10, 11, 9, 10.5, 100, 20, 21, 19, 20.5, 200]] * 25,
+                           index=idx, columns=columns)
+        downloader = Mock(return_value=raw)
+        universe = pd.DataFrame({"ticker": ["AAA", "BBB"]})
+        result, failures = scan_market("USA", universe, batch_size=10,
+                                       downloader=downloader, sleep_seconds=0)
+        self.assertEqual(result["fresh_quotes"], 2)
+        self.assertEqual(result["coverage_pct"], 100.0)
+        self.assertTrue(result["target_met"])
+        self.assertEqual(failures, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
