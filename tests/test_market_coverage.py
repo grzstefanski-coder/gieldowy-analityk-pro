@@ -103,7 +103,7 @@ class UniverseFilterTests(unittest.TestCase):
         session.get.return_value = response
         result = load_jpx_universe(session=session)
         self.assertTrue(JPX_LIST.endswith("data_e.xlsx"))
-        self.assertEqual(len(result), 500)
+        self.assertEqual(len(result), 501)
         self.assertEqual(result.iloc[0]["ticker"], "1000.T")
         read_excel.assert_called_once()
 
@@ -385,6 +385,7 @@ class XetraReferenceCsvTests(unittest.TestCase):
             for i in range(500)
         ]
         records.extend([
+            "Active;Active;Additional CS Company;DE0000000503;CSCO;XETR;XETR;XETR;EUR;CS",
             "Active;Active;Example ETF;IE0000000001;ETF1;XETR;XETR;XETR;EUR;ETFs",
             "Published;Active;Pending Company;DE0000000501;PEND;XETR;XETR;XETR;EUR;Shares",
             "Active;Pending deletion;Old Company;DE0000000502;OLD;XETR;XETR;XETR;EUR;Shares",
