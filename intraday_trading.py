@@ -30,7 +30,8 @@ def empty_intraday_state() -> dict:
         "starting_cash": INITIAL_CASH_PLN, "cash": INITIAL_CASH_PLN,
         "equity_pln": INITIAL_CASH_PLN, "peak_equity": INITIAL_CASH_PLN,
         "positions": [], "closed_trades": [], "signals": [],
-        "processed_bars": {}, "halted": False, "updated_at": None,
+        "processed_bars": {}, "learning_log": [], "learning_summary": {},
+        "halted": False, "updated_at": None,
     }
 
 
@@ -161,6 +162,74 @@ def _equity(state: dict, marks: dict[str, float]) -> float:
     return total
 
 
+def update_intraday_learning(state: dict) -> dict:
+    """Create idempotent descriptive reviews; never change live strategy parameters."""
+    if not isinstance(state, dict):
+        raise ValueError("intraday state must be an object")
+    log = state.setdefault("learning_log", [])
+    closed = state.get("closed_trades", [])
+    if not isinstance(log, list) or not isinstance(closed, list):
+        raise ValueError("intraday learning data is malformed")
+    reviewed = {str(item.get("trade_id")) for item in log if isinstance(item, dict)}
+    for trade in closed:
+        if not isinstance(trade, dict):
+            continue
+        trade_id = str(trade.get("trade_id") or "")
+        if not trade_id:
+            trade_id = "|".join(str(trade.get(key, "")) for key in
+                                ("ticker", "side", "entry_date", "exit_date", "exit_reason"))
+            trade["trade_id"] = trade_id
+        if trade_id in reviewed:
+            continue
+        try:
+            pnl = float(trade.get("pnl_pln", 0))
+        except (TypeError, ValueError):
+            pnl = 0.0
+        outcome = "WIN" if pnl > 0 else ("LOSS" if pnl < 0 else "BREAKEVEN")
+        reason = str(trade.get("exit_reason", "UNKNOWN"))
+        if outcome == "WIN":
+            lesson = "Dodatni wynik netto po kosztach; obserwuj, czy przewaga powtarza się na większej próbie."
+        elif reason == "STOP":
+            lesson = "Stop-loss został aktywowany; sprawdź jakość wejścia i zgodność trendów, bez automatycznego luzowania stopa."
+        elif reason == "TIME_EXIT":
+            lesson = "Momentum nie utrzymało się do limitu czasu; oceniaj selekcję wejść i koszty."
+        else:
+            lesson = "Ujemny wynik netto; traktuj go jako obserwację, nie dowód przyczyny."
+        log.append({
+            "trade_id": trade_id, "ticker": trade.get("ticker"),
+            "side": trade.get("side"), "market": trade.get("market"),
+            "outcome": outcome, "exit_reason": reason,
+            "pnl_pln": round(pnl, 4), "return_pct": trade.get("return_pct"),
+            "lesson": lesson, "parameter_change": False,
+        })
+        reviewed.add(trade_id)
+    pnl_values = [float(t.get("pnl_pln", 0) or 0) for t in closed if isinstance(t, dict)]
+    wins = [value for value in pnl_values if value > 0]
+    losses = [value for value in pnl_values if value < 0]
+    by_side = {}
+    for side in ("LONG", "SHORT"):
+        values = [float(t.get("pnl_pln", 0) or 0) for t in closed
+                  if isinstance(t, dict) and t.get("side") == side]
+        if values:
+            by_side[side] = {
+                "trades": len(values),
+                "win_rate_pct": round(sum(v > 0 for v in values) / len(values) * 100, 2),
+                "net_pnl_pln": round(sum(values), 4),
+            }
+    state["learning_summary"] = {
+        "reviewed_trades": len(log), "closed_trades": len(pnl_values),
+        "wins": len(wins), "losses": len(losses),
+        "win_rate_pct": round(len(wins) / len(pnl_values) * 100, 2) if pnl_values else None,
+        "net_pnl_pln": round(sum(pnl_values), 4),
+        "average_win_pln": round(float(np.mean(wins)), 4) if wins else None,
+        "average_loss_pln": round(float(np.mean(losses)), 4) if losses else None,
+        "by_side": by_side,
+        "assessment": "DESCRIPTIVE_ONLY" if len(pnl_values) < 20 else "ELIGIBLE_FOR_SHADOW_REVIEW",
+        "parameter_change": False,
+    }
+    return state
+
+
 def advance_intraday_portfolio(
     state: dict | None, histories: dict[str, pd.DataFrame],
     fx_rates: dict[str, float], markets_open: set[str] | None = None,
@@ -261,7 +330,8 @@ def advance_intraday_portfolio(
             else:
                 cash += qty * entry_px * fx + gross - exit_fee
             current["closed_trades"].append({
-                **pos, "exit_date": bar["Date"].isoformat(), "exit_price": exit_px,
+                **pos, "trade_id": f"{ticker}|{side}|{pos.get('entry_date')}|{bar['Date'].isoformat()}",
+                "exit_date": bar["Date"].isoformat(), "exit_price": exit_px,
                 "exit_fee_pln": round(exit_fee, 4), "pnl_pln": round(pnl, 4),
                 "return_pct": round(pnl / max(float(pos["allocated_pln"]), 1e-9) * 100, 4),
                 "exit_reason": reason, "status": "CLOSED",
@@ -377,5 +447,6 @@ def advance_intraday_portfolio(
         current["halted"] = True
         events.append("INTRADAY: blokada nowych wejść po obsunięciu 10%.")
     current["cash"] = round(float(current["cash"]), 4)
+    update_intraday_learning(current)
     current["updated_at"] = cutoff.isoformat()
     return current, events
