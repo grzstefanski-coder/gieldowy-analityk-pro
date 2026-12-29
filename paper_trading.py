@@ -671,8 +671,25 @@ def advance_experimental_portfolio(
             "market_value_pln": round(notional, 4), "status": "OPEN",
         }
         cash = round(cash - cost, 4)
-        current["positions"].append(position)
-        events.append(f"EXP {ticker}: OTWARCIE {signal['setup']} po {entry:.4f} {signal['currency']}")
+        entry_low, entry_high = float(bar["Low"]), float(bar["High"])
+        immediate_exit = min(stop, float(bar["Open"])) if entry_low <= stop else (target if entry_high >= target else None)
+        if immediate_exit is not None:
+            reason = "STOP" if entry_low <= stop else "TARGET"
+            proceeds = quantity * immediate_exit * fx
+            exit_fee = proceeds * FEE_RATE
+            pnl = proceeds - exit_fee - cost
+            cash = round(cash + proceeds - exit_fee, 4)
+            current["closed_trades"].append({
+                **position, "exit_date": bar["Date"].isoformat(),
+                "exit_price": immediate_exit, "exit_fee_pln": round(exit_fee, 4),
+                "pnl_pln": round(pnl, 4),
+                "return_pct": round(pnl / cost * 100, 4),
+                "exit_reason": reason, "status": "CLOSED",
+            })
+            events.append(f"EXP {ticker}: wejście i zamknięcie {reason} na świecy wejścia, wynik {pnl:.2f} PLN")
+        else:
+            current["positions"].append(position)
+            events.append(f"EXP {ticker}: OTWARCIE {signal['setup']} po {entry:.4f} {signal['currency']}")
     current["pending_entries"] = pending
     current["cash"] = round(cash, 4)
 
