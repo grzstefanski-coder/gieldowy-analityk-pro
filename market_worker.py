@@ -5,6 +5,7 @@ in the process environment. It only records paper forecasts; it never places ord
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time as time_module
@@ -834,6 +835,72 @@ def update_market_intelligence(notification_state: dict, symbols: list[str],
     return updated
 
 
+def load_coverage_candidates(
+    snapshot_path: str = "data/market_coverage_latest.json",
+    now_utc=None, per_market: int = 4, max_age_hours: float = 72.0,
+) -> dict[str, list[str]]:
+    """Load a fresh audit snapshot and rotate a small, auditable candidate batch per market.
+
+    The broad audit remains a technical pre-screen, not an order generator. Every
+    candidate is rechecked with fresh history, the ML quality gate and portfolio
+    risk controls before it can enter paper trading.
+    """
+    try:
+        limit = int(per_market)
+        age_limit = float(max_age_hours)
+        if isinstance(per_market, bool) or float(per_market) != limit or limit < 1:
+            return {}
+        if not np.isfinite(age_limit) or age_limit <= 0:
+            return {}
+        with open(snapshot_path, "r", encoding="utf-8") as handle:
+            snapshot = json.load(handle)
+        generated = pd.to_datetime(snapshot.get("generated_at"), errors="coerce", utc=True)
+        now = pd.Timestamp(now_utc or datetime.now(timezone.utc))
+        now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
+        if pd.isna(generated):
+            return {}
+        age_seconds = (now - generated).total_seconds()
+        if age_seconds < -300 or age_seconds > age_limit * 3600:
+            return {}
+        market_data = snapshot.get("markets", {})
+        if not isinstance(market_data, dict):
+            return {}
+        slot = int(now.timestamp() // 900)
+        selected = {}
+        for market in UNIVERSE:
+            detail = market_data.get(market, {})
+            if (not isinstance(detail, dict) or detail.get("scope_complete") is False
+                    or int(detail.get("fresh_quotes", 0) or 0) <= 0):
+                continue
+            candidates = []
+            seen = set()
+            for item in detail.get("top_candidates", []):
+                if not isinstance(item, dict):
+                    continue
+                ticker = str(item.get("ticker", "")).strip().upper()
+                direction = str(item.get("direction", "")).upper()
+                try:
+                    score = float(item.get("score"))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if (not ticker or len(ticker) > 32 or ticker in seen
+                        or direction not in {"LONG", "SHORT"}
+                        or not np.isfinite(score) or score < 4):
+                    continue
+                seen.add(ticker)
+                candidates.append(ticker)
+            if not candidates:
+                continue
+            start = (slot * limit) % len(candidates)
+            selected[market] = [
+                candidates[(start + offset) % len(candidates)]
+                for offset in range(min(limit, len(candidates)))
+            ]
+        return selected
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+
+
 def run() -> int:
     url, key = supabase_config()
     # Verify Supabase connectivity on every scheduled run, including weekends.
@@ -868,6 +935,11 @@ def run() -> int:
             notifications_changed = True
     active = [market for market in UNIVERSE if market_scan_window(market)]
     active_set = set(active)
+    coverage_candidates = load_coverage_candidates()
+    if coverage_candidates:
+        print("COVERAGE ML QUEUE: " + "; ".join(
+            f"{market}={','.join(symbols)}" for market, symbols in coverage_candidates.items()
+        ))
     # Evaluate pending forecasts even on weekends, holidays and outside cash sessions.
     # New daily-candle signals may be generated any time after local close;\n    # fresh-session-bar validation and per-session deduplication make retries safe.
     experimental_existing = paper_state.get("experimental_portfolio", {})
@@ -894,14 +966,42 @@ def run() -> int:
         for item in experimental_existing.get("pending_entries", [])
         if isinstance(item, dict) and item.get("ticker")
     }
+    pending_market_symbols = {market: set() for market in UNIVERSE}
+    for item in forecasts:
+        if (isinstance(item, dict) and item.get("source") == "ML Agent"
+                and item.get("status", "Oczekuje") == "Oczekuje"):
+            market = item.get("market")
+            ticker = str(item.get("ticker", "")).strip().upper()
+            if market in pending_market_symbols and ticker:
+                pending_market_symbols[market].add(ticker)
+    for portfolio_items in (
+        paper_state.get("positions", []),
+        experimental_existing.get("positions", []),
+        experimental_existing.get("pending_entries", []),
+    ):
+        for item in portfolio_items:
+            if not isinstance(item, dict):
+                continue
+            market = item.get("market")
+            ticker = str(item.get("ticker", "")).strip().upper()
+            if market in pending_market_symbols and ticker:
+                pending_market_symbols[market].add(ticker)
     histories_for_paper = {}
     eligible_experimental_signal_tickers = set()
     added = updated = evaluated = errors = 0
     for market in UNIVERSE:
         market_active = market in active_set
-        symbols_to_scan = (UNIVERSE[market]["symbols"] if market_active else
-                           [symbol for symbol in UNIVERSE[market]["symbols"]
-                            if symbol.upper() in pending_tickers])
+        if market_active:
+            symbols_to_scan = list(dict.fromkeys(
+                UNIVERSE[market]["symbols"]
+                + coverage_candidates.get(market, [])
+                + sorted(pending_market_symbols[market])
+            ))
+        else:
+            symbols_to_scan = sorted(pending_market_symbols[market] | {
+                symbol for symbol in UNIVERSE[market]["symbols"]
+                if symbol.upper() in pending_tickers
+            })
         if not market_active and not symbols_to_scan:
             continue
         benchmark_trend = {}
