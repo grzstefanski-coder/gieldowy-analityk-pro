@@ -51,8 +51,12 @@ def _positive(value):
         return None
 
 
-def _currency(ticker: str) -> str | None:
+def _currency(ticker: str | None) -> str | None:
+    if ticker is None:
+        return None
     symbol = str(ticker).strip().upper()
+    if not symbol:
+        return None
     if symbol.endswith(".WA"):
         return "PLN"
     if symbol.endswith(".T"):
@@ -324,7 +328,7 @@ def advance_paper_portfolio(
         if forecast.get("quality_gate_passed") is not True:
             continue
         probability = _positive(forecast.get("probability_up"))
-        if probability is None or probability < 0.62:
+        if probability is None or probability < 0.62 or probability > 1.0:
             continue
         ticker = str(forecast.get("ticker", "")).strip().upper()
         forecast_id = str(forecast.get("id") or
