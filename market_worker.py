@@ -869,7 +869,9 @@ def load_coverage_candidates(
         selected = {}
         for market in UNIVERSE:
             detail = market_data.get(market, {})
-            if (not isinstance(detail, dict) or detail.get("scope_complete") is False
+            # Partial venue universes may still provide useful candidates; the
+            # report keeps scope_complete=False so they never count as full Europe.
+            if (not isinstance(detail, dict)
                     or int(detail.get("fresh_quotes", 0) or 0) <= 0):
                 continue
             candidates = []
