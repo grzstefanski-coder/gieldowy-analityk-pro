@@ -407,10 +407,12 @@ class XetraReferenceCsvTests(unittest.TestCase):
     def test_xetra_loader_fails_closed_when_reference_schema_changes(self):
         from market_coverage import load_xetra_universe
 
-        response = Mock(text="Market: XETR\\nDate Last Update: 29.12.2026\\nName;Code\\nA;B")
-        response.raise_for_status.return_value = None
+        page_response = Mock(text='<a href="/download.csv">T7 (Xetra) All tradable instruments</a>')
+        csv_response = Mock(text=chr(10).join(["Market: XETR", "Date Last Update: 29.12.2026", "Name;Code", "A;B"]))
+        page_response.raise_for_status.return_value = None
+        csv_response.raise_for_status.return_value = None
         session = Mock()
-        session.get.return_value = response
+        session.get.side_effect = [page_response, csv_response]
 
         with self.assertRaisesRegex(ValueError, "schema not recognized"):
             load_xetra_universe(session=session)
