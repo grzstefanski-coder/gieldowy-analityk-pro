@@ -17,6 +17,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 import yfinance as yf
+from bs4 import BeautifulSoup
 
 from market_data_sources import cross_check_daily_close
 
@@ -26,6 +27,8 @@ GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
+XETRA_SHARES_PAGE = "https://www.eurexgroup.com/xetra-en/instruments/shares/list-of-tradable-shares/xetra"
+XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
@@ -235,12 +238,74 @@ def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFram
     return result
 
 
+def _parse_xetra_share_page(html: str) -> list[dict]:
+    """Extract official Xetra share rows (name + ISIN) from one paginated page."""
+    text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+    pattern = re.compile(
+        r"\\b\\d+\\.\\s*Shares\\s+(.*?)\\s*\\([A-Z]{3}\\)\\s*ISIN:\\s*([A-Z0-9]{12})\\s*CCP eligible\\s*Market:\\s*XETR",
+        re.IGNORECASE,
+    )
+    return [{"name": match.group(1).strip(), "isin": match.group(2).upper()}
+            for match in pattern.finditer(text)]
+
+
+def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
+    """Join Deutsche Börse official Xetra share list to its official ticker reference CSV."""
+    shares_by_isin = {}
+    seen_pages = set()
+    for page in range(1, max_pages + 1):
+        url = XETRA_SHARES_PAGE if page == 1 else f"{XETRA_SHARES_PAGE}?pageNum={page}"
+        response = _get(url, timeout=30, session=session)
+        page_rows = _parse_xetra_share_page(response.text)
+        fingerprint = tuple(sorted(row["isin"] for row in page_rows))
+        if not fingerprint or fingerprint in seen_pages:
+            if page == 1:
+                raise ValueError("Xetra official shares page schema not recognized")
+            break
+        seen_pages.add(fingerprint)
+        for row in page_rows:
+            shares_by_isin[row["isin"]] = row["name"]
+        if len(page_rows) < 10:
+            break
+    if len(shares_by_isin) < 500:
+        raise ValueError(f"Xetra share master unexpectedly small: {len(shares_by_isin)}")
+    reference = _get(XETRA_REFERENCE_CSV, timeout=45, session=session)
+    frame = pd.read_csv(StringIO(reference.text), sep=";", skiprows=2, dtype=str).fillna("")
+    isin_col = _find_column(frame, ("isin",))
+    mnemonic_col = _find_column(frame, ("mnemonic",))
+    status_col = _find_column(frame, ("instrumentstatus",))
+    if not isin_col or not mnemonic_col or not status_col:
+        raise ValueError("Xetra reference CSV schema not recognized")
+    rows = []
+    for _, row in frame.iterrows():
+        isin = str(row.get(isin_col, "")).strip().upper()
+        mnemonic = str(row.get(mnemonic_col, "")).strip()
+        if isin not in shares_by_isin or not mnemonic:
+            continue
+        if str(row.get(status_col, "")).strip().lower() != "active":
+            continue
+        rows.append({"ticker": mnemonic.replace(".", "-") + ".DE",
+                     "name": shares_by_isin[isin], "isin": isin,
+                     "listing_type": "common_equity"})
+    result = _records(rows, "Europa", "Deutsche Börse Xetra official shares + reference data")
+    if len(result) < 0.8 * len(shares_by_isin):
+        raise ValueError(f"Xetra ticker mapping incomplete: {len(result)}/{len(shares_by_isin)}")
+    return result
+
+
+def load_europe_universe() -> pd.DataFrame:
+    """Combine the Euronext cash-equity directory and Xetra official share master."""
+    euronext = load_euronext_universe()
+    xetra = load_xetra_universe()
+    combined = pd.concat([euronext, xetra], ignore_index=True)
+    return combined.drop_duplicates("ticker").reset_index(drop=True)
+
 def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
     """Load each market independently; never substitute a stale static watchlist."""
     adapters = loaders or {
         "GPW": load_gpw_universe,
         "USA": load_us_universe,
-        "Europa": load_euronext_universe,
+        "Europa": load_europe_universe,
         "Japonia": load_jpx_universe,
     }
     universes, errors = {}, {}
@@ -355,7 +420,7 @@ def run(output_dir: str = "coverage-report") -> int:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target_coverage_pct": 80,
-        "scope": "active ordinary/common shares on GPW, US Nasdaq/NYSE directory, Euronext primary cash markets, and JPX domestic cash markets",
+        "scope": "active ordinary/common shares on GPW Main Market + NewConnect, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
         "source_errors": source_errors,
         "markets": {},
         "failures": {},
