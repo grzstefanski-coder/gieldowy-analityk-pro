@@ -220,6 +220,33 @@ class MarketHistoryQualityTests(unittest.TestCase):
         self.assertEqual(float(result.iloc[-1]["Close"]), 102.0)
         self.assertEqual(result["Date"].nunique(), 2)
 
+    def test_normalize_history_drops_only_isolated_incoherent_ohlc_rows(self):
+        dates = pd.date_range("2026-01-01", periods=80, tz="UTC")
+        raw = pd.DataFrame({
+            "Open": [10.0] * 80, "High": [11.0] * 80,
+            "Low": [9.0] * 80, "Close": [10.5] * 80,
+            "Volume": [1000] * 80,
+        }, index=dates)
+        raw.loc[dates[20], "High"] = 8.0
+        raw.loc[dates[55], "Low"] = 12.0
+        result = normalize_history(raw, "TEST")
+        self.assertEqual(len(result), 78)
+        self.assertEqual(result.attrs["dropped_invalid_ohlc_rows"], 2)
+        self.assertTrue(validate_signal_history(result)["valid"])
+
+    def test_normalize_history_does_not_hide_widespread_ohlc_corruption(self):
+        dates = pd.date_range("2026-01-01", periods=80, tz="UTC")
+        raw = pd.DataFrame({
+            "Open": [10.0] * 80, "High": [11.0] * 80,
+            "Low": [9.0] * 80, "Close": [10.5] * 80,
+            "Volume": [1000] * 80,
+        }, index=dates)
+        raw.loc[dates[:5], "High"] = 8.0
+        result = normalize_history(raw, "TEST")
+        self.assertEqual(len(result), 80)
+        self.assertEqual(result.attrs["dropped_invalid_ohlc_rows"], 0)
+        self.assertFalse(validate_signal_history(result)["valid"])
+
     def test_freshness_accepts_recent_daily_bar(self):
         now = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)
         hist = pd.DataFrame({"Date": [pd.Timestamp("2026-12-24", tz="UTC")]})

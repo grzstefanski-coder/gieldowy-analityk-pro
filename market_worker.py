@@ -472,10 +472,33 @@ def normalize_history(raw: pd.DataFrame, symbol: str) -> pd.DataFrame:
     # Duplicate timestamps and out-of-order vendor rows must not enter indicators
     # or the ML validation split. Keep the last vendor observation per session.
     data = data.sort_values("Date").drop_duplicates(subset=["Date"], keep="last")
+    dropped_invalid_ohlc = 0
+    ohlc_columns = {"Open", "High", "Low", "Close"}
+    if ohlc_columns.issubset(data.columns):
+        for column in ohlc_columns:
+            data[column] = pd.to_numeric(data[column], errors="coerce")
+        finite_positive = pd.Series(True, index=data.index)
+        for column in ohlc_columns:
+            finite_positive &= np.isfinite(data[column]) & (data[column] > 0)
+        coherent = (
+            finite_positive
+            & (data["High"] >= data[["Open", "Close", "Low"]].max(axis=1))
+            & (data["Low"] <= data[["Open", "Close", "High"]].min(axis=1))
+        )
+        invalid_count = int((~coherent).sum())
+        # A tiny number of malformed vendor bars can occur in long adjusted
+        # histories. Drop only isolated bad rows; if corruption is widespread,
+        # retain the evidence so the strict downstream validator fails closed.
+        tolerance = max(3, int(len(data) * 0.01))
+        if 0 < invalid_count <= tolerance:
+            data = data.loc[coherent].copy()
+            dropped_invalid_ohlc = invalid_count
     if "Volume" in data:
         data["Volume"] = pd.to_numeric(data["Volume"], errors="coerce")
         data.loc[data["Volume"] < 0, "Volume"] = float("nan")
-    return data.reset_index(drop=True)
+    result = data.reset_index(drop=True)
+    result.attrs["dropped_invalid_ohlc_rows"] = dropped_invalid_ohlc
+    return result
 
 
 def validate_signal_history(hist: pd.DataFrame) -> dict:
@@ -1024,6 +1047,13 @@ def run() -> int:
             try:
                 raw = download_yahoo_history(symbol, period="3y", interval="1d")
                 hist = normalize_history(raw, symbol)
+                dropped_ohlc = int(hist.attrs.get("dropped_invalid_ohlc_rows", 0) or 0)
+                if dropped_ohlc:
+                    print(
+                        f"{market} {symbol}: odrzucono {dropped_ohlc} "
+                        "pojedyncze nieprawidłowe świece OHLC; pozostała historia "
+                        "przechodzi pełną walidację bez korekty cen."
+                    )
                 if hist.empty:
                     print(f"{market} {symbol}: brak danych")
                     errors += 1
