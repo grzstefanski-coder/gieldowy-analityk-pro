@@ -64,7 +64,11 @@ class UniverseFilterTests(unittest.TestCase):
 
     @patch("market_coverage.pd.read_excel")
     def test_jpx_loader_accepts_numeric_codes_and_segment_product_labels(self, read_excel):
-        rows = [["Effective Date", "Local Code", "Name (English)", "Section/Products"]]
+        rows = [
+            ["List of TSE-listed Issues"],
+            ["Code"],
+            ["Effective Date", "Local Code", "Name (English)", "Section/Products"],
+        ]
         rows.extend([
             ["20261130", "13010.0" if i == 0 else str(13010 + i),
              "KYOKUYO CO.,LTD." if i == 0 else f"Company {i}", "Prime Market"]
