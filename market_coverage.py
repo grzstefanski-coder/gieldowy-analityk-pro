@@ -298,11 +298,22 @@ def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
 
 
 def load_europe_universe() -> pd.DataFrame:
-    """Combine the Euronext cash-equity directory and Xetra official share master."""
-    euronext = load_euronext_universe()
+    """Combine official Euronext + Xetra shares; retain Xetra as explicitly partial fallback."""
     xetra = load_xetra_universe()
+    try:
+        euronext = load_euronext_universe()
+    except Exception as exc:
+        # Keep a measurable Xetra subset, but never claim continent-wide coverage.
+        xetra.attrs["scope_complete"] = False
+        xetra.attrs["scope_error"] = (
+            f"Euronext listing directory unavailable; current Europe universe is Xetra-only: "
+            f"{type(exc).__name__}: {exc}"
+        )
+        return xetra
     combined = pd.concat([euronext, xetra], ignore_index=True)
-    return combined.drop_duplicates("ticker").reset_index(drop=True)
+    combined = combined.drop_duplicates("ticker").reset_index(drop=True)
+    combined.attrs["scope_complete"] = True
+    return combined
 
 def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
     """Load each market independently; never substitute a stale static watchlist."""
@@ -319,6 +330,8 @@ def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.Dat
             if frame.empty:
                 raise ValueError("empty universe")
             universes[market] = frame
+            if frame.attrs.get("scope_complete") is False:
+                errors[market] = frame.attrs.get("scope_error", "partial universe source")
         except Exception as exc:
             errors[market] = f"{type(exc).__name__}: {exc}"
     return universes, errors
@@ -497,6 +510,10 @@ def run(output_dir: str = "coverage-report") -> int:
             print(f"COVERAGE {market}: UNIVERSE_UNAVAILABLE — {source_errors.get(market)}")
             continue
         coverage, failures = scan_market(market, universes[market])
+        scope_complete = universes[market].attrs.get("scope_complete", True)
+        coverage["scope_complete"] = bool(scope_complete)
+        if not scope_complete:
+            coverage["target_met"] = False
         report["markets"][market] = coverage
         report["failures"][market] = failures
         print(
@@ -507,6 +524,7 @@ def run(output_dir: str = "coverage-report") -> int:
         )
     report["goal_met"] = (
         len(report["markets"]) == 4
+        and not source_errors
         and all(report["markets"].get(market, {}).get("target_met") for market in
                 ("GPW", "USA", "Europa", "Japonia"))
     )
