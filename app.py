@@ -942,7 +942,7 @@ with tab_backtest:
                 ml_result = train_and_signal(hist, horizon=int(horizon))
                 ml_trades = backtest_oos_probabilities(
                     hist, ml_result.get("oos_predictions", []), horizon=int(horizon),
-                    entry_threshold=0.62, round_trip_cost_pct=float(round_trip_cost)
+                    entry_threshold=0.58, round_trip_cost_pct=float(round_trip_cost)
                 )
                 if not ml_trades.empty:
                     ml_trades["quality_gate_passed"] = bool(ml_result.get("quality_gate_passed", False))
@@ -1016,7 +1016,7 @@ with tab_backtest:
             q4.metric("Wykonane / odrzucone", f"{ml_portfolio['executed']} / {ml_portfolio['rejected']}")
             st.caption("Modelowy kapitał 2 000 zł, maks. 5 pozycji po 20%, limit 40% na rynek i blokada nowych wejść po obsunięciu 15%. To symulacja historyczna, nie rachunek maklerski.")
         else:
-            st.info("Brak sygnałów ML OOS spełniających próg 62% w dostępnej próbie.")
+            st.info("Brak sygnałów ML OOS spełniających próg 58% w dostępnej próbie.")
         st.markdown("#### Porównanie horyzontów: 5 / 10 / 20 sesji")
         if not comparison_table.empty:
             st.dataframe(comparison_table.round(2), width="stretch", hide_index=True)
@@ -1608,7 +1608,7 @@ with tab_ml:
     st.warning("Sygnały są eksperymentalne. Prawdopodobieństwo nie jest gwarancją, a test historyczny może nie odzwierciedlać przyszłości. Najpierw używaj portfela symulowanego.")
     ml_markets = st.multiselect("Rynki modelu ML", list(MARKET_UNIVERSE.keys()), default=list(MARKET_UNIVERSE.keys()), key="ml_markets")
     ml_tickers = [(market, symbol) for market in ml_markets for symbol in MARKET_UNIVERSE[market]]
-    st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: zwrot powyżej {TARGET_RETURN_THRESHOLD * 100:.1f}% po 10 sesjach • próg KUP: 62%")
+    st.caption(f"Instrumenty do analizy: {len(ml_tickers)} • cel modelu: zwrot powyżej {TARGET_RETURN_THRESHOLD * 100:.1f}% po 10 sesjach • próg KUP: 58%")
 
     # Widoczny postęp samouczenia i gotowość kalibracji.
     learning_log = [x for x in load_forecasts() if x.get("source") == "ML Agent"]
@@ -1654,7 +1654,7 @@ with tab_ml:
                 if probability is not None:
                     if not result.get("quality_gate_passed", False):
                         signal = "OMIŃ / NISKA JAKOŚĆ"
-                    elif probability >= 0.62:
+                    elif probability >= 0.58:
                         signal = "KUP"
                     elif probability <= 0.38:
                         signal = "SPRZEDAJ / UNIKAJ"
@@ -1743,7 +1743,7 @@ with tab_ml:
         st.markdown("#### Ranking okazji")
         st.caption("Najpierw prezentowane są sygnały KUP, następnie TRZYMAJ, SPRZEDAJ, OMIŃ i BRAK DANYCH. Kolumna „Przewaga nad baseline” porównuje balanced accuracy modelu z prostym przewidywaniem klasy większościowej na tych samych foldach; wynik ujemny oznacza, że model przegrał z baseline. Bramka jakości wymaga też, by Brier score modelu był lepszy niż baseline oparty na częstości klasy w treningu. W obrębie grupy ranking nadal ma charakter diagnostyczny, nie prognozy zysku.")
         st.markdown("#### Jak czytać sygnały")
-        st.write("- **KUP**: prawdopodobieństwo dodatniego ruchu przekracza 62%.")
+        st.write("- **KUP**: prawdopodobieństwo dodatniego ruchu przekracza 58%.")
         st.write("- **TRZYMAJ / CZEKAJ**: model nie wykrywa wystarczającej przewagi.")
         st.write("- **SPRZEDAJ / UNIKAJ**: prawdopodobieństwo dodatniego ruchu wynosi 38% lub mniej.")
         st.write("- **OMIŃ / NISKA JAKOŚĆ**: walidacja poza próbą nie spełnia minimalnych progów jakości.")
