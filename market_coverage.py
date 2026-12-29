@@ -362,12 +362,52 @@ def calculate_coverage(total: int, fresh: int, target: float = TARGET_COVERAGE) 
     }
 
 
+def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
+    """Lightweight broad-market technical pre-screen; not an ML probability or trade order."""
+    if frame is None or len(frame) < 60:
+        return None
+    close = pd.to_numeric(frame["Close"], errors="coerce").dropna()
+    high = pd.to_numeric(frame["High"], errors="coerce").reindex(close.index)
+    low = pd.to_numeric(frame["Low"], errors="coerce").reindex(close.index)
+    volume = pd.to_numeric(frame["Volume"], errors="coerce").reindex(close.index)
+    if len(close) < 60 or (close <= 0).any() or (volume < 0).any():
+        return None
+    ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
+    ema50 = float(close.ewm(span=50, adjust=False).mean().iloc[-1])
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
+    rs = gain / loss.replace(0, float("nan"))
+    rsi = float((100 - 100 / (1 + rs)).fillna(50).iloc[-1])
+    baseline_volume = float(volume.iloc[-21:-1].median())
+    volume_ratio = float(volume.iloc[-1] / baseline_volume) if baseline_volume > 0 else 0.0
+    last = float(close.iloc[-1])
+    prior_high = float(high.iloc[-21:-1].max())
+    prior_low = float(low.iloc[-21:-1].min())
+    long_checks = [last > ema20, ema20 > ema50, 50 <= rsi <= 72,
+                   volume_ratio >= 1.2, last > prior_high]
+    short_checks = [last < ema20, ema20 < ema50, 28 <= rsi <= 50,
+                    volume_ratio >= 1.2, last < prior_low]
+    long_score, short_score = sum(long_checks), sum(short_checks)
+    side = "LONG" if long_score >= 3 and long_score >= short_score else (
+        "SHORT" if short_score >= 3 else "WAIT")
+    if side == "WAIT":
+        return None
+    score = long_score if side == "LONG" else short_score
+    return {
+        "ticker": ticker, "direction": side, "score": int(score),
+        "close": round(last, 6), "rsi14": round(rsi, 2),
+        "volume_ratio": round(volume_ratio, 2),
+        "ema20": round(ema20, 6), "ema50": round(ema50, 6),
+        "breakout": bool(last > prior_high) if side == "LONG" else bool(last < prior_low),
+    }
+
 def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZE,
                 downloader=None, sleep_seconds: float = 0.25) -> tuple[dict, list[dict]]:
     """Batch-download a full market universe and count only fresh, structurally valid bars."""
     symbols = universe["ticker"].astype(str).drop_duplicates().tolist()
     fetch = downloader or yf.download
-    valid, analysis_ready, failures = set(), set(), []
+    valid, analysis_ready, failures, candidates = set(), set(), [], []
     secondary = {"checked": 0, "verified": 0, "mismatch": 0,
                  "unavailable": 0, "not_supported": 0}
     asof = datetime.now(timezone.utc)
@@ -388,6 +428,9 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
                 continue
             if len(frame) >= 60:
                 analysis_ready.add(ticker)
+                candidate = score_daily_setup(frame, ticker)
+                if candidate:
+                    candidates.append(candidate)
             last = pd.Timestamp(frame.index[-1])
             last = last.tz_localize("UTC") if last.tzinfo is None else last.tz_convert("UTC")
             age_days = (asof - last).total_seconds() / 86400
@@ -410,8 +453,11 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
         if sleep_seconds:
             time.sleep(sleep_seconds)
     coverage = calculate_coverage(len(symbols), len(valid))
+    candidates.sort(key=lambda item: (item["score"], item["volume_ratio"]), reverse=True)
     coverage.update({"market": market, "attempted": len(symbols),
                      "analysis_ready_60_bars": len(analysis_ready),
+                     "technical_candidates_count": len(candidates),
+                     "top_candidates": candidates[:25],
                      "batches": math.ceil(len(symbols) / batch_size),
                      "secondary_source": secondary,
                      "as_of": asof.isoformat(timespec="seconds")})
@@ -465,9 +511,14 @@ def run(output_dir: str = "coverage-report") -> int:
     for market, frame in universes.items():
         frame.to_csv(out / f"universe_{market.lower()}.csv", index=False)
     pd.DataFrame([
-        {"market": market, **values}
+        {"market": market, **{k: v for k, v in values.items() if k != "top_candidates"}}
         for market, values in report["markets"].items()
     ]).to_csv(out / "coverage_summary.csv", index=False)
+    pd.DataFrame([
+        {"market": market, **candidate}
+        for market, values in report["markets"].items()
+        for candidate in values.get("top_candidates", [])
+    ]).to_csv(out / "technical_candidates.csv", index=False)
     print(f"MARKET COVERAGE GOAL: {'PASS' if report['goal_met'] else 'FAIL'}")
     return 0 if report["goal_met"] else 2
 
