@@ -279,6 +279,31 @@ class BatchScanTests(unittest.TestCase):
 
 
 
+class CoverageStatusReportingTests(unittest.TestCase):
+    def test_partial_market_scope_is_explicit_in_dashboard_snapshot(self):
+        import json
+        import tempfile
+        from market_coverage import run
+
+        europe = pd.DataFrame({"ticker": ["SAP.DE"]})
+        europe.attrs["scope_complete"] = False
+        europe.attrs["scope_error"] = "Xetra unavailable; Euronext-only"
+        coverage = {
+            "active_equities": 1, "fresh_quotes": 1, "coverage_pct": 100.0,
+            "target_pct": 80.0, "target_met": True, "missing_quotes": 0,
+            "top_candidates": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("market_coverage.load_market_universes",
+                       return_value=({"Europa": europe}, {"Europa": "partial"})):
+                with patch("market_coverage.scan_market", return_value=(coverage, [])):
+                    result = run(directory)
+            with open(f"{directory}/dashboard.json", encoding="utf-8") as handle:
+                dashboard = json.load(handle)
+        self.assertEqual(result, 2)
+        self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE")
+        self.assertFalse(dashboard["markets"]["Europa"]["target_met"])
+
 class EuropeUniverseFallbackTests(unittest.TestCase):
     @patch("market_coverage.load_euronext_universe", side_effect=ValueError("directory unavailable"))
     @patch("market_coverage.load_xetra_universe")
