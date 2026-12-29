@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from market_coverage import (
-    _is_common_equity, calculate_coverage, extract_symbol_frame,
+    _is_common_equity, calculate_coverage, extract_symbol_frame, _find_column,
     load_us_universe, scan_market, _parse_xetra_share_page, score_daily_setup,
 )
 
@@ -14,6 +14,12 @@ class UniverseFilterTests(unittest.TestCase):
             self.assertFalse(_is_common_equity(name))
         self.assertTrue(_is_common_equity("Example Corp Class A Common Stock"))
         self.assertTrue(_is_common_equity("United Parcel Service Inc."))
+
+    def test_jpx_japanese_column_labels_are_recognized(self):
+        frame = pd.DataFrame(columns=["コード", "銘柄名", "市場区分"])
+        self.assertEqual(_find_column(frame, ("コード",)), "コード")
+        self.assertEqual(_find_column(frame, ("銘柄名",)), "銘柄名")
+        self.assertEqual(_find_column(frame, ("市場区分",)), "市場区分")
 
     def test_coverage_threshold_uses_active_listing_denominator(self):
         result = calculate_coverage(1000, 800)
