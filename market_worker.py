@@ -695,6 +695,16 @@ def has_forecast_for_session(forecasts: list[dict], symbol: str,
     return False
 
 
+def scanner_exit_code(errors: int, added: int, evaluated: int,
+                      valid_histories: int, quality_skips: int) -> int:
+    """Fail on operational errors or when every scanned history fails quality checks."""
+    if errors and not (added or evaluated or valid_histories):
+        return 1
+    if quality_skips and not valid_histories:
+        return 1
+    return 0
+
+
 def self_test_ready(notification_schema: bool, paper_enabled: bool,
                     yahoo_successes: int, smtp_configured: bool) -> bool:
     """Require persistent ledgers, working email configuration and broad quote coverage."""
@@ -1047,6 +1057,7 @@ def run() -> int:
     histories_for_paper = {}
     eligible_experimental_signal_tickers = set()
     added = updated = evaluated = errors = 0
+    quality_skips = valid_histories = 0
     for market in UNIVERSE:
         market_active = market in active_set
         if market_active:
@@ -1119,8 +1130,9 @@ def run() -> int:
                 quality = validate_signal_history(hist)
                 if not quality.get("valid", False):
                     print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
-                    errors += 1
+                    quality_skips += 1
                     continue
+                valid_histories += 1
                 # Independent provider check: a same-session disagreement above
                 # 2% blocks new signals; missing Stooq coverage is reported but
                 # does not silently substitute an unverified quote.
@@ -1508,8 +1520,8 @@ def run() -> int:
             print(f"DAILY REPORT EMAIL: {'SENT' if sent else 'FAILED'} — {reason}")
     elif smtp_configured and not notifications_enabled:
         print("E-mail wyłączony: brak kolumny notification_state w Supabase.")
-    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, dane fundamentalne/news={intelligence_updated}, błędy={errors}, okna skanowania={','.join(active) or 'brak'}")
-    return 1 if errors and not (added or evaluated) else 0
+    print(f"Podsumowanie: nowe prognozy={added}, odświeżone sygnały={updated}, ocenione={evaluated}, dane fundamentalne/news={intelligence_updated}, błędy={errors}, pominięte_jakość={quality_skips}, poprawne_historie={valid_histories}, okna skanowania={','.join(active) or 'brak'}")
+    return scanner_exit_code(errors, added, evaluated, valid_histories, quality_skips)
 
 
 if __name__ == "__main__":
