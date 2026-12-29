@@ -24,7 +24,7 @@ from notifications import (
 )
 from paper_trading import empty_paper_state, advance_paper_portfolio, empty_experimental_state, advance_experimental_portfolio
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
-from intraday_trading import empty_intraday_state, advance_intraday_portfolio
+from intraday_trading import empty_intraday_state, advance_intraday_portfolio, find_intraday_candidates
 
 HORIZON = 10
 UNIVERSE = {
@@ -1191,11 +1191,24 @@ def run() -> int:
                         intraday_histories[symbol] = bars
                 except Exception as exc:
                     print(f"INTRADAY {symbol}: brak danych 5m ({type(exc).__name__})")
+        # Fetch 1m data only for 5m directional candidates; this limits provider load.
+        one_minute_histories = {}
+        for candidate in find_intraday_candidates(intraday_histories):
+            try:
+                raw_1m = download_yahoo_history(
+                    candidate, period="1d", interval="1m", retries=1, timeout=15
+                )
+                bars_1m = normalize_intraday_history(raw_1m, candidate)
+                if not bars_1m.empty:
+                    one_minute_histories[candidate] = bars_1m
+            except Exception as exc:
+                print(f"INTRADAY {candidate}: brak potwierdzenia 1m ({type(exc).__name__})")
         intraday_fx = load_paper_fx_rates(set(intraday_histories))
         intraday_state, intraday_events = advance_intraday_portfolio(
             intraday_state, intraday_histories, intraday_fx,
             markets_open=intraday_markets_open,
             ticker_markets=intraday_ticker_markets,
+            one_minute_histories=one_minute_histories,
         )
         next_paper_state["intraday_portfolio"] = intraday_state
         paper_events.extend(intraday_events)
