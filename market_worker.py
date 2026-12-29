@@ -25,6 +25,7 @@ from notifications import (
 from paper_trading import empty_paper_state, advance_paper_portfolio, empty_experimental_state, advance_experimental_portfolio
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 from intraday_trading import empty_intraday_state, advance_intraday_portfolio, find_intraday_candidates
+from market_data_sources import cross_check_daily_close
 
 HORIZON = 10
 UNIVERSE = {
@@ -946,6 +947,31 @@ def run() -> int:
                     print(f"{market} {symbol}: pominięto — nieprawidłowe OHLCV: {'; '.join(quality.get('issues', []))}")
                     errors += 1
                     continue
+                # Independent provider check: a same-session disagreement above
+                # 2% blocks new signals; missing Stooq coverage is reported but
+                # does not silently substitute an unverified quote.
+                secondary_check = cross_check_daily_close(symbol, hist)
+                secondary_status = secondary_check.get("status")
+                if secondary_status == "mismatch":
+                    print(
+                        f"{market} {symbol}: BLOKADA SYGNAŁU — rozbieżność Yahoo/Stooq "
+                        f"{secondary_check.get('divergence_pct')}% "
+                        f"(Yahoo={secondary_check.get('primary_close')}, "
+                        f"Stooq={secondary_check.get('secondary_close')})"
+                    )
+                    errors += 1
+                    continue
+                if secondary_status == "verified":
+                    print(
+                        f"{market} {symbol}: dane potwierdzone Yahoo + Stooq; "
+                        f"różnica={secondary_check.get('divergence_pct')}%"
+                    )
+                elif secondary_status in ("unavailable", "date_mismatch"):
+                    print(
+                        f"{market} {symbol}: drugi dostawca Stooq nie potwierdził "
+                        f"bieżącej sesji ({secondary_status}); sygnał oznaczony jako "
+                        "jednoźródłowy"
+                    )
                 # Only a market whose local close window is active may create new
                 # experimental signals. Pending fills/exits still use all fresh histories.
                 eligible_experimental_signal_tickers.add(symbol.upper())
