@@ -148,7 +148,9 @@ def advance_intraday_portfolio(
         frame = _frame(raw)
         if frame is None:
             continue
-        frame = frame.loc[frame["Date"] <= cutoff].reset_index(drop=True)
+        # Yahoo 5m timestamps label bar starts; never trade on a still-forming candle.
+        completed_cutoff = cutoff.floor("5min") - pd.Timedelta(minutes=5)
+        frame = frame.loc[frame["Date"] <= completed_cutoff].reset_index(drop=True)
         if len(frame) < 35:
             continue
         frames[ticker] = frame
