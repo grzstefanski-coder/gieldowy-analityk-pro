@@ -55,12 +55,38 @@ def euronext_yahoo_suffix(market_codes: str) -> str | None:
     return None
 
 
-def _get(url: str, timeout: int = 30, session=requests):
-    response = session.get(url, timeout=timeout, headers={
-        "User-Agent": "Mozilla/5.0 (compatible; GieldowyAnalitykPRO/1.0)"
-    })
-    response.raise_for_status()
-    return response
+def _get(url: str, timeout: int = 30, session=requests, retries: int = 2):
+    """Fetch an official listing page with bounded retries for transient failures."""
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+            or not math.isfinite(float(timeout)) or not 1 <= float(timeout) <= 120):
+        raise ValueError("timeout must be between 1 and 120 seconds")
+    if isinstance(retries, bool) or not isinstance(retries, int) or not 0 <= retries <= 5:
+        raise ValueError("retries must be an integer between 0 and 5")
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; GieldowyAnalitykPRO/1.0)"}
+    last_error = None
+    for attempt in range(retries + 1):
+        try:
+            response = session.get(url, timeout=timeout, headers=headers)
+            status = int(getattr(response, "status_code", 200))
+            if status == 429 or status >= 500:
+                response.raise_for_status()
+                raise requests.HTTPError(f"Transient HTTP status {status}")
+            response.raise_for_status()
+            return response
+        except requests.HTTPError as exc:
+            last_error = exc
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status is not None and status != 429 and status < 500:
+                raise
+            if attempt >= retries:
+                raise
+        except requests.RequestException as exc:
+            last_error = exc
+            if attempt >= retries:
+                raise
+        if attempt < retries:
+            time.sleep(min(0.5 * (2 ** attempt), 4.0))
+    raise RuntimeError(f"Request failed after {retries + 1} attempts: {url}") from last_error
 
 
 def _is_common_equity(name: str) -> bool:
