@@ -155,14 +155,14 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
         header_idx = None
         for idx in range(min(15, len(sheet))):
             values = " ".join(str(x).lower() for x in sheet.iloc[idx].tolist())
-            if any(k in values for k in ("code", "銘柄コード", "issue code")):
+            if any(k in values for k in ("code", "コード", "銘柄コード", "issue code")):
                 header_idx = idx
                 break
         if header_idx is None:
             continue
         frame = sheet.iloc[header_idx + 1:].copy()
         frame.columns = [str(x).strip() for x in sheet.iloc[header_idx].tolist()]
-        code_col = _find_column(frame, ("code", "銘柄コード"))
+        code_col = _find_column(frame, ("code", "コード", "銘柄コード"))
         name_col = _find_column(frame, ("issue", "銘柄名", "name"))
         segment_col = _find_column(frame, ("marketsegment", "市場区分", "section"))
         product_col = _find_column(frame, ("productclassification", "商品区分", "product"))
@@ -176,8 +176,6 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
             if not re.fullmatch(r"[0-9A-Z]{4,5}", code.upper()) or not name or name.lower() == "nan":
                 continue
             if product and not any(word in product.lower() for word in ("stock", "株式")):
-                continue
-            if segment and any(word in segment.lower() for word in ("tokyo pro", "others", "その他")):
                 continue
             if not _is_common_equity(name):
                 continue
@@ -215,9 +213,6 @@ def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFram
                 suffix = EU_MARKET_SUFFIX.get(market_code)
                 if not suffix or not ticker or not isin or not _is_common_equity(name):
                     continue
-                # Avoid secondary trading facilities and duplicated synthetic tickers.
-                if ticker[:1].isdigit() or ticker.startswith(("2", "4")):
-                    continue
                 rows.append({"ticker": ticker + suffix, "name": name, "isin": isin,
                              "listing_type": "common_equity"})
             break
@@ -225,10 +220,13 @@ def load_euronext_universe(session=requests, max_pages: int = 80) -> pd.DataFram
             if page == 0:
                 raise ValueError("Euronext listing table schema not recognized")
             break
-        fingerprint = (len(rows), response.url)
-        if fingerprint in seen_pages:
+        page_fingerprint = tuple(sorted({
+            str(row.get(ticker_col, "")).strip() + "|" + str(row.get(isin_col, "")).strip()
+            for _, row in table.iterrows()
+        })) if found else ()
+        if not page_fingerprint or page_fingerprint in seen_pages:
             break
-        seen_pages.add(fingerprint)
+        seen_pages.add(page_fingerprint)
         if page > 0 and not tables:
             break
     result = _records(rows, "Europa", "Euronext official equities directory")
