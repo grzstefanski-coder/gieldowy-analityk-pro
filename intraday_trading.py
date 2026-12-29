@@ -362,43 +362,6 @@ def advance_intraday_portfolio(
             current["cash"] = round(float(current["cash"]) - cost, 4)
             events.append(f"INTRADAY {ticker}: OTWARCIE {side} po {entry:.4f}; score={scored['confidence']:.0%}")
     equity = _equity(current, marks)
-        exposure = sum(float(p["allocated_pln"]) for p in current["positions"])
-        allocation = min(equity * MAX_POSITION_EQUITY,
-                         max(0.0, equity * MAX_TOTAL_EXPOSURE - exposure),
-                         float(current["cash"]))
-        stop_distance = float(scored["atr"]) * STOP_ATR
-        risk_budget = equity * RISK_PER_TRADE
-        qty_by_risk = risk_budget / max(stop_distance * fx, 1e-9)
-        qty_by_alloc = allocation / max(float(scored["close"]) * fx, 1e-9)
-        qty = min(qty_by_risk, qty_by_alloc)
-        if qty <= 0 or not np.isfinite(qty):
-            continue
-        side = scored["direction"]
-        raw_entry = float(scored["close"])
-        entry = raw_entry * (1 + SLIPPAGE_RATE if side == "LONG" else 1 - SLIPPAGE_RATE)
-        notional = qty * entry * fx
-        fee = notional * FEE_RATE
-        cost = notional + fee
-        if cost > float(current["cash"]) + 1e-8:
-            continue
-        stop = entry - stop_distance if side == "LONG" else entry + stop_distance
-        target_distance = float(scored["atr"]) * TARGET_ATR
-        target = entry + target_distance if side == "LONG" else entry - target_distance
-        if stop <= 0 or target <= 0:
-            continue
-        position = {
-            "ticker": ticker, "market": market, "side": side,
-            "entry_date": stamp.isoformat(), "entry_price": entry, "quantity": round(qty, 8),
-            "fx_pln": fx, "allocated_pln": round(notional, 4),
-            "entry_fee_pln": round(fee, 4), "stop_price": stop, "target_price": target,
-            "atr_at_entry": scored["atr"], "bars_held": 0,
-            "last_processed_bar": stamp.isoformat(), "confidence": scored["confidence"],
-            "status": "OPEN",
-        }
-        current["positions"].append(position)
-        current["cash"] = round(float(current["cash"]) - cost, 4)
-        events.append(f"INTRADAY {ticker}: OTWARCIE {side} po {entry:.4f}; confidence={scored['confidence']:.0%}")
-    equity = _equity(current, marks)
     current["equity_pln"] = round(equity, 4)
     current["peak_equity"] = max(float(current.get("peak_equity", INITIAL_CASH_PLN)), equity)
     drawdown = equity / current["peak_equity"] - 1 if current["peak_equity"] > 0 else 0
