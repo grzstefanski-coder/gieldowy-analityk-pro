@@ -263,6 +263,16 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
         self.assertTrue(any("OTWARCIE" in event for event in events))
 
 
+    def test_only_explicitly_closed_market_tickers_can_create_signals(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+        aapl = self._history(breakout=True)
+        msft = self._history(breakout=True)
+        state, _ = advance_experimental_portfolio(
+            empty_experimental_state(), {"AAPL": aapl, "MSFT": msft},
+            {"USD": 4.0}, as_of=aapl.iloc[-1]["Date"], signal_tickers={"AAPL"},
+        )
+        self.assertEqual([item["ticker"] for item in state["pending_entries"]], ["AAPL"])
+
     def test_pending_signal_is_not_duplicated_when_same_session_is_rescanned(self):
         from paper_trading import empty_experimental_state, advance_experimental_portfolio
         history = self._history(breakout=True)
