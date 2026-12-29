@@ -251,9 +251,13 @@ def advance_intraday_portfolio(
             continue
         if len(current["positions"]) >= MAX_POSITIONS:
             continue
-        fx = rates.get(str(ticker).upper().split(".")[-1] if ticker.endswith(".T") else
-                       ("PLN" if ticker.endswith(".WA") else
-                        ("EUR" if ticker.endswith((".DE", ".AS", ".PA")) else "USD")))
+        symbol = str(ticker).upper()
+        currency = ("PLN" if symbol.endswith(".WA") else
+                    "JPY" if symbol.endswith(".T") else
+                    "EUR" if symbol.endswith((".DE", ".AS", ".PA")) else
+                    "GBP" if symbol.endswith(".L") else
+                    "CHF" if symbol.endswith(".SW") else "USD")
+        fx = rates.get(currency)
         if fx is None:
             events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak świeżego FX")
             continue
