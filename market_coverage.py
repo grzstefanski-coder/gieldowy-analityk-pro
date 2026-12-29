@@ -321,7 +321,13 @@ def load_europe_universe() -> pd.DataFrame:
     xetra = load_xetra_universe()
     combined = pd.concat([euronext, xetra], ignore_index=True)
     combined = combined.drop_duplicates("ticker").reset_index(drop=True)
-    combined.attrs["scope_complete"] = True
+    # Euronext + Xetra is a useful large subset, not the whole European continent.
+    # Do not let a high percentage within this subset masquerade as 80% of Europe.
+    combined.attrs["scope_complete"] = False
+    combined.attrs["scope_error"] = (
+        "European universe currently covers Euronext venues + Xetra only; "
+        "London Stock Exchange, SIX Swiss Exchange and other European venues are not yet included."
+    )
     return combined
 
 def load_market_universes(loaders: dict | None = None) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
