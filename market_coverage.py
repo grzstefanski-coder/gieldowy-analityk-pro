@@ -481,7 +481,22 @@ def score_daily_setup(frame: pd.DataFrame, ticker: str) -> dict | None:
 def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZE,
                 downloader=None, sleep_seconds: float = 0.25) -> tuple[dict, list[dict]]:
     """Batch-download a full market universe and count only fresh, structurally valid bars."""
-    symbols = universe["ticker"].astype(str).drop_duplicates().tolist()
+    if not isinstance(universe, pd.DataFrame) or "ticker" not in universe.columns:
+        raise ValueError("universe must be a DataFrame with a ticker column")
+    if (isinstance(batch_size, bool) or not isinstance(batch_size, int)
+            or not 1 <= batch_size <= 1000):
+        raise ValueError("batch_size must be an integer between 1 and 1000")
+    try:
+        delay = float(sleep_seconds)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("sleep_seconds must be finite and between 0 and 5") from exc
+    if not math.isfinite(delay) or not 0 <= delay <= 5:
+        raise ValueError("sleep_seconds must be finite and between 0 and 5")
+    symbols = [
+        str(value).strip() for value in universe["ticker"].dropna().tolist()
+        if str(value).strip() and str(value).strip().lower() != "nan"
+    ]
+    symbols = list(dict.fromkeys(symbols))
     fetch = downloader or yf.download
     valid, analysis_ready, failures, candidates = set(), set(), [], []
     secondary = {"checked": 0, "verified": 0, "mismatch": 0,
@@ -526,8 +541,8 @@ def scan_market(market: str, universe: pd.DataFrame, batch_size: int = BATCH_SIZ
                 else:
                     secondary["unavailable"] += 1
                 secondary["checked"] += 1
-        if sleep_seconds:
-            time.sleep(sleep_seconds)
+        if delay:
+            time.sleep(delay)
     coverage = calculate_coverage(len(symbols), len(valid))
     candidates.sort(key=lambda item: (item["score"], item["volume_ratio"]), reverse=True)
     coverage.update({"market": market, "attempted": len(symbols),
