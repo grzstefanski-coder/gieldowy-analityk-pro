@@ -28,8 +28,7 @@ GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
 EURONEXT_LIST = "https://live.euronext.com/en/products/equities/list"
-XETRA_SHARES_PAGE = "https://cashmarket.deutsche-boerse.com/cash-en/trading/Equities/list-of-tradable-shares/xetra"
-XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
+XETRA_REFERENCE_CSV = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/2c43aa8de36aa91bb82252ec52a056d1/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
@@ -291,49 +290,51 @@ def _parse_xetra_share_page(html: str) -> list[dict]:
             for match in pattern.finditer(text)]
 
 
-def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
-    """Join Deutsche Börse official Xetra share list to its official ticker reference CSV."""
-    shares_by_isin = {}
-    seen_pages = set()
-    for page in range(1, max_pages + 1):
-        url = XETRA_SHARES_PAGE if page == 1 else f"{XETRA_SHARES_PAGE}?pageNum={page}"
-        response = _get(url, timeout=30, session=session)
-        page_rows = _parse_xetra_share_page(response.text)
-        fingerprint = tuple(sorted(row["isin"] for row in page_rows))
-        if not fingerprint or fingerprint in seen_pages:
-            if page == 1:
-                raise ValueError("Xetra official shares page schema not recognized")
-            break
-        seen_pages.add(fingerprint)
-        for row in page_rows:
-            shares_by_isin[row["isin"]] = row["name"]
-        if len(page_rows) < 10:
-            break
-    if len(shares_by_isin) < 500:
-        raise ValueError(f"Xetra share master unexpectedly small: {len(shares_by_isin)}")
-    reference = _get(XETRA_REFERENCE_CSV, timeout=45, session=session)
-    frame = pd.read_csv(StringIO(reference.text), sep=";", skiprows=2, dtype=str).fillna("")
+def load_xetra_universe(session=requests) -> pd.DataFrame:
+    """Read the current official Xetra all-tradable-instruments CSV master."""
+    response = _get(XETRA_REFERENCE_CSV, timeout=45, session=session)
+    frame = pd.read_csv(StringIO(response.text), sep=";", skiprows=2, dtype=str).fillna("")
     isin_col = _find_column(frame, ("isin",))
     mnemonic_col = _find_column(frame, ("mnemonic",))
+    instrument_col = next(
+        (col for col in frame.columns if re.sub(r"[^a-z]", "", str(col).lower()) == "instrument"),
+        None,
+    )
+    type_col = _find_column(frame, ("instrumenttype",))
     status_col = _find_column(frame, ("instrumentstatus",))
     product_status_col = _find_column(frame, ("productstatus",))
-    if not isin_col or not mnemonic_col or not status_col or not product_status_col:
-        raise ValueError("Xetra reference CSV schema not recognized")
+    if not all((isin_col, mnemonic_col, instrument_col, type_col, status_col, product_status_col)):
+        raise ValueError(
+            "Xetra reference CSV schema not recognized: expected Instrument, ISIN, "
+            "Mnemonic, Instrument Type, Instrument Status and Product Status"
+        )
+
     rows = []
     for _, row in frame.iterrows():
         isin = str(row.get(isin_col, "")).strip().upper()
         mnemonic = str(row.get(mnemonic_col, "")).strip()
-        if isin not in shares_by_isin or not mnemonic:
+        name = str(row.get(instrument_col, "")).strip()
+        instrument_type = str(row.get(type_col, "")).strip().lower()
+        instrument_status = str(row.get(status_col, "")).strip().lower()
+        product_status = str(row.get(product_status_col, "")).strip().lower()
+        if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{10}", isin) or not mnemonic or not name:
             continue
-        if (str(row.get(status_col, "")).strip().lower() != "active"
-                or str(row.get(product_status_col, "")).strip().lower() != "active"):
+        if instrument_status != "active" or product_status != "active":
             continue
-        rows.append({"ticker": mnemonic.replace(".", "-") + ".DE",
-                     "name": shares_by_isin[isin], "isin": isin,
-                     "listing_type": "common_equity"})
-    result = _records(rows, "Europa", "Deutsche Börse Xetra official shares + reference data")
-    if len(result) < 0.8 * len(shares_by_isin):
-        raise ValueError(f"Xetra ticker mapping incomplete: {len(result)}/{len(shares_by_isin)}")
+        if instrument_type not in {"shares", "share", "equity", "equities"}:
+            continue
+        if not _is_common_equity(name):
+            continue
+        rows.append({
+            "ticker": mnemonic.replace(".", "-") + ".DE",
+            "name": name,
+            "isin": isin,
+            "listing_type": "common_equity",
+        })
+
+    result = _records(rows, "Europa", "Deutsche Börse Xetra official all-tradable-instruments CSV")
+    if len(result) < 500:
+        raise ValueError(f"Xetra active common-equity master unexpectedly small: {len(result)}")
     return result
 
 
