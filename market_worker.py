@@ -1047,6 +1047,13 @@ def run() -> int:
             try:
                 raw = download_yahoo_history(symbol, period="3y", interval="1d")
                 hist = normalize_history(raw, symbol)
+                dropped_ohlc = int(hist.attrs.get("dropped_invalid_ohlc_rows", 0) or 0)
+                if dropped_ohlc:
+                    print(
+                        f"{market} {symbol}: odrzucono {dropped_ohlc} "
+                        "pojedyncze nieprawidłowe świece OHLC; pozostała historia "
+                        "przechodzi pełną walidację bez korekty cen."
+                    )
                 if hist.empty:
                     print(f"{market} {symbol}: brak danych")
                     errors += 1
