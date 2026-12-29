@@ -977,7 +977,8 @@ class LiquidityQualityTests(unittest.TestCase):
 
     def test_zero_volume_sessions_reduce_liquidity(self):
         from signal_engine import assess_liquidity_quality
-        data = self.make_data(100_000)
+        close = np.full(20, 100.0)
+        data = pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(20, 100_000)})
         data.loc[:2, "Volume"] = 0
         result = assess_liquidity_quality(data, market="USA")
         self.assertGreater(result["zero_volume_days_pct"], 0)
@@ -1326,7 +1327,9 @@ class CriticalHardeningRoundTwoTests(unittest.TestCase):
 
     def test_unsupported_nok_turnover_fails_closed(self):
         from signal_engine import assess_liquidity_quality
-        result = assess_liquidity_quality(self.make_data(100_000), market="Europa", ticker="EQNR.OL")
+        close = np.full(20, 100.0)
+        data = pd.DataFrame({"Close": close, "High": close * 1.01, "Low": close * 0.99, "Volume": np.full(20, 100_000)})
+        result = assess_liquidity_quality(data, market="Europa", ticker="EQNR.OL")
         self.assertEqual(result["liquidity_label"], "BRAK DANYCH")
         self.assertIn("Nieobsługiwana waluta", result["liquidity_reason"])
 
