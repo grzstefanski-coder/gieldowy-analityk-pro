@@ -1,0 +1,307 @@
+"""Intraday paper trader using completed 5-minute OHLCV bars only.
+
+The ledger is isolated from daily ML/experimental portfolios and never connects to a broker.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+INITIAL_CASH_PLN = 2000.0
+FEE_RATE = 0.001
+SLIPPAGE_RATE = 0.0005
+MAX_POSITIONS = 2
+MAX_POSITION_EQUITY = 0.15
+MAX_TOTAL_EXPOSURE = 0.50
+RISK_PER_TRADE = 0.005
+STOP_ATR = 1.5
+TARGET_ATR = 2.0
+MAX_HOLDING_BARS = 24
+MAX_BAR_AGE_MINUTES = 20
+
+
+def empty_intraday_state() -> dict:
+    return {
+        "strategy": "INTRADAY_5M_TREND_MOMENTUM_V1",
+        "starting_cash": INITIAL_CASH_PLN, "cash": INITIAL_CASH_PLN,
+        "equity_pln": INITIAL_CASH_PLN, "peak_equity": INITIAL_CASH_PLN,
+        "positions": [], "closed_trades": [], "signals": [],
+        "processed_bars": {}, "halted": False, "updated_at": None,
+    }
+
+
+def _frame(raw: pd.DataFrame) -> pd.DataFrame | None:
+    if not isinstance(raw, pd.DataFrame) or raw.empty or not raw.columns.is_unique:
+        return None
+    required = {"Date", "Open", "High", "Low", "Close", "Volume"}
+    if not required.issubset(raw.columns):
+        return None
+    out = raw.loc[:, list(required)].copy()
+    out["Date"] = pd.to_datetime(out["Date"], errors="coerce", utc=True)
+    for col in ("Open", "High", "Low", "Close", "Volume"):
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+    out = out.dropna(subset=list(required)).sort_values("Date")
+    out = out.drop_duplicates("Date", keep="last")
+    out = out[(out[["Open", "High", "Low", "Close"]] > 0).all(axis=1) & (out["Volume"] >= 0)]
+    if len(out) < 35:
+        return None
+    return out.reset_index(drop=True)
+
+
+def _score(frame: pd.DataFrame) -> dict | None:
+    close = frame["Close"]
+    high, low, volume = frame["High"], frame["Low"], frame["Volume"]
+    ema9 = close.ewm(span=9, adjust=False).mean()
+    ema21 = close.ewm(span=21, adjust=False).mean()
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+    rs = gain / loss.replace(0, np.nan)
+    rsi = (100 - 100 / (1 + rs)).fillna(50)
+    typical = (high + low + close) / 3
+    recent = frame.tail(24)
+    vwap = float((typical.tail(24) * volume.tail(24)).sum() / max(float(volume.tail(24).sum()), 1.0))
+    vol_base = float(volume.iloc[-21:-1].median())
+    vol_ratio = float(volume.iloc[-1] / vol_base) if vol_base > 0 else 0.0
+    atr = float((high - low).rolling(14).mean().iloc[-1])
+    if not np.isfinite(atr) or atr <= 0:
+        return None
+    last = float(close.iloc[-1])
+    prior_high = float(high.iloc[-13:-1].max())
+    prior_low = float(low.iloc[-13:-1].min())
+    bullish = [
+        bool(ema9.iloc[-1] > ema21.iloc[-1]),
+        bool(last > vwap),
+        bool(52 <= rsi.iloc[-1] <= 75),
+        bool(vol_ratio >= 1.15),
+        bool(last > prior_high),
+    ]
+    bearish = [
+        bool(ema9.iloc[-1] < ema21.iloc[-1]),
+        bool(last < vwap),
+        bool(25 <= rsi.iloc[-1] <= 48),
+        bool(vol_ratio >= 1.15),
+        bool(last < prior_low),
+    ]
+    up, down = sum(bullish), sum(bearish)
+    direction = "LONG" if up >= 4 else ("SHORT" if down >= 4 else "WAIT")
+    confidence = (0.50 + 0.10 * max(up, down)) if direction != "WAIT" else 0.50
+    return {
+        "direction": direction, "confidence": round(min(confidence, 0.95), 3),
+        "score_up": up, "score_down": down, "rsi": round(float(rsi.iloc[-1]), 2),
+        "vwap": round(vwap, 6), "volume_ratio": round(vol_ratio, 3),
+        "atr": atr, "close": last,
+    }
+
+
+def _equity(state: dict, marks: dict[str, float]) -> float:
+    total = float(state["cash"])
+    for p in state["positions"]:
+        price = marks.get(p["ticker"], float(p["entry_price"]))
+        qty = float(p["quantity"])
+        entry = float(p["entry_price"])
+        fx = float(p["fx_pln"])
+        notional = qty * entry * fx
+        unrealized = (price - entry) * qty * fx
+        if p["side"] == "SHORT":
+            unrealized = -unrealized
+        total += notional + unrealized
+    return total
+
+
+def advance_intraday_portfolio(
+    state: dict | None, histories: dict[str, pd.DataFrame],
+    fx_rates: dict[str, float], markets_open: set[str] | None = None,
+    ticker_markets: dict[str, str] | None = None, as_of=None,
+) -> tuple[dict, list[str]]:
+    """Process newly completed 5m bars; simulate long and short entries/exits."""
+    current = empty_intraday_state() if state is None else deepcopy(state)
+    if not isinstance(current, dict):
+        raise ValueError("intraday state must be an object")
+    base = empty_intraday_state()
+    for key, value in base.items():
+        current.setdefault(key, value)
+    for key in ("positions", "closed_trades", "signals"):
+        if not isinstance(current.get(key), list):
+            raise ValueError(f"intraday {key} must be a list")
+    if not isinstance(current.get("processed_bars"), dict):
+        current["processed_bars"] = {}
+    if not isinstance(current.get("halted"), bool):
+        raise ValueError("intraday halted flag must be boolean")
+    cutoff = pd.Timestamp(as_of or datetime.now(timezone.utc))
+    cutoff = cutoff.tz_localize("UTC") if cutoff.tzinfo is None else cutoff.tz_convert("UTC")
+    rates = {"PLN": 1.0}
+    for currency, rate in (fx_rates or {}).items():
+        try:
+            val = float(rate)
+            if np.isfinite(val) and val > 0:
+                rates[str(currency).upper()] = val
+        except (TypeError, ValueError):
+            continue
+    market_map = ticker_markets or {}
+    open_markets = set(markets_open or set())
+    frames, marks, events = {}, {}, []
+    for ticker, raw in (histories or {}).items():
+        frame = _frame(raw)
+        if frame is None:
+            continue
+        frame = frame.loc[frame["Date"] <= cutoff].reset_index(drop=True)
+        if len(frame) < 35:
+            continue
+        frames[ticker] = frame
+        marks[ticker] = float(frame.iloc[-1]["Close"])
+
+    cash = float(current["cash"])
+    if not np.isfinite(cash) or cash < 0:
+        raise ValueError("intraday cash is invalid")
+
+    # Manage positions from bars strictly newer than the last processed timestamp.
+    retained = []
+    for pos in current["positions"]:
+        ticker = pos["ticker"]
+        frame = frames.get(ticker)
+        if frame is None:
+            retained.append(pos)
+            continue
+        last_ts = pd.to_datetime(pos.get("last_processed_bar"), errors="coerce", utc=True)
+        if pd.isna(last_ts):
+            retained.append(pos)
+            continue
+        closed = False
+        for _, bar in frame.loc[frame["Date"] > last_ts].iterrows():
+            side = pos["side"]
+            stop, target = float(pos["stop_price"]), float(pos["target_price"])
+            px = None
+            reason = None
+            if side == "LONG":
+                if float(bar["Low"]) <= stop:
+                    px, reason = min(stop, float(bar["Open"])), "STOP"
+                elif float(bar["High"]) >= target:
+                    px, reason = target, "TARGET"
+            else:
+                if float(bar["High"]) >= stop:
+                    px, reason = max(stop, float(bar["Open"])), "STOP"
+                elif float(bar["Low"]) <= target:
+                    px, reason = target, "TARGET"
+            held = int(pos.get("bars_held", 0)) + 1
+            if px is None and held >= MAX_HOLDING_BARS:
+                px, reason = float(bar["Close"]), "TIME_EXIT"
+            if px is None:
+                pos["bars_held"] = held
+                pos["last_processed_bar"] = bar["Date"].isoformat()
+                continue
+            fx, qty = float(pos["fx_pln"]), float(pos["quantity"])
+            exit_px = px * (1 - SLIPPAGE_RATE if side == "LONG" else 1 + SLIPPAGE_RATE)
+            entry_px = float(pos["entry_price"])
+            gross = (exit_px - entry_px) * qty * fx
+            if side == "SHORT":
+                gross = -gross
+            exit_notional = exit_px * qty * fx
+            exit_fee = exit_notional * FEE_RATE
+            entry_fee = float(pos["entry_fee_pln"])
+            pnl = gross - entry_fee - exit_fee
+            if side == "LONG":
+                cash += qty * exit_px * fx - exit_fee
+            else:
+                cash += qty * entry_px * fx + gross - exit_fee
+            current["closed_trades"].append({
+                **pos, "exit_date": bar["Date"].isoformat(), "exit_price": exit_px,
+                "exit_fee_pln": round(exit_fee, 4), "pnl_pln": round(pnl, 4),
+                "return_pct": round(pnl / max(float(pos["allocated_pln"]), 1e-9) * 100, 4),
+                "exit_reason": reason, "status": "CLOSED",
+            })
+            events.append(f"INTRADAY {ticker}: {side} zamknięta {reason}, wynik {pnl:+.2f} PLN")
+            closed = True
+            break
+        if not closed:
+            pos["last_processed_bar"] = frame.iloc[-1]["Date"].isoformat()
+            retained.append(pos)
+    current["positions"] = retained
+    current["cash"] = round(cash, 4)
+
+    # Mark the most recent completed bar and evaluate a fresh signal once per bar.
+    for ticker, frame in frames.items():
+        market = market_map.get(ticker, "USA")
+        last = frame.iloc[-1]
+        stamp = pd.Timestamp(last["Date"])
+        age = (cutoff - stamp).total_seconds() / 60
+        if age < 0 or age > MAX_BAR_AGE_MINUTES:
+            continue
+        key = f"{ticker}:{stamp.isoformat()}"
+        if current["processed_bars"].get(ticker) == stamp.isoformat():
+            continue
+        current["processed_bars"][ticker] = stamp.isoformat()
+        scored = _score(frame)
+        if scored is None:
+            continue
+        signal = {
+            "ticker": ticker, "market": market, "bar_time": stamp.isoformat(),
+            **scored,
+        }
+        current["signals"].append(signal)
+        current["signals"] = current["signals"][-500:]
+        if market not in open_markets or current["halted"]:
+            continue
+        if scored["direction"] == "WAIT":
+            continue
+        if any(p["ticker"] == ticker for p in current["positions"]):
+            continue
+        if len(current["positions"]) >= MAX_POSITIONS:
+            continue
+        fx = rates.get(str(ticker).upper().split(".")[-1] if ticker.endswith(".T") else
+                       ("PLN" if ticker.endswith(".WA") else
+                        ("EUR" if ticker.endswith((".DE", ".AS", ".PA")) else "USD")))
+        if fx is None:
+            events.append(f"INTRADAY {ticker}: sygnał bez wejścia — brak świeżego FX")
+            continue
+        equity = _equity(current, marks)
+        exposure = sum(float(p["allocated_pln"]) for p in current["positions"])
+        allocation = min(equity * MAX_POSITION_EQUITY,
+                         max(0.0, equity * MAX_TOTAL_EXPOSURE - exposure),
+                         float(current["cash"]))
+        stop_distance = float(scored["atr"]) * STOP_ATR
+        risk_budget = equity * RISK_PER_TRADE
+        qty_by_risk = risk_budget / max(stop_distance * fx, 1e-9)
+        qty_by_alloc = allocation / max(float(scored["close"]) * fx, 1e-9)
+        qty = min(qty_by_risk, qty_by_alloc)
+        if qty <= 0 or not np.isfinite(qty):
+            continue
+        side = scored["direction"]
+        raw_entry = float(scored["close"])
+        entry = raw_entry * (1 + SLIPPAGE_RATE if side == "LONG" else 1 - SLIPPAGE_RATE)
+        notional = qty * entry * fx
+        fee = notional * FEE_RATE
+        cost = notional + fee
+        if cost > float(current["cash"]) + 1e-8:
+            continue
+        stop = entry - stop_distance if side == "LONG" else entry + stop_distance
+        target_distance = float(scored["atr"]) * TARGET_ATR
+        target = entry + target_distance if side == "LONG" else entry - target_distance
+        if stop <= 0 or target <= 0:
+            continue
+        position = {
+            "ticker": ticker, "market": market, "side": side,
+            "entry_date": stamp.isoformat(), "entry_price": entry, "quantity": round(qty, 8),
+            "fx_pln": fx, "allocated_pln": round(notional, 4),
+            "entry_fee_pln": round(fee, 4), "stop_price": stop, "target_price": target,
+            "atr_at_entry": scored["atr"], "bars_held": 0,
+            "last_processed_bar": stamp.isoformat(), "confidence": scored["confidence"],
+            "status": "OPEN",
+        }
+        current["positions"].append(position)
+        current["cash"] = round(float(current["cash"]) - cost, 4)
+        events.append(f"INTRADAY {ticker}: OTWARCIE {side} po {entry:.4f}; confidence={scored['confidence']:.0%}")
+    equity = _equity(current, marks)
+    current["equity_pln"] = round(equity, 4)
+    current["peak_equity"] = max(float(current.get("peak_equity", INITIAL_CASH_PLN)), equity)
+    drawdown = equity / current["peak_equity"] - 1 if current["peak_equity"] > 0 else 0
+    current["drawdown_pct"] = round(drawdown * 100, 4)
+    if drawdown <= -0.10:
+        current["halted"] = True
+        events.append("INTRADAY: blokada nowych wejść po obsunięciu 10%.")
+    current["cash"] = round(float(current["cash"]), 4)
+    current["updated_at"] = cutoff.isoformat()
+    return current, events
