@@ -109,6 +109,20 @@ class BatchScanTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(result["secondary_source"]["checked"], 2)
 
+    @patch("market_coverage.cross_check_daily_close", return_value={"status": "requires_api_key"})
+    def test_missing_stooq_key_is_counted_separately(self, _cross_check):
+        idx = pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")])
+        columns = pd.MultiIndex.from_product(
+            [["NEW"], ["Open", "High", "Low", "Close", "Volume"]]
+        )
+        raw = pd.DataFrame([[10, 11, 9, 10.5, 100]], index=idx, columns=columns)
+        result, _failures = scan_market(
+            "USA", pd.DataFrame({"ticker": ["NEW"]}), downloader=Mock(return_value=raw),
+            sleep_seconds=0,
+        )
+        self.assertEqual(result["secondary_source"]["requires_api_key"], 1)
+        self.assertEqual(result["secondary_source"]["unavailable"], 0)
+
     @patch("market_coverage.cross_check_daily_close", return_value={"status": "verified"})
     def test_recent_listing_with_one_valid_bar_counts_as_quote_coverage(self, _cross_check):
         idx = pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")])
