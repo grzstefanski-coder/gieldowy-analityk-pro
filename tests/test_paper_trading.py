@@ -381,8 +381,9 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
             as_of=history.iloc[-1]["Date"],
         )
         self.assertEqual(state["positions"], [])
-        self.assertEqual(len(state["pending_entries"]), 1)
+        self.assertEqual(state["pending_entries"], [])
         self.assertEqual(state["cash"], 2000.0)
+        self.assertTrue(any("sygnał wygasł" in event for event in events))
         self.assertFalse(any("OTWARCIE" in event for event in events))
 
 if __name__ == "__main__":

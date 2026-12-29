@@ -617,16 +617,24 @@ def advance_experimental_portfolio(
             continue
         ticker = signal["ticker"]
         frame = frames.get(ticker)
-        fx = rates.get(signal.get("currency", ""))
-        if frame is None or fx is None:
+        if frame is None:
             pending.append(signal)
             continue
-        signal_date = pd.to_datetime(signal["signal_date"], errors="coerce", utc=True)
+        signal_date = pd.to_datetime(signal.get("signal_date"), errors="coerce", utc=True)
+        if pd.isna(signal_date):
+            events.append(f"EXP {ticker}: sygnał odrzucony — nieprawidłowa data sygnału")
+            continue
         later = frame.loc[frame["Date"] > signal_date]
         if later.empty:
             pending.append(signal)
             continue
+        # The next-session Open is the only permitted fill. If FX is unavailable
+        # for that fill, expire the signal instead of entering late at a stale price.
         bar = later.iloc[0]
+        fx = rates.get(signal.get("currency", ""))
+        if fx is None:
+            events.append(f"EXP {ticker}: sygnał wygasł — brak kursu FX na sesję wejścia")
+            continue
         if (len(current["positions"]) >= EXPERIMENTAL_MAX_POSITIONS
                 or any(p["ticker"] == ticker for p in current["positions"])):
             events.append(f"EXP {ticker}: sygnał wygasł — limit pozycji lub ticker już otwarty")
