@@ -27,6 +27,15 @@ def make_bars(direction="up", periods=60):
     })
 
 
+def make_micro(direction, as_of):
+    frame = make_bars(direction)
+    frame["Date"] = pd.date_range(
+        end=as_of - pd.Timedelta(minutes=1), periods=len(frame),
+        freq="1min", tz="UTC",
+    )
+    return frame
+
+
 def test_intraday_score_detects_bullish_and_bearish_directions():
     bullish = _score(make_bars("up"))
     bearish = _score(make_bars("down"))
@@ -42,6 +51,7 @@ def test_intraday_opens_isolated_virtual_position_on_fresh_signal():
     state, events = advance_intraday_portfolio(
         empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
+        one_minute_histories={"AAPL": make_micro("up", as_of)},
     )
     assert len(state["positions"]) == 1
     assert state["positions"][0]["side"] == "LONG"
@@ -65,6 +75,7 @@ def test_intraday_short_position_is_supported_in_paper_ledger():
     state, events = advance_intraday_portfolio(
         empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
+        one_minute_histories={"AAPL": make_micro("down", as_of)},
     )
     assert len(state["positions"]) == 1
     assert state["positions"][0]["side"] == "SHORT"
@@ -77,10 +88,12 @@ def test_intraday_signal_is_processed_only_once_per_bar():
     first, _ = advance_intraday_portfolio(
         empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
+        one_minute_histories={"AAPL": make_micro("up", as_of)},
     )
     second, events = advance_intraday_portfolio(
         first, {"AAPL": bars}, {"USD": 4.0},
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
+        one_minute_histories={"AAPL": make_micro("up", as_of)},
     )
     assert len(second["positions"]) == 1
     assert len(second["signals"]) == len(first["signals"])
@@ -94,3 +107,15 @@ def test_intraday_does_not_trade_on_still_forming_last_candle():
         markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
     )
     assert state["positions"] == []
+
+
+def test_intraday_requires_fresh_one_minute_confirmation():
+    bars = make_bars("up")
+    as_of = bars.iloc[-1]["Date"] + pd.Timedelta(minutes=6)
+    state, events = advance_intraday_portfolio(
+        empty_intraday_state(), {"AAPL": bars}, {"USD": 4.0},
+        markets_open={"USA"}, ticker_markets={"AAPL": "USA"}, as_of=as_of,
+        one_minute_histories={},
+    )
+    assert state["positions"] == []
+    assert any("brak potwierdzenia 1m" in event for event in events)
