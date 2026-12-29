@@ -448,3 +448,285 @@ def advance_paper_portfolio(
     current["equity_pln"] = round(equity, 4)
     current["updated_at"] = datetime.now(timezone.utc).isoformat()
     return current, events
+
+
+# Independent experimental strategy: daily momentum breakout / trend pullback.
+EXPERIMENTAL_INITIAL_CASH_PLN = 2000.0
+EXPERIMENTAL_MAX_POSITIONS = 4
+EXPERIMENTAL_MAX_POSITION_EQUITY = 0.15
+EXPERIMENTAL_MAX_TOTAL_EXPOSURE = 0.50
+EXPERIMENTAL_RISK_PER_TRADE = 0.005
+EXPERIMENTAL_STOP_ATR = 2.0
+EXPERIMENTAL_TARGET_ATR = 3.0
+
+
+def empty_experimental_state(starting_cash: float = EXPERIMENTAL_INITIAL_CASH_PLN) -> dict:
+    cash = _positive(starting_cash)
+    if cash is None:
+        raise ValueError("experimental starting_cash must be finite and positive")
+    return {
+        "version": 1, "strategy": "MOMENTUM_BREAKOUT_PULLBACK_V1",
+        "currency": "PLN", "starting_cash": cash, "cash": cash,
+        "positions": [], "pending_entries": [], "closed_trades": [],
+        "processed_sessions": [], "peak_equity": cash, "halted": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _experimental_atr(frame: pd.DataFrame, end_index: int) -> float | None:
+    sample = frame.iloc[max(0, end_index - 14):end_index + 1]
+    if len(sample) < 15:
+        return None
+    previous = sample["Close"].shift(1)
+    true_range = pd.concat([
+        sample["High"] - sample["Low"],
+        (sample["High"] - previous).abs(),
+        (sample["Low"] - previous).abs(),
+    ], axis=1).max(axis=1)
+    value = float(true_range.iloc[1:].mean())
+    return value if np.isfinite(value) and value > 0 else None
+
+
+def _experimental_market(ticker: str) -> str:
+    symbol = str(ticker).upper()
+    if symbol.endswith(".WA"):
+        return "GPW"
+    if symbol.endswith(".T"):
+        return "Japonia"
+    if symbol.endswith((".DE", ".AS", ".PA", ".L", ".SW")):
+        return "Europa"
+    return "USA"
+
+
+def advance_experimental_portfolio(
+    state: dict | None,
+    histories: dict[str, pd.DataFrame],
+    fx_rates: dict[str, float],
+    as_of=None,
+) -> tuple[dict, list[str]]:
+    """Run an isolated, forward-only experimental portfolio; never accesses a broker.
+
+    Signals are created from a completed daily bar and filled only at a later
+    session Open. Entry rules are either a 20-session high breakout with volume
+    confirmation, or a controlled pullback in an established 20/50-day uptrend.
+    """
+    current = empty_experimental_state() if state is None else deepcopy(state)
+    if not isinstance(current, dict):
+        raise ValueError("experimental paper state must be an object")
+    for key, default in (
+        ("positions", []), ("pending_entries", []), ("closed_trades", []),
+        ("processed_sessions", []), ("cash", EXPERIMENTAL_INITIAL_CASH_PLN),
+        ("starting_cash", EXPERIMENTAL_INITIAL_CASH_PLN),
+        ("peak_equity", EXPERIMENTAL_INITIAL_CASH_PLN), ("halted", False),
+    ):
+        current.setdefault(key, default)
+    if any(not isinstance(current.get(key), list) for key in
+           ("positions", "pending_entries", "closed_trades", "processed_sessions")):
+        raise ValueError("experimental state lists are malformed")
+    if not isinstance(current["halted"], bool):
+        raise ValueError("experimental halted flag is malformed")
+    cutoff = pd.Timestamp(as_of or datetime.now(timezone.utc))
+    cutoff = cutoff.tz_localize("UTC") if cutoff.tzinfo is None else cutoff.tz_convert("UTC")
+    cash = float(current["cash"])
+    if not np.isfinite(cash) or cash < 0:
+        raise ValueError("experimental cash is invalid")
+    rates = {"PLN": 1.0}
+    for currency, raw_rate in (fx_rates or {}).items():
+        rate = _positive(raw_rate)
+        if rate is not None:
+            rates[str(currency).upper()] = rate
+
+    frames, marks = {}, {}
+    for ticker, raw in (histories or {}).items():
+        frame = _history_frame(raw)
+        if frame is None:
+            continue
+        frame = frame.loc[frame["Date"] <= cutoff].copy().reset_index(drop=True)
+        if len(frame) < 55:
+            continue
+        symbol = str(ticker).upper()
+        frames[symbol] = frame
+        fx = rates.get(_currency(symbol))
+        if fx:
+            marks[symbol] = (float(frame.iloc[-1]["Close"]), fx)
+
+    def equity_value():
+        total = cash
+        for position in current["positions"]:
+            mark = marks.get(position["ticker"])
+            if mark:
+                total += float(position["quantity"]) * mark[0] * mark[1]
+            else:
+                total += float(position.get("market_value_pln", 0))
+        return total
+
+    events = []
+    remaining = []
+    for position in current["positions"]:
+        ticker = position["ticker"]
+        frame = frames.get(ticker)
+        fx = rates.get(position.get("currency", ""))
+        if frame is None or fx is None:
+            remaining.append(position)
+            continue
+        last_date = pd.to_datetime(position.get("last_processed_date"), errors="coerce", utc=True)
+        if pd.isna(last_date):
+            remaining.append(position)
+            continue
+        exited = False
+        for _, bar in frame.loc[frame["Date"] > last_date].iterrows():
+            stop, target = float(position["stop_price"]), float(position["target_price"])
+            exit_price, reason = None, None
+            if float(bar["Low"]) <= stop:
+                exit_price, reason = min(stop, float(bar["Open"])), "STOP"
+            elif float(bar["High"]) >= target:
+                exit_price, reason = target, "TARGET"
+            if exit_price is not None:
+                qty = float(position["quantity"])
+                proceeds = qty * exit_price * fx
+                fee = proceeds * FEE_RATE
+                pnl = proceeds - fee - float(position["entry_cost_pln"])
+                cash += proceeds - fee
+                current["closed_trades"].append({
+                    **position, "exit_date": bar["Date"].isoformat(),
+                    "exit_price": exit_price, "exit_fee_pln": round(fee, 4),
+                    "pnl_pln": round(pnl, 4),
+                    "return_pct": round(pnl / float(position["entry_cost_pln"]) * 100, 4),
+                    "exit_reason": reason, "status": "CLOSED",
+                })
+                events.append(f"EXP {ticker}: zamknięcie {reason}, wynik {pnl:.2f} PLN")
+                exited = True
+                break
+            position["last_processed_date"] = bar["Date"].isoformat()
+        if not exited:
+            last = frame.iloc[-1]
+            position["last_processed_date"] = last["Date"].isoformat()
+            position["market_value_pln"] = round(
+                float(position["quantity"]) * float(last["Close"]) * fx, 4
+            )
+            remaining.append(position)
+    current["positions"] = remaining
+    current["cash"] = round(cash, 4)
+
+    # Fill pending signals only at the first daily Open strictly after the signal bar.
+    pending = []
+    for signal in current["pending_entries"]:
+        ticker = signal["ticker"]
+        frame = frames.get(ticker)
+        fx = rates.get(signal.get("currency", ""))
+        if frame is None or fx is None:
+            pending.append(signal)
+            continue
+        signal_date = pd.to_datetime(signal["signal_date"], errors="coerce", utc=True)
+        later = frame.loc[frame["Date"] > signal_date]
+        if later.empty:
+            pending.append(signal)
+            continue
+        bar = later.iloc[0]
+        if (len(current["positions"]) >= EXPERIMENTAL_MAX_POSITIONS
+                or any(p["ticker"] == ticker for p in current["positions"])):
+            events.append(f"EXP {ticker}: sygnał wygasł — limit pozycji lub ticker już otwarty")
+            continue
+        atr = _positive(signal.get("atr"))
+        entry = float(bar["Open"])
+        if atr is None or entry <= 0:
+            events.append(f"EXP {ticker}: sygnał odrzucony — brak poprawnego ATR/ceny")
+            continue
+        equity = equity_value()
+        exposure = sum(float(p.get("market_value_pln", p.get("entry_cost_pln", 0)))
+                       for p in current["positions"])
+        allocation = min(
+            equity * EXPERIMENTAL_MAX_POSITION_EQUITY,
+            max(0.0, equity * EXPERIMENTAL_MAX_TOTAL_EXPOSURE - exposure),
+            cash,
+        )
+        risk_budget = equity * EXPERIMENTAL_RISK_PER_TRADE
+        risk_per_share = EXPERIMENTAL_STOP_ATR * atr * fx
+        quantity = min(
+            risk_budget / risk_per_share if risk_per_share > 0 else 0,
+            allocation / (entry * fx * (1 + FEE_RATE)) if entry > 0 else 0,
+        )
+        if not np.isfinite(quantity) or quantity <= 0:
+            events.append(f"EXP {ticker}: brak wolnego kapitału lub limit ryzyka")
+            continue
+        notional = quantity * entry * fx
+        fee = notional * FEE_RATE
+        cost = notional + fee
+        stop = entry - EXPERIMENTAL_STOP_ATR * atr
+        target = entry + EXPERIMENTAL_TARGET_ATR * atr
+        if stop <= 0 or cost > cash + 1e-8:
+            events.append(f"EXP {ticker}: nieprawidłowe poziomy lub kapitał")
+            continue
+        position = {
+            "ticker": ticker, "market": signal["market"], "currency": signal["currency"],
+            "strategy": signal["setup"], "signal_date": signal["signal_date"],
+            "entry_date": bar["Date"].isoformat(), "entry_price": entry,
+            "entry_fx_pln": fx, "quantity": round(quantity, 8),
+            "entry_cost_pln": round(cost, 4), "entry_fee_pln": round(fee, 4),
+            "stop_price": stop, "target_price": target, "atr_at_entry": atr,
+            "last_processed_date": bar["Date"].isoformat(),
+            "market_value_pln": round(notional, 4), "status": "OPEN",
+        }
+        cash = round(cash - cost, 4)
+        current["positions"].append(position)
+        events.append(f"EXP {ticker}: OTWARCIE {signal['setup']} po {entry:.4f} {signal['currency']}")
+    current["pending_entries"] = pending
+    current["cash"] = round(cash, 4)
+
+    # Create one signal per ticker/session; entries are deliberately deferred to next session.
+    processed = set(current["processed_sessions"])
+    for ticker, frame in frames.items():
+        if ticker in {p["ticker"] for p in current["positions"]}:
+            continue
+        if any(p["ticker"] == ticker for p in current["pending_entries"]):
+            continue
+        index = len(frame) - 1
+        bar = frame.iloc[index]
+        session = pd.Timestamp(bar["Date"]).isoformat()
+        key = f"{ticker}:{session}"
+        if key in processed:
+            continue
+        prior = frame.iloc[max(0, index - 20):index]
+        if len(prior) < 20:
+            continue
+        close = float(bar["Close"])
+        sma20 = float(frame["Close"].iloc[index-19:index+1].mean())
+        sma50 = float(frame["Close"].iloc[index-49:index+1].mean())
+        prior_high = float(prior["High"].max())
+        atr = _experimental_atr(frame, index)
+        volume = pd.to_numeric(frame["Volume"], errors="coerce") if "Volume" in frame else None
+        volume_ok = False
+        if volume is not None and len(volume) >= 21:
+            baseline = float(volume.iloc[index-20:index].median())
+            current_volume = float(volume.iloc[index])
+            volume_ok = np.isfinite(baseline) and baseline > 0 and np.isfinite(current_volume) and current_volume >= baseline * 1.20
+        breakout = close > prior_high * 1.001 and close > sma20 > sma50 and volume_ok
+        pullback = close > sma50 and sma20 > sma50 and 0.985 * sma20 <= close <= 1.02 * sma20
+        setup = "BREAKOUT_20D" if breakout else ("TREND_PULLBACK" if pullback else None)
+        processed.add(key)
+        if setup is None or atr is None:
+            continue
+        currency = _currency(ticker)
+        fx = rates.get(currency or "")
+        if fx is None:
+            events.append(f"EXP {ticker}: sygnał {setup} pominięty — brak kursu {currency}/PLN")
+            continue
+        signal = {
+            "ticker": ticker, "market": _experimental_market(ticker),
+            "currency": currency, "signal_date": session,
+            "atr": atr, "setup": setup,
+        }
+        current["pending_entries"].append(signal)
+        events.append(f"EXP {ticker}: SYGNAŁ {setup}; wejście dopiero na następnej sesji")
+    current["processed_sessions"] = sorted(processed)[-2000:]
+    equity = equity_value()
+    current["peak_equity"] = max(float(current["peak_equity"]), equity)
+    drawdown = equity / current["peak_equity"] - 1 if current["peak_equity"] > 0 else 0
+    current["drawdown_pct"] = round(drawdown * 100, 4)
+    if drawdown <= -0.15:
+        current["halted"] = True
+        events.append("EXP PORTFEL: blokada nowych wejść po obsunięciu 15%.")
+    current["equity_pln"] = round(equity, 4)
+    current["updated_at"] = datetime.now(timezone.utc).isoformat()
+    return current, events
