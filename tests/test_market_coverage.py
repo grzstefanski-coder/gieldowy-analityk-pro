@@ -4,7 +4,7 @@ import pandas as pd
 
 from market_coverage import (
     _is_common_equity, calculate_coverage, extract_symbol_frame,
-    load_us_universe, scan_market,
+    load_us_universe, scan_market, _parse_xetra_share_page,
 )
 
 
@@ -61,6 +61,19 @@ class BatchScanTests(unittest.TestCase):
         self.assertTrue(result["target_met"])
         self.assertEqual(failures, [])
         self.assertEqual(result["secondary_source"]["checked"], 2)
+
+
+class XetraParserTests(unittest.TestCase):
+    def test_extracts_share_name_and_isin(self):
+        html = """
+        <div>1. Shares</div>
+        <h3>Example AG INH O.N. (EUR)</h3>
+        <div>ISIN: DE0001234567</div>
+        <div>CCP eligible</div>
+        <div>Market: XETR</div>
+        """
+        rows = _parse_xetra_share_page(html)
+        self.assertEqual(rows, [{"name": "Example AG INH O.N.", "isin": "DE0001234567"}])
 
 
 if __name__ == "__main__":
