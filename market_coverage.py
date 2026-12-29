@@ -607,6 +607,9 @@ def run(output_dir: str = "coverage-report") -> int:
         coverage["scope_complete"] = bool(scope_complete)
         if not scope_complete:
             coverage["target_met"] = False
+            coverage["status"] = "PARTIAL_SCOPE"
+        else:
+            coverage["status"] = "PASS" if coverage.get("target_met") else "BELOW_TARGET"
         report["markets"][market] = coverage
         report["failures"][market] = failures
         print(
