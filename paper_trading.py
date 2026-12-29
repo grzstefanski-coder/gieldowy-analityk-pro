@@ -64,8 +64,10 @@ def _currency(ticker: str | None) -> str | None:
         return "PLN"
     if symbol.endswith(".T"):
         return "JPY"
-    if symbol.endswith((".DE", ".AS", ".PA")):
+    if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI")):
         return "EUR"
+    if symbol.endswith(".OL"):
+        return "NOK"
     if symbol.endswith(".L"):
         return "GBP"
     if symbol.endswith(".SW"):
@@ -326,9 +328,18 @@ def advance_paper_portfolio(
 
     # Entry happens at the first available Open strictly after the signal session.
     for forecast in forecasts:
-        if not isinstance(forecast, dict) or current["halted"] or current.get("daily_halted", False):
+        if not isinstance(forecast, dict):
             continue
         if forecast.get("source") != "ML Agent" or forecast.get("status", "Oczekuje") != "Oczekuje":
+            continue
+        ticker = str(forecast.get("ticker", "")).strip().upper()
+        forecast_id = str(forecast.get("id") or
+                          f"{ticker}:{forecast.get('signal_date', '')}")
+        if not ticker or forecast_id in current["processed_forecast_ids"]:
+            continue
+        if current["halted"] or current.get("daily_halted", False):
+            current["processed_forecast_ids"].append(forecast_id)
+            events.append(f"{ticker}: sygnał wejścia wygasł — blokada ryzyka portfela")
             continue
         # Entry follows the original close-of-session decision; a later refresh
         # must not rewrite the signal that was scheduled for the next Open.
@@ -339,24 +350,29 @@ def advance_paper_portfolio(
         probability = _positive(forecast.get("probability_up"))
         if probability is None or probability < 0.62 or probability > 1.0:
             continue
-        ticker = str(forecast.get("ticker", "")).strip().upper()
-        forecast_id = str(forecast.get("id") or
-                          f"{ticker}:{forecast.get('signal_date', '')}")
-        if not ticker or forecast_id in current["processed_forecast_ids"]:
-            continue
         if any(p.get("ticker") == ticker for p in current["positions"]):
             current["processed_forecast_ids"].append(forecast_id)
             events.append(f"{ticker}: pominięto — pozycja już otwarta")
             continue
-        frame = frames.get(ticker)
-        if frame is None:
-            continue
         signal_date = pd.to_datetime(forecast.get("signal_date"), errors="coerce", utc=True)
         if pd.isna(signal_date):
             current["processed_forecast_ids"].append(forecast_id)
+            events.append(f"{ticker}: sygnał wygasł — nieprawidłowa data sygnału")
+            continue
+        # A paper entry is valid only for the first following session. If the
+        # provider never supplies that bar, do not resurrect a stale signal later.
+        age_days = (cutoff - signal_date).total_seconds() / 86400
+        frame = frames.get(ticker)
+        if frame is None:
+            if age_days > 7:
+                current["processed_forecast_ids"].append(forecast_id)
+                events.append(f"{ticker}: sygnał wygasł — brak danych wejścia przez ponad 7 dni")
             continue
         next_bars = frame.loc[frame["Date"] > signal_date]
         if next_bars.empty:
+            if age_days > 7:
+                current["processed_forecast_ids"].append(forecast_id)
+                events.append(f"{ticker}: sygnał wygasł — brak kolejnej sesji przez ponad 7 dni")
             continue
         entry_bar = next_bars.iloc[0]
         currency = _currency(ticker)
@@ -516,7 +532,7 @@ def _experimental_market(ticker: str) -> str:
         return "GPW"
     if symbol.endswith(".T"):
         return "Japonia"
-    if symbol.endswith((".DE", ".AS", ".PA", ".L", ".SW")):
+    if symbol.endswith((".DE", ".AS", ".PA", ".BR", ".LS", ".IR", ".MI", ".OL", ".L", ".SW")):
         return "Europa"
     return "USA"
 
