@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -762,7 +763,7 @@ class DailyWorkReportDeliveryTests(unittest.TestCase):
         save.assert_called_once()
         self.assertEqual(
             save.call_args.kwargs["notification_state"]["work_report_date"],
-            "2026-12-28",
+            datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Warsaw")).date().isoformat(),
         )
 
 
