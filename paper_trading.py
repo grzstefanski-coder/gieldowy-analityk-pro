@@ -504,6 +504,7 @@ def advance_experimental_portfolio(
     histories: dict[str, pd.DataFrame],
     fx_rates: dict[str, float],
     as_of=None,
+    signal_tickers: set[str] | None = None,
 ) -> tuple[dict, list[str]]:
     """Run an isolated, forward-only experimental portfolio; never accesses a broker.
 
@@ -695,9 +696,15 @@ def advance_experimental_portfolio(
 
     # Create one signal per ticker/session; entries are deliberately deferred to next session.
     processed = set(current["processed_sessions"])
+    allowed_signal_tickers = (
+        {str(ticker).strip().upper() for ticker in signal_tickers}
+        if signal_tickers is not None else set(frames)
+    )
     for ticker, frame in frames.items():
         if current["halted"]:
             break
+        if ticker not in allowed_signal_tickers:
+            continue
         if ticker in {p["ticker"] for p in current["positions"]}:
             continue
         if any(p["ticker"] == ticker for p in current["pending_entries"]):
