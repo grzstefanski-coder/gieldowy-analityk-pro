@@ -393,6 +393,43 @@ class ExperimentalPaperPortfolioTests(unittest.TestCase):
         self.assertAlmostEqual(trade["pnl_pln"], 79.52, places=2)
         self.assertGreater(state["cash"], 1600.0)
 
+    def test_stale_pending_experimental_entry_expires_even_when_history_is_missing(self):
+        from datetime import timedelta
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+
+        signal_date = pd.Timestamp("2026-01-05", tz="UTC")
+        state = empty_experimental_state()
+        state["pending_entries"] = [{
+            "ticker": "AAPL", "market": "USA", "currency": "USD",
+            "signal_date": signal_date.isoformat(), "atr": 1.0,
+            "setup": "BREAKOUT_20D",
+        }]
+        state, events = advance_experimental_portfolio(
+            state, {}, {"USD": 4.0},
+            as_of=signal_date + timedelta(days=8),
+        )
+        self.assertEqual(state["pending_entries"], [])
+        self.assertEqual(state["positions"], [])
+        self.assertTrue(any("sygnał wygasł" in event for event in events))
+
+    def test_fresh_pending_experimental_entry_waits_when_history_is_temporarily_missing(self):
+        from paper_trading import empty_experimental_state, advance_experimental_portfolio
+
+        signal_date = pd.Timestamp("2026-01-05", tz="UTC")
+        state = empty_experimental_state()
+        state["pending_entries"] = [{
+            "ticker": "AAPL", "market": "USA", "currency": "USD",
+            "signal_date": signal_date.isoformat(), "atr": 1.0,
+            "setup": "BREAKOUT_20D",
+        }]
+        state, events = advance_experimental_portfolio(
+            state, {}, {"USD": 4.0},
+            as_of=signal_date + pd.Timedelta(days=2),
+        )
+        self.assertEqual(len(state["pending_entries"]), 1)
+        self.assertEqual(state["positions"], [])
+        self.assertFalse(any("sygnał wygasł" in event for event in events))
+
     def test_pending_entry_waits_when_fx_rate_is_unavailable(self):
         from paper_trading import empty_experimental_state, advance_experimental_portfolio
         history = self._history(sessions=71)
