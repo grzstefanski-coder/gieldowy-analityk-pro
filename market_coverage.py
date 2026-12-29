@@ -309,23 +309,45 @@ def load_xetra_universe(session=requests, max_pages: int = 180) -> pd.DataFrame:
 
 
 def load_europe_universe() -> pd.DataFrame:
-    """Combine official Euronext + Xetra shares; retain Xetra as explicitly partial fallback."""
+    """Combine official Euronext + Xetra; keep either valid source if the other fails."""
+    euronext = None
+    xetra = None
+    errors = {}
     try:
         euronext = load_euronext_universe()
     except Exception as exc:
-        # Keep a measurable Xetra subset, but never claim continent-wide coverage.
+        errors["Euronext"] = f"{type(exc).__name__}: {exc}"
+    try:
         xetra = load_xetra_universe()
+    except Exception as exc:
+        errors["Xetra"] = f"{type(exc).__name__}: {exc}"
+
+    # A failure in one exchange directory must not discard a healthy second source.
+    # The surviving source remains explicitly partial; it can feed candidate discovery,
+    # but must never be reported as complete continental coverage.
+    if euronext is None and xetra is None:
+        raise ValueError(
+            "European listing sources unavailable: "
+            + "; ".join(f"{name}: {error}" for name, error in errors.items())
+        )
+    if euronext is None:
         xetra.attrs["scope_complete"] = False
         xetra.attrs["scope_error"] = (
-            f"Euronext listing directory unavailable; current Europe universe is Xetra-only: "
-            f"{type(exc).__name__}: {exc}"
+            "Euronext unavailable; current Europe universe is Xetra-only. "
+            + errors.get("Euronext", "")
         )
         return xetra
-    xetra = load_xetra_universe()
+    if xetra is None:
+        euronext.attrs["scope_complete"] = False
+        euronext.attrs["scope_error"] = (
+            "Xetra unavailable; current Europe universe is Euronext-only. "
+            + errors.get("Xetra", "")
+        )
+        return euronext
+
     combined = pd.concat([euronext, xetra], ignore_index=True)
     combined = combined.drop_duplicates("ticker").reset_index(drop=True)
     # Euronext + Xetra is a useful large subset, not the whole European continent.
-    # Do not let a high percentage within this subset masquerade as 80% of Europe.
     combined.attrs["scope_complete"] = False
     combined.attrs["scope_error"] = (
         "European universe currently covers Euronext venues + Xetra only; "
@@ -374,8 +396,14 @@ def extract_symbol_frame(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
     if not required.issubset(frame.columns):
         return pd.DataFrame()
     out = frame.loc[:, ["Open", "High", "Low", "Close", "Volume"]].copy()
-    out = out.apply(pd.to_numeric, errors="coerce").dropna()
+    out = out.apply(pd.to_numeric, errors="coerce")
+    # Reject NaN/inf, duplicate timestamps and malformed candles before they
+    # can inflate quote coverage or contaminate technical pre-screen results.
+    out = out.replace([float("inf"), float("-inf")], pd.NA).dropna()
+    out = out.sort_index(kind="stable")
+    out = out.loc[~out.index.duplicated(keep="last")]
     out = out[(out[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]
+    out = out[out["Volume"] >= 0]
     out = out[out["High"] >= out[["Open", "Close", "Low"]].max(axis=1)]
     out = out[out["Low"] <= out[["Open", "Close", "High"]].min(axis=1)]
     return out

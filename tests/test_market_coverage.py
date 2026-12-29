@@ -105,6 +105,32 @@ class QuoteExtractionTests(unittest.TestCase):
         self.assertEqual(len(result), 25)
         self.assertEqual(float(result["Close"].iloc[-1]), 10.5)
 
+    def test_deduplicates_timestamps_and_keeps_latest_valid_bar(self):
+        index = pd.DatetimeIndex([
+            pd.Timestamp("2026-01-01", tz="UTC"),
+            pd.Timestamp("2026-01-02", tz="UTC"),
+            pd.Timestamp("2026-01-02", tz="UTC"),
+        ])
+        raw = pd.DataFrame(
+            {"Open": [10, 11, 12], "High": [11, 12, 13], "Low": [9, 10, 11],
+             "Close": [10.5, 11.5, 12.5], "Volume": [100, 100, 200]},
+            index=index,
+        )
+        result = extract_symbol_frame(raw, "AAA")
+        self.assertEqual(len(result), 2)
+        self.assertEqual(float(result["Close"].iloc[-1]), 12.5)
+
+    def test_rejects_nonfinite_prices_and_negative_volume(self):
+        raw = pd.DataFrame(
+            {"Open": [10, float("inf"), 10], "High": [11, 12, 11],
+             "Low": [9, 9, 9], "Close": [10.5, 11, 10.5],
+             "Volume": [100, 100, -1]},
+            index=pd.date_range("2026-01-01", periods=3, tz="UTC"),
+        )
+        result = extract_symbol_frame(raw, "AAA")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(float(result["Close"].iloc[0]), 10.5)
+
     def test_extracts_single_ticker_frame(self):
         raw = pd.DataFrame(
             {"Open": [10] * 25, "High": [11] * 25, "Low": [9] * 25,
@@ -198,6 +224,22 @@ class EuropeUniverseFallbackTests(unittest.TestCase):
         self.assertEqual(set(result["ticker"]), {"ASML.AS", "SAP.DE"})
         self.assertFalse(result.attrs["scope_complete"])
         self.assertIn("not yet included", result.attrs["scope_error"])
+
+    @patch("market_coverage.load_xetra_universe", side_effect=ValueError("Xetra source unavailable"))
+    @patch("market_coverage.load_euronext_universe")
+    def test_euronext_fallback_survives_xetra_outage(self, load_euronext, _load_xetra):
+        load_euronext.return_value = pd.DataFrame({"ticker": ["ASML.AS"]})
+        result = load_europe_universe()
+        self.assertEqual(result["ticker"].tolist(), ["ASML.AS"])
+        self.assertFalse(result.attrs["scope_complete"])
+        self.assertIn("Euronext-only", result.attrs["scope_error"])
+        self.assertIn("Xetra source unavailable", result.attrs["scope_error"])
+
+    @patch("market_coverage.load_xetra_universe", side_effect=ValueError("Xetra source unavailable"))
+    @patch("market_coverage.load_euronext_universe", side_effect=ValueError("Euronext source unavailable"))
+    def test_both_european_sources_fail_with_combined_diagnostic(self, _load_euronext, _load_xetra):
+        with self.assertRaisesRegex(ValueError, "Euronext.*Xetra"):
+            load_europe_universe()
 
     def test_market_loader_surfaces_partial_scope_warning(self):
         frame = pd.DataFrame({"ticker": ["SAP.DE"]})

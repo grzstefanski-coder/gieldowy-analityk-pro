@@ -186,6 +186,16 @@ class NotificationContentTests(unittest.TestCase):
         self.assertIn("paper trading", body.lower())
         self.assertIn("nie złożono", body.lower())
 
+    def test_opportunity_alert_handles_missing_and_invalid_probability(self):
+        for value in (None, "bad", float("nan"), float("inf"), -0.1, 1.1):
+            with self.subTest(probability=value):
+                _subject, body = format_opportunity_alert({
+                    "ticker": "TEST", "probability_up": value,
+                    "breakout": {"breakout_rank_score": float("nan")},
+                })
+                self.assertIn("Prawdopodobieństwo wzrostu: n/d", body)
+                self.assertIn("Ranking wybicia: n/d", body)
+
     def test_daily_report_handles_empty_and_completed_forecasts(self):
         subject, body = format_daily_report([], "2026-12-28", added=0, evaluated=0, errors=1)
         self.assertIn("2026-12-28", subject)

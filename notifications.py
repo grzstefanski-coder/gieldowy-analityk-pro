@@ -5,6 +5,7 @@ configured as environment variables. This module never places market orders.
 """
 from __future__ import annotations
 
+import math
 import os
 import smtplib
 import ssl
@@ -234,18 +235,24 @@ def format_work_report(activity: dict, forecasts: list, paper_state: dict,
 
 
 def format_opportunity_alert(forecast: dict) -> tuple[str, str]:
-    ticker = str(forecast.get("ticker", "—"))
-    market = str(forecast.get("market", "—"))
-    probability = float(forecast.get("probability_up", 0.0))
+    ticker = str(forecast.get("ticker") or "—")
+    market = str(forecast.get("market") or "—")
+    try:
+        probability = float(forecast.get("probability_up"))
+        probability_text = f"{probability:.1%}" if math.isfinite(probability) and 0 <= probability <= 1 else "n/d"
+    except (TypeError, ValueError, OverflowError):
+        probability_text = "n/d"
     breakout = forecast.get("breakout") if isinstance(forecast.get("breakout"), dict) else {}
     rank = breakout.get("breakout_rank_score", "n/d")
+    if rank is None or (isinstance(rank, float) and not math.isfinite(rank)):
+        rank = "n/d"
     subject = f"Giełdowy Analityk PRO: mocny sygnał {ticker}"
     body = (
         f"Rynek: {market}\nTicker: {ticker}\n"
-        f"Prawdopodobieństwo wzrostu: {probability:.1%}\n"
-        f"Sygnał: {forecast.get('signal', forecast.get('latest_signal', '—'))}\n"
+        f"Prawdopodobieństwo wzrostu: {probability_text}\n"
+        f"Sygnał: {forecast.get('signal') or forecast.get('latest_signal') or '—'}\n"
         f"Ranking wybicia: {rank}\n"
-        f"Data sygnału: {forecast.get('signal_date', '—')}\n"
+        f"Data sygnału: {forecast.get('signal_date') or '—'}\n"
         "To alert z systemu paper trading. Nie złożono żadnego zlecenia."
     )
     return subject, body
