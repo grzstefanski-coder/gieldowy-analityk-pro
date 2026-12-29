@@ -105,6 +105,32 @@ class QuoteExtractionTests(unittest.TestCase):
         self.assertEqual(len(result), 25)
         self.assertEqual(float(result["Close"].iloc[-1]), 10.5)
 
+    def test_deduplicates_timestamps_and_keeps_latest_valid_bar(self):
+        index = pd.DatetimeIndex([
+            pd.Timestamp("2026-01-01", tz="UTC"),
+            pd.Timestamp("2026-01-02", tz="UTC"),
+            pd.Timestamp("2026-01-02", tz="UTC"),
+        ])
+        raw = pd.DataFrame(
+            {"Open": [10, 11, 12], "High": [11, 12, 13], "Low": [9, 10, 11],
+             "Close": [10.5, 11.5, 12.5], "Volume": [100, 100, 200]},
+            index=index,
+        )
+        result = extract_symbol_frame(raw, "AAA")
+        self.assertEqual(len(result), 2)
+        self.assertEqual(float(result["Close"].iloc[-1]), 12.5)
+
+    def test_rejects_nonfinite_prices_and_negative_volume(self):
+        raw = pd.DataFrame(
+            {"Open": [10, float("inf"), 10], "High": [11, 12, 11],
+             "Low": [9, 9, 9], "Close": [10.5, 11, 10.5],
+             "Volume": [100, 100, -1]},
+            index=pd.date_range("2026-01-01", periods=3, tz="UTC"),
+        )
+        result = extract_symbol_frame(raw, "AAA")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(float(result["Close"].iloc[0]), 10.5)
+
     def test_extracts_single_ticker_frame(self):
         raw = pd.DataFrame(
             {"Open": [10] * 25, "High": [11] * 25, "Low": [9] * 25,
