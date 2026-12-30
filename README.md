@@ -95,6 +95,8 @@ APP_PASSWORD = "USTAW_TUTAJ_WLASNE_DLUGIE_HASLO"
 
 5. Zapisz Secrets i zrestartuj aplikację. Od tej chwili aplikacja poprosi o hasło, a portfel i prognozy będzie odczytywać oraz zapisywać w Supabase.
 
+Jeśli korzystasz również z harmonogramu skanera GitHub Actions, dodaj `SUPABASE_URL` i `SUPABASE_SECRET_KEY` także w **GitHub → Settings → Secrets and variables → Actions**. Są to sekrety repozytorium używane wyłącznie przez zaufany workflow skanera na `main`; walidacja pull requestów nie otrzymuje tych wartości. Dla niezależnej kontroli notowań dodaj opcjonalnie `STOOQ_API_KEY` zgodnie z sekcją „Niezależna weryfikacja notowań Stooq”.
+
 
 ### Forward paper trading (portfel testowy prowadzony przez skaner)
 
@@ -137,7 +139,7 @@ Skaner obsługuje opcjonalne powiadomienia SMTP. Aby je włączyć:
 
 Hasło SMTP przechowuj wyłącznie w GitHub Secrets. W przypadku Gmail użyj hasła aplikacji, nie zwykłego hasła do konta.
 
-**Bezpieczeństwo:** repozytorium nie zawiera kluczy ani haseł. Klucz `sb_secret_` (lub starszy `service_role`) ma szerokie uprawnienia i omija RLS — przechowuj go wyłącznie w Streamlit Secrets, nigdy w kodzie, GitHubie ani czacie. Dostęp do aplikacji chroni ustawione przez Ciebie `APP_PASSWORD`. Nie udostępniaj go innym osobom.
+**Bezpieczeństwo:** repozytorium nie zawiera kluczy ani haseł. Klucz `sb_secret_` (lub starszy `service_role`) ma szerokie uprawnienia i omija RLS. Dla aplikacji Streamlit przechowuj go w Streamlit Secrets; dla zaufanego skanera CI przechowuj go jako GitHub Actions Secret `SUPABASE_SECRET_KEY`. Nigdy nie zapisuj go w kodzie, commitach, zwykłych zmiennych repozytorium ani czacie. Workflow walidujący pull requesty nie otrzymuje sekretów produkcyjnych. Dostęp do aplikacji chroni ustawione przez Ciebie `APP_PASSWORD`, które pozostaje wyłącznie w Streamlit Secrets.
 
 ### Migracja i kopie
 
