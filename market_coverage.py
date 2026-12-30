@@ -34,7 +34,7 @@ EURONEXT_MICS = (
 )
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
-    f"?mics={','.join(EURONEXT_MICS)}"
+    f"?mics={'%2C'.join(EURONEXT_MICS)}"
     "&display_datapoints=dp_stocks&display_filters=df_stocks2"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
