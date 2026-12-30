@@ -437,10 +437,11 @@ class EuronextExportTests(unittest.TestCase):
         result = load_euronext_universe(session=session)
 
         self.assertIn("/pd/data/stocks/download", EURONEXT_LIST)
+        self.assertIn("display_filters=df_stocks2", EURONEXT_LIST)
         self.assertEqual(len(result), 300)
         self.assertEqual(session.post.call_count, 1)
-        self.assertIn("args[fe_type]", session.post.call_args.kwargs["files"])
-        self.assertEqual(session.post.call_args.kwargs["files"]["iDisplayLength"], (None, "10000"))
+        self.assertIn("args[fe_type]", session.post.call_args.kwargs["data"])
+        self.assertEqual(session.post.call_args.kwargs["data"]["iDisplayLength"], "10000")
         self.assertEqual(result.iloc[0]["ticker"], "EX0.AS")
         self.assertEqual(result.iloc[0]["isin"], "NL0000000000")
 
