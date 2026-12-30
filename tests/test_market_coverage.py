@@ -66,7 +66,10 @@ class UniverseFilterTests(unittest.TestCase):
         self.assertEqual(euronext_yahoo_suffix("XPAR"), ".PA")
         self.assertEqual(euronext_yahoo_suffix("MTAA"), ".MI")
         self.assertEqual(euronext_yahoo_suffix("XBRU, XAMS"), ".BR")
-        self.assertEqual(euronext_yahoo_suffix("BGEM"), None)
+        self.assertEqual(euronext_yahoo_suffix("BGEM"), ".MI")
+        self.assertEqual(euronext_yahoo_suffix("XMSM"), ".IR")
+        self.assertEqual(euronext_yahoo_suffix("XLDN"), ".L")
+        self.assertEqual(euronext_yahoo_suffix("XMLI"), ".PA")
 
     def test_jpx_japanese_column_labels_are_recognized(self):
         frame = pd.DataFrame(columns=["コード", "銘柄名", "市場区分"])
@@ -421,7 +424,7 @@ if __name__ == "__main__":
 
 class EuronextExportTests(unittest.TestCase):
     def test_euronext_loader_parses_public_export_and_maps_market_suffixes(self):
-        from market_coverage import load_euronext_universe, EURONEXT_LIST
+        from market_coverage import load_euronext_universe, EURONEXT_LIST, EURONEXT_MICS
 
         records = ["Name,ISIN,Symbol,Market"]
         records.extend(
@@ -438,10 +441,17 @@ class EuronextExportTests(unittest.TestCase):
 
         self.assertIn("/pd/data/stocks/download", EURONEXT_LIST)
         self.assertIn("display_filters=df_stocks2", EURONEXT_LIST)
+        self.assertIn("XMSM", EURONEXT_MICS)
+        self.assertIn("MTAA", EURONEXT_MICS)
+        self.assertNotIn("XDUB", EURONEXT_MICS)
+        self.assertNotIn("XMIL", EURONEXT_MICS)
+        self.assertNotIn("ENXB", EURONEXT_MICS)  # expired MIC
         self.assertEqual(len(result), 300)
         self.assertEqual(session.post.call_count, 1)
-        self.assertIn("args[fe_type]", session.post.call_args.kwargs["data"])
-        self.assertEqual(session.post.call_args.kwargs["data"]["iDisplayLength"], "10000")
+        request_data = session.post.call_args.kwargs["data"]
+        self.assertIn("args[fe_type]", request_data)
+        self.assertNotIn("args[initialLetter]", request_data)
+        self.assertEqual(request_data["iDisplayLength"], "10000")
         self.assertEqual(result.iloc[0]["ticker"], "EX0.AS")
         self.assertEqual(result.iloc[0]["isin"], "NL0000000000")
 
