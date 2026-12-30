@@ -68,6 +68,8 @@ class UniverseFilterTests(unittest.TestCase):
         self.assertEqual(euronext_yahoo_suffix("XBRU, XAMS"), ".BR")
         self.assertEqual(euronext_yahoo_suffix("BGEM"), ".MI")
         self.assertEqual(euronext_yahoo_suffix("XMSM"), ".IR")
+        self.assertEqual(euronext_yahoo_suffix("XDUB"), ".IR")
+        self.assertEqual(euronext_yahoo_suffix("XMIL"), ".MI")
         self.assertEqual(euronext_yahoo_suffix("XLDN"), ".L")
         self.assertEqual(euronext_yahoo_suffix("XMLI"), ".PA")
 
