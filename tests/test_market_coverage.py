@@ -442,6 +442,7 @@ class EuronextExportTests(unittest.TestCase):
         result = load_euronext_universe(session=session)
 
         self.assertIn("/pd/data/stocks/download", EURONEXT_LIST)
+        self.assertIn("mics=ALXB%2CALXL", EURONEXT_LIST)
         self.assertIn("display_filters=df_stocks2", EURONEXT_LIST)
         self.assertIn("XMSM", EURONEXT_MICS)
         self.assertIn("MTAA", EURONEXT_MICS)
