@@ -56,9 +56,9 @@ EU_MARKET_SUFFIX = {
     "XBRU": ".BR", "ALXB": ".BR", "MLXB": ".BR", "TNLB": ".BR", "VPXB": ".BR",
     "XPAR": ".PA", "ALXP": ".PA", "XMLI": ".PA", "XPMC": ".PA",
     "XLIS": ".LS", "ENXL": ".LS", "ALXL": ".LS",
-    "XMSM": ".IR", "XESM": ".IR", "XATL": ".IR", "XACD": ".IR",
+    "XDUB": ".IR", "XMSM": ".IR", "XESM": ".IR", "XATL": ".IR", "XACD": ".IR",
     "XLDN": ".L",
-    "MTAA": ".MI", "BGEM": ".MI", "EXGM": ".MI",
+    "XMIL": ".MI", "MTAA": ".MI", "BGEM": ".MI", "EXGM": ".MI",
     "XOSL": ".OL", "XOAS": ".OL", "MERK": ".OL",
 }
 
