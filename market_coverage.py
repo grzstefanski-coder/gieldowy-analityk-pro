@@ -30,7 +30,7 @@ JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdiv
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
     "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXDUB%2CXLIS%2CXMIL%2CXMLI%2CMLXB%2CENXB%2CENXL%2CTNLA%2CTNLB%2CXLDN%2CXESM%2CXMSM%2CXATL%2CVPXB%2CXOSL%2CXOAS%2CMERK"
-    "&display_datapoints=dp_stocks&display_filters=df_stocks"
+    "&display_datapoints=dp_stocks&display_filters=df_stocks2"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
 # Deutsche Börse published this production reference-data URL when it moved the files
@@ -239,30 +239,36 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
 
 
 def load_euronext_universe(session=requests) -> pd.DataFrame:
-    """Read Euronext's public all-markets equities export using its multipart form."""
-    # The endpoint does not return the export for a plain GET. The download form
-    # fields are submitted as multipart/form-data, as used by Euronext's own UI.
+    """Read Euronext's public all-markets equities export using its form-encoded download request."""
+    # Euronext's download endpoint expects application/x-www-form-urlencoded
+    # fields. Multipart uploads return the HTML listing shell instead of a CSV.
     form_fields = {
-        "iDisplayLength": (None, "10000"),
-        "iDisplayStart": (None, "0"),
-        "args[initialLetter]": (None, ""),
-        "args[fe_type]": (None, "csv"),
-        "args[fe_layout]": (None, "ver"),
-        "args[fe_decimal_separator]": (None, "."),
-        "args[fe_date_format]": (None, "d/m/y"),
+        "iDisplayLength": "10000",
+        "iDisplayStart": "0",
+        "args[initialLetter]": "",
+        "args[fe_type]": "csv",
+        "args[fe_layout]": "ver",
+        "args[fe_decimal_separator]": ".",
+        "args[fe_date_format]": "d/m/y",
     }
     headers = {
         "User-Agent": "Mozilla/5.0 (compatible; GieldowyAnalitykPRO/1.0)",
         "Referer": "https://live.euronext.com/en/products/equities/list",
     }
     try:
-        response = session.post(EURONEXT_LIST, files=form_fields, timeout=45, headers=headers)
+        response = session.post(EURONEXT_LIST, data=form_fields, timeout=45, headers=headers)
         response.raise_for_status()
     except requests.RequestException as exc:
         raise ValueError(f"Euronext equities export request failed: {type(exc).__name__}: {exc}") from exc
     payload = str(getattr(response, "text", "") or "").strip()
     if not payload or payload[:500].lower().lstrip().startswith(("<html", "<!doctype")):
-        raise ValueError("Euronext equities export returned an empty or HTML response")
+        response_headers = getattr(response, "headers", {}) or {}
+        content_type = response_headers.get("Content-Type", "unknown") if hasattr(response_headers, "get") else "unknown"
+        response_url = getattr(response, "url", EURONEXT_LIST) or EURONEXT_LIST
+        raise ValueError(
+            "Euronext equities export returned an empty or HTML response "
+            f"(content_type={content_type}, url={response_url})"
+        )
     # Euronext prepends three metadata rows to its vertical CSV export. Detect
     # the actual header instead of assuming a fixed preamble length.
     lines = payload.splitlines()
