@@ -250,9 +250,8 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
 
 def load_euronext_universe(session=requests) -> pd.DataFrame:
     """Read Euronext's public all-markets equities export using its download form."""
-    # The public download endpoint uses URL-encoded form fields. Do not send an
-    # empty args[initialLetter]: the endpoint treats that as a malformed filter
-    # and redirects to the generic /en page instead of returning the CSV.
+    # The public download endpoint uses URL-encoded form fields. Omit the empty
+    # optional initialLetter field, matching the known-good download form request.
     form_fields = {
         "iDisplayLength": "10000",
         "iDisplayStart": "0",
