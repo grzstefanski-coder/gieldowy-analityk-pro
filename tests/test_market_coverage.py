@@ -307,7 +307,9 @@ class CoverageStatusReportingTests(unittest.TestCase):
                 dashboard = json.load(handle)
         self.assertEqual(result, 2)
         self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE")
+        self.assertTrue(dashboard["markets"]["Europa"]["quote_target_met"])
         self.assertFalse(dashboard["markets"]["Europa"]["target_met"])
+        self.assertFalse(dashboard["markets"]["Europa"]["scope_complete"])
 
 class EuropeUniverseFallbackTests(unittest.TestCase):
     @patch("market_coverage.load_euronext_universe", side_effect=ValueError("directory unavailable"))
