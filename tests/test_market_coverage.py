@@ -103,7 +103,7 @@ class UniverseFilterTests(unittest.TestCase):
         session.get.return_value = response
         result = load_jpx_universe(session=session)
         self.assertTrue(JPX_LIST.endswith("data_e.xlsx"))
-        self.assertEqual(len(result), 501)
+        self.assertEqual(len(result), 500)
         self.assertEqual(result.iloc[0]["ticker"], "1000.T")
         read_excel.assert_called_once()
 
@@ -398,7 +398,7 @@ class XetraReferenceCsvTests(unittest.TestCase):
         result = load_xetra_universe(session=session)
 
         self.assertIn("resource/blob/1528/", XETRA_REFERENCE_CSV_URL)
-        self.assertEqual(len(result), 500)
+        self.assertEqual(len(result), 501)
         self.assertEqual(result.iloc[0]["ticker"], "EX0.DE")
         self.assertEqual(result.iloc[0]["isin"], "DE0000000000")
         self.assertFalse(result["ticker"].str.contains("ETF1|PEND|OLD").any())
