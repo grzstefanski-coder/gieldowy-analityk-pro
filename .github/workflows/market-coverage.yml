@@ -21,11 +21,11 @@ on:
   workflow_dispatch:
 
 # The long-running audit never receives a write-capable repository token.
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: broad-market-coverage
+  # Keep PR audits from cancelling scheduled/main audits.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -36,11 +36,11 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -58,7 +58,7 @@ jobs:
         run: python market_coverage.py
       - name: Upload auditable coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: market-coverage-${{ github.run_id }}
           path: coverage-report/
@@ -77,7 +77,7 @@ jobs:
       contents: write
     steps:
       - name: Download this run's coverage artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: market-coverage-${{ github.run_id }}
