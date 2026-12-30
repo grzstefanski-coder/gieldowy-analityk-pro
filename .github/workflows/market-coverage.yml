@@ -46,7 +46,13 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Run full-universe coverage audit
+      # Pull-request code is untrusted: never expose repository secrets to it.
+      # The public-source audit is sufficient for PR validation.
+      - name: Run full-universe coverage audit (pull request, no secrets)
+        if: github.event_name == 'pull_request'
+        run: python market_coverage.py
+      - name: Run full-universe coverage audit (trusted event)
+        if: github.event_name != 'pull_request'
         env:
           STOOQ_API_KEY: ${{ secrets.STOOQ_API_KEY }}
         run: python market_coverage.py
