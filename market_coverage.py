@@ -27,9 +27,14 @@ OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
+EURONEXT_MICS = (
+    "ALXB", "ALXL", "ALXP", "XPAR", "XAMS", "XBRU", "XLIS", "XMLI",
+    "MLXB", "ENXL", "TNLA", "TNLB", "XLDN", "XESM", "XMSM", "XATL",
+    "VPXB", "XOSL", "XOAS", "MERK", "MTAA", "BGEM", "EXGM", "XACD", "XPMC",
+)
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
-    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXDUB%2CXLIS%2CXMIL%2CXMLI%2CMLXB%2CENXB%2CENXL%2CTNLA%2CTNLB%2CXLDN%2CXESM%2CXMSM%2CXATL%2CVPXB%2CXOSL%2CXOAS%2CMERK"
+    f"?mics={','.join(EURONEXT_MICS)}"
     "&display_datapoints=dp_stocks&display_filters=df_stocks2"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
@@ -46,10 +51,15 @@ EXCLUDED_SECURITY_WORDS = (
     "exchange traded fund", " etf", "fund", "trust unit",
 )
 EU_MARKET_SUFFIX = {
-    "XAMS": ".AS", "XPAR": ".PA", "XBRU": ".BR",
-    "XLIS": ".LS", "XDUB": ".IR", "XMIL": ".MI", "MTAA": ".MI", "EXGM": ".MI",
-    "XMLI": ".MI", "ALXP": ".PA", "ALXB": ".BR", "ALXL": ".LS",
-    "XOSL": ".OL", "MERK": ".OL",
+    # Operating/segment MICs mapped only where the underlying listing venue is known.
+    "XAMS": ".AS", "TNLA": ".AS",
+    "XBRU": ".BR", "ALXB": ".BR", "MLXB": ".BR", "TNLB": ".BR", "VPXB": ".BR",
+    "XPAR": ".PA", "ALXP": ".PA", "XMLI": ".PA", "XPMC": ".PA",
+    "XLIS": ".LS", "ENXL": ".LS", "ALXL": ".LS",
+    "XMSM": ".IR", "XESM": ".IR", "XATL": ".IR", "XACD": ".IR",
+    "XLDN": ".L",
+    "MTAA": ".MI", "BGEM": ".MI", "EXGM": ".MI",
+    "XOSL": ".OL", "XOAS": ".OL", "MERK": ".OL",
 }
 
 
@@ -239,13 +249,13 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
 
 
 def load_euronext_universe(session=requests) -> pd.DataFrame:
-    """Read Euronext's public all-markets equities export using its form-encoded download request."""
-    # Euronext's download endpoint expects application/x-www-form-urlencoded
-    # fields. Multipart uploads return the HTML listing shell instead of a CSV.
+    """Read Euronext's public all-markets equities export using its download form."""
+    # The public download endpoint uses URL-encoded form fields. Do not send an
+    # empty args[initialLetter]: the endpoint treats that as a malformed filter
+    # and redirects to the generic /en page instead of returning the CSV.
     form_fields = {
         "iDisplayLength": "10000",
         "iDisplayStart": "0",
-        "args[initialLetter]": "",
         "args[fe_type]": "csv",
         "args[fe_layout]": "ver",
         "args[fe_decimal_separator]": ".",
