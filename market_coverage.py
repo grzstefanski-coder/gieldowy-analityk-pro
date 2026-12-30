@@ -693,19 +693,24 @@ def run(output_dir: str = "coverage-report") -> int:
             continue
         coverage, failures = scan_market(market, universes[market])
         scope_complete = universes[market].attrs.get("scope_complete", True)
+        # Keep quote freshness separate from universe completeness. A partial
+        # venue set can exceed the numeric threshold without proving 80% coverage
+        # of the full market; preserve both facts for dashboards and CI logs.
         coverage["scope_complete"] = bool(scope_complete)
+        coverage["quote_target_met"] = bool(coverage.get("target_met"))
+        coverage["target_met"] = bool(scope_complete and coverage["quote_target_met"])
         if not scope_complete:
-            coverage["target_met"] = False
             coverage["status"] = "PARTIAL_SCOPE"
         else:
-            coverage["status"] = "PASS" if coverage.get("target_met") else "BELOW_TARGET"
+            coverage["status"] = "PASS" if coverage["target_met"] else "BELOW_TARGET"
         report["markets"][market] = coverage
         report["failures"][market] = failures
         print(
             f"COVERAGE {market}: {coverage['fresh_quotes']}/{coverage['active_equities']} "
-            f"({coverage['coverage_pct']}%) — target 80%: "
-            f"{'PASS' if coverage['target_met'] else 'FAIL'}; "
-            f"braki={coverage['missing_quotes']}"
+            f"({coverage['coverage_pct']}%) — quote threshold 80%: "
+            f"{'PASS' if coverage['quote_target_met'] else 'FAIL'}; "
+            f"universe scope: {'COMPLETE' if scope_complete else 'PARTIAL'}; "
+            f"missing quotes={coverage['missing_quotes']}"
         )
     report["goal_met"] = (
         len(report["markets"]) == 4
