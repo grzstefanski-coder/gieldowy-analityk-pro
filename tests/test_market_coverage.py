@@ -455,7 +455,8 @@ class EuronextExportTests(unittest.TestCase):
         self.assertEqual(session.post.call_count, 1)
         request_data = session.post.call_args.kwargs["data"]
         self.assertIn("args[fe_type]", request_data)
-        self.assertNotIn("args[initialLetter]", request_data)
+        self.assertIn("args[initialLetter]", request_data)
+        self.assertEqual(request_data["args[initialLetter]"], "")
         self.assertEqual(request_data["iDisplayLength"], "10000")
         self.assertEqual(result.iloc[0]["ticker"], "EX0.AS")
         self.assertEqual(result.iloc[0]["isin"], "NL0000000000")
