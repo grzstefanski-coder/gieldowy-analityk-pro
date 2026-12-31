@@ -589,7 +589,7 @@ class MarketClosedEvaluationSchedulingTests(unittest.TestCase):
         source = inspect.getsource(market_worker.run)
         self.assertIn("for market in UNIVERSE:", source)
         self.assertIn("if evaluate_matured(forecasts, symbol, hist):", source)
-        self.assertIn("if market not in active_set or not has_current_session_bar(hist, market, ticker=symbol):", source)
+        self.assertIn("if not market_scan_window(market, ticker=symbol) or not has_current_session_bar(hist, market, ticker=symbol):", source)
         self.assertNotIn("if not active:\n", source)
 
 
