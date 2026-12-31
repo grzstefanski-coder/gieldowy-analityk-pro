@@ -27,7 +27,7 @@ from paper_trading import empty_paper_state, advance_paper_portfolio, empty_expe
 from market_intelligence import fetch_symbol_intelligence, merge_intelligence_record, select_due_symbols, format_intelligence_digest
 from intraday_trading import empty_intraday_state, advance_intraday_portfolio, find_intraday_candidates
 from market_data_sources import cross_check_daily_close
-from market_safety import exchange_session_open, exchange_timezone_for_ticker
+from market_safety import exchange_calendar_for_ticker, exchange_session_open, exchange_timezone_for_ticker
 
 HORIZON = 10
 UNIVERSE = {
@@ -103,12 +103,13 @@ def has_current_session_bar(hist: pd.DataFrame, market: str,
         return False
 
 
-def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
-    """Allow daily-candle scans any time after the exchange close on weekdays.
+def market_scan_window(market: str, now_utc: datetime | None = None,
+                       ticker: str | None = None) -> bool:
+    """Allow scans only after a real exchange session, including holidays and early closes.
 
-    Scheduled GitHub Actions runs can be delayed or skipped. The scanner still
-    requires a fresh bar dated to the exchange's local session and deduplicates
-    forecasts by session, so retries do not create duplicate signals.
+    Europe is a multi-venue market: without a ticker, a scan window is active when
+    at least one configured venue has completed a session. Per-symbol checks use
+    that symbol's own exchange calendar before creating a new forecast.
     """
     cfg = UNIVERSE.get(market)
     if cfg is None:
@@ -116,18 +117,53 @@ def market_scan_window(market: str, now_utc: datetime | None = None) -> bool:
     instant = now_utc or datetime.now(timezone.utc)
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=timezone.utc)
-    local = instant.astimezone(ZoneInfo(cfg["tz"]))
+    if market == "Europa" and ticker is None:
+        return any(
+            market_scan_window(market, instant, ticker=symbol)
+            for symbol in cfg.get("symbols", [])
+        )
+
+    timezone_name = exchange_timezone_for_ticker(market, ticker) or cfg["tz"]
+    local = instant.astimezone(ZoneInfo(timezone_name))
     if local.weekday() >= 5:
         return False
-    current = local.time().replace(tzinfo=None)
-    close_times = {
-        "USA": time(16, 0),
-        "Japonia": time(15, 30),
-        "GPW": time(17, 5),
-        "Europa": time(17, 30),
+
+    calendar_name = exchange_calendar_for_ticker(market, ticker)
+    if calendar_name:
+        try:
+            import exchange_calendars as xcals
+
+            calendar = xcals.get_calendar(calendar_name)
+            session = pd.Timestamp(local.date())
+            if not calendar.is_session(session):
+                return False
+            close_utc = pd.Timestamp(calendar.session_close(session))
+            close_utc = (
+                close_utc.tz_localize("UTC")
+                if close_utc.tzinfo is None else close_utc.tz_convert("UTC")
+            )
+            # Wait five minutes after the official close for the daily bar to settle.
+            return pd.Timestamp(instant) >= close_utc + pd.Timedelta(minutes=5)
+        except Exception:
+            # Keep a bounded-hours fallback if the calendar package lacks a venue
+            # or its local calendar data cannot be loaded. Never treat a known
+            # non-session as a session: that case returned False above.
+            pass
+
+    fallback_close_times = {
+        "XNYS": time(16, 0), "XTKS": time(15, 30), "XWAR": time(17, 5),
+        "XETR": time(17, 30), "XAMS": time(17, 30), "XPAR": time(17, 30),
+        "XBRU": time(17, 30), "XLIS": time(16, 30), "XDUB": time(16, 30),
+        "XMIL": time(17, 30), "XOSL": time(16, 20), "XLON": time(16, 30),
+        "XSWX": time(17, 30),
     }
-    close_time = close_times.get(market)
-    return bool(close_time and current >= close_time)
+    close_time = fallback_close_times.get(calendar_name or "")
+    if close_time is None:
+        close_time = {
+            "USA": time(16, 0), "Japonia": time(15, 30),
+            "GPW": time(17, 5), "Europa": time(17, 30),
+        }.get(market)
+    return bool(close_time and local.time().replace(tzinfo=None) >= close_time)
 
 
 def download_yahoo_history(symbol: str, period: str = "3y", interval: str = "1d",
@@ -1125,7 +1161,7 @@ def run() -> int:
                             resolved_today += 1
                             daily_wins += int(new_status == "Trafna")
                             daily_losses += int(new_status == "Nietrafna")
-                if market not in active_set or not has_current_session_bar(hist, market, ticker=symbol):
+                if not market_scan_window(market, ticker=symbol) or not has_current_session_bar(hist, market, ticker=symbol):
                     continue
                 quality = validate_signal_history(hist)
                 if not quality.get("valid", False):
