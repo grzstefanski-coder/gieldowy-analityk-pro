@@ -1,13 +1,13 @@
 import json
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured, market_is_open
+from market_worker import history_is_fresh, normalize_history, validate_signal_history, evaluate_matured, market_is_open, market_scan_window
 
 
 class SelfTestReadinessTests(unittest.TestCase):
@@ -286,6 +286,43 @@ class MarketHistoryQualityTests(unittest.TestCase):
         negative_volume.loc[2, "Volume"] = -1
         self.assertFalse(validate_signal_history(invalid_range)["valid"])
         self.assertFalse(validate_signal_history(negative_volume)["valid"])
+
+
+class ExchangeCalendarScanWindowTests(unittest.TestCase):
+    def test_japanese_exchange_holiday_does_not_open_scan_window(self):
+        import exchange_calendars
+
+        calendar = Mock()
+        calendar.is_session.return_value = False
+        with patch.object(exchange_calendars, "get_calendar", return_value=calendar):
+            now = datetime(2026, 12, 31, 9, 0, tzinfo=timezone.utc)
+            self.assertFalse(market_scan_window("Japonia", now))
+        calendar.session_close.assert_not_called()
+
+    def test_scan_window_uses_official_session_close_plus_settlement_buffer(self):
+        import exchange_calendars
+
+        calendar = Mock()
+        calendar.is_session.return_value = True
+        calendar.session_close.return_value = pd.Timestamp("2026-12-30 06:30:00", tz="UTC")
+        with patch.object(exchange_calendars, "get_calendar", return_value=calendar):
+            before_buffer = datetime(2026, 12, 30, 6, 34, tzinfo=timezone.utc)
+            after_buffer = datetime(2026, 12, 30, 6, 36, tzinfo=timezone.utc)
+            self.assertFalse(market_scan_window("Japonia", before_buffer))
+            self.assertTrue(market_scan_window("Japonia", after_buffer))
+
+    def test_europe_scan_window_accepts_any_configured_open_venue(self):
+        import exchange_calendars
+
+        def calendar_for(name):
+            calendar = Mock()
+            calendar.is_session.return_value = name == "XLON"
+            calendar.session_close.return_value = pd.Timestamp("2026-12-30 16:30:00", tz="UTC")
+            return calendar
+
+        with patch.object(exchange_calendars, "get_calendar", side_effect=calendar_for):
+            now = datetime(2026, 12, 30, 17, 0, tzinfo=timezone.utc)
+            self.assertTrue(market_scan_window("Europa", now))
 
 
 if __name__ == "__main__":
