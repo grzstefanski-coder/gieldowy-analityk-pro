@@ -445,7 +445,7 @@ class EuronextExportTests(unittest.TestCase):
 
         self.assertIn("/pd/data/stocks/download", EURONEXT_LIST)
         self.assertIn("mics=ALXB%2CALXL", EURONEXT_LIST)
-        self.assertIn("display_filters=df_stocks2", EURONEXT_LIST)
+        self.assertIn("display_filters=df_stocks", EURONEXT_LIST)
         self.assertIn("XMSM", EURONEXT_MICS)
         self.assertIn("MTAA", EURONEXT_MICS)
         self.assertNotIn("XDUB", EURONEXT_MICS)
@@ -454,6 +454,9 @@ class EuronextExportTests(unittest.TestCase):
         self.assertEqual(len(result), 300)
         self.assertEqual(session.post.call_count, 1)
         request_data = session.post.call_args.kwargs["data"]
+        multipart_data = session.post.call_args.kwargs["files"]
+        self.assertEqual(len(multipart_data), len(request_data))
+        self.assertEqual(dict((key, value[1]) for key, value in multipart_data), request_data)
         self.assertIn("args[fe_type]", request_data)
         self.assertIn("args[initialLetter]", request_data)
         self.assertEqual(request_data["args[initialLetter]"], "")
