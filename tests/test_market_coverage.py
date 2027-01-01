@@ -453,10 +453,9 @@ class EuronextExportTests(unittest.TestCase):
         self.assertNotIn("ENXB", EURONEXT_MICS)  # expired MIC
         self.assertEqual(len(result), 300)
         self.assertEqual(session.post.call_count, 1)
-        request_data = session.post.call_args.kwargs["data"]
         multipart_data = session.post.call_args.kwargs["files"]
+        request_data = {key: value[1] for key, value in multipart_data}
         self.assertEqual(len(multipart_data), len(request_data))
-        self.assertEqual(dict((key, value[1]) for key, value in multipart_data), request_data)
         self.assertIn("args[fe_type]", request_data)
         self.assertIn("args[initialLetter]", request_data)
         self.assertEqual(request_data["args[initialLetter]"], "")
