@@ -268,7 +268,7 @@ def load_euronext_universe(session=requests) -> pd.DataFrame:
     try:
         multipart_fields = [(key, (None, value)) for key, value in form_fields.items()]
         response = session.post(
-            EURONEXT_LIST, data=form_fields, files=multipart_fields,
+            EURONEXT_LIST, files=multipart_fields,
             timeout=45, headers=headers,
         )
         response.raise_for_status()
