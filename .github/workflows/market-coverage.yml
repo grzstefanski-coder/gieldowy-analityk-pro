@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'market_coverage.py'
+      - 'market_data_sources.py'
+      - 'market_safety.py'
       - 'tests/test_market_coverage.py'
       - 'requirements.txt'
       - '.github/workflows/market-coverage.yml'
@@ -12,6 +14,8 @@ on:
     branches: [main]
     paths:
       - 'market_coverage.py'
+      - 'market_data_sources.py'
+      - 'market_safety.py'
       - 'tests/test_market_coverage.py'
       - 'requirements.txt'
       - '.github/workflows/market-coverage.yml'
