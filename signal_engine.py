@@ -1990,11 +1990,83 @@ def analyze_market_regime_performance(trades: pd.DataFrame, benchmark_history: p
             "reason": "Reżim wyznaczony wyłącznie z danych benchmarku dostępnych w dniu sygnału."}
 
 
+def _backtest_rule_on_oos_dates(history: pd.DataFrame, oos_dates: set,
+                                rule: str, horizon: int, cost: float) -> list[dict]:
+    """Evaluate a predeclared technical rule only on ML's held-out signal dates.
+
+    Signals use information available at that session close. Execution is next
+    session Open and exit is horizon sessions later at Close. Positions do not
+    overlap. The helper is diagnostic only and never feeds paper trading.
+    """
+    required = {"Date", "Open", "High", "Low", "Close"}
+    if not isinstance(history, pd.DataFrame) or history.empty or not required.issubset(history.columns):
+        return []
+    frame = history.reset_index(drop=True).copy()
+    if not validate_market_data(frame).get("valid", False):
+        return []
+    dates = pd.to_datetime(frame["Date"], errors="coerce", utc=True)
+    if dates.isna().any() or dates.duplicated().any() or not dates.is_monotonic_increasing:
+        return []
+    close = pd.to_numeric(frame["Close"], errors="coerce")
+    high = pd.to_numeric(frame["High"], errors="coerce")
+    open_price = pd.to_numeric(frame["Open"], errors="coerce")
+    if rule == "breakout":
+        if "Volume" not in frame.columns:
+            return []
+        volume = pd.to_numeric(frame["Volume"], errors="coerce")
+        resistance = high.shift(1).rolling(20, min_periods=20).max()
+        average_volume = volume.shift(1).rolling(20, min_periods=15).mean()
+        signal = (close > resistance * 1.005) & (volume >= average_volume * 1.5)
+        rule_name = "breakout_close_0.5pct_above_prior_20d_high_volume_1.5x"
+    elif rule == "mean_reversion":
+        delta = close.diff()
+        gain = delta.clip(lower=0).rolling(14, min_periods=14).mean()
+        loss = -delta.clip(upper=0).rolling(14, min_periods=14).mean()
+        rs = gain / loss.replace(0, np.nan)
+        rsi = 100 - 100 / (1 + rs)
+        rsi = rsi.mask((loss == 0) & (gain > 0), 100)
+        rsi = rsi.mask((gain == 0) & (loss > 0), 0)
+        rsi = rsi.mask((gain == 0) & (loss == 0), 50)
+        sma20 = close.rolling(20, min_periods=20).mean()
+        signal = (rsi <= 30) & (close < sma20)
+        rule_name = "mean_reversion_RSI14_le_30_and_close_below_SMA20"
+    else:
+        return []
+    date_positions = {stamp.normalize(): idx for idx, stamp in enumerate(dates)}
+    candidates = sorted(
+        ((date_positions[stamp], stamp) for stamp in oos_dates if stamp in date_positions),
+        key=lambda item: item[0],
+    )
+    trades, last_exit = [], -1
+    for signal_position, signal_stamp in candidates:
+        if not bool(signal.iloc[signal_position]) or signal_position + horizon >= len(frame):
+            continue
+        entry_position = signal_position + 1
+        exit_position = signal_position + horizon
+        if entry_position <= last_exit:
+            continue
+        entry = float(open_price.iloc[entry_position])
+        exit_price = float(close.iloc[exit_position])
+        if not np.isfinite(entry) or not np.isfinite(exit_price) or entry <= 0 or exit_price <= 0:
+            continue
+        gross = (exit_price / entry - 1) * 100
+        trades.append({
+            "signal_date": dates.iloc[signal_position],
+            "entry_date": dates.iloc[entry_position],
+            "exit_date": dates.iloc[exit_position],
+            "entry_price": entry, "exit_price": exit_price,
+            "gross_return_pct": gross, "net_return_pct": gross - cost,
+            "rule": rule_name,
+        })
+        last_exit = exit_position
+    return trades
+
+
 def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker: dict,
                                    horizon: int = FORWARD_SESSIONS,
                                    entry_threshold: float = 0.62,
                                    round_trip_cost_pct: float = 0.20) -> dict:
-    """Compare ML, a fixed momentum rule and buy-and-hold over identical OOS windows.
+    """Compare ML, momentum, breakout, mean reversion and buy-and-hold over identical OOS windows.
 
     Predictions must be chronological out-of-sample predictions produced without
     fitting on their own labels. Momentum entries are restricted to the exact
@@ -2022,7 +2094,7 @@ def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker:
     if not isinstance(data_by_ticker, dict) or not isinstance(predictions_by_ticker, dict):
         return empty
 
-    strategy_trades = {"ml": [], "momentum": [], "buy_and_hold": []}
+    strategy_trades = {"ml": [], "momentum": [], "breakout": [], "mean_reversion": [], "buy_and_hold": []}
     signal_count, window_dates = 0, []
     for ticker, predictions in predictions_by_ticker.items():
         symbol = str(ticker).strip().upper()
@@ -2081,6 +2153,14 @@ def compare_oos_strategy_benchmarks(data_by_ticker: dict, predictions_by_ticker:
             if not momentum.empty:
                 momentum["Ticker"] = symbol
                 strategy_trades["momentum"].extend(momentum.to_dict("records"))
+
+        for rule_name in ("breakout", "mean_reversion"):
+            rule_trades = _backtest_rule_on_oos_dates(
+                history, oos_dates, rule_name, holding, cost,
+            )
+            for trade in rule_trades:
+                trade["Ticker"] = symbol
+            strategy_trades[rule_name].extend(rule_trades)
 
         # One passive position per ticker, from the first OOS signal to the
         # final OOS signal's horizon. Both endpoints are based only on OOS dates.
