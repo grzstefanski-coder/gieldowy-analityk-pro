@@ -292,10 +292,10 @@ class CoverageStatusReportingTests(unittest.TestCase):
 
         europe = pd.DataFrame({"ticker": ["SAP.DE"]})
         europe.attrs["scope_complete"] = False
-        europe.attrs["scope_error"] = "Xetra unavailable; Euronext-only"
+        europe.attrs["scope_error"] = "LSE and SIX not included in current venue scope"
         coverage = {
-            "active_equities": 1, "fresh_quotes": 1, "coverage_pct": 100.0,
-            "target_pct": 80.0, "target_met": True, "missing_quotes": 0,
+            "active_equities": 10, "fresh_quotes": 9, "coverage_pct": 90.0,
+            "target_pct": 80.0, "target_met": True, "missing_quotes": 1,
             "top_candidates": [],
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -305,10 +305,11 @@ class CoverageStatusReportingTests(unittest.TestCase):
                     result = run(directory)
             with open(f"{directory}/dashboard.json", encoding="utf-8") as handle:
                 dashboard = json.load(handle)
-        self.assertEqual(result, 2)
-        self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE")
+        self.assertEqual(result, 0)
+        self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE_TARGET_MET")
+        self.assertEqual(dashboard["markets"]["Europa"]["target_pct"], 90.0)
         self.assertTrue(dashboard["markets"]["Europa"]["quote_target_met"])
-        self.assertFalse(dashboard["markets"]["Europa"]["target_met"])
+        self.assertTrue(dashboard["markets"]["Europa"]["target_met"])
         self.assertFalse(dashboard["markets"]["Europa"]["scope_complete"])
 
 class EuropeUniverseFallbackTests(unittest.TestCase):
