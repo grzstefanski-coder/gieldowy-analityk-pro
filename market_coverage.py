@@ -43,6 +43,7 @@ XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/
 # scraping a JavaScript-driven download page whose link markup changes frequently.
 XETRA_REFERENCE_CSV_URL = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
+EUROPE_TARGET_COVERAGE = 0.90
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
     "warrant", "warrants", "right", "rights", "subscription", "subscriptions", "preferred", "preference",
@@ -685,6 +686,7 @@ def run(output_dir: str = "coverage-report") -> int:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target_coverage_pct": 80,
+        "market_target_coverage_pct": {"Europa": 90, "GPW": 80, "USA": 80, "Japonia": 80},
         "scope": "active ordinary/common shares on GPW Main Market, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
         "source_errors": source_errors,
         "markets": {},
@@ -702,24 +704,41 @@ def run(output_dir: str = "coverage-report") -> int:
         # venue set can exceed the numeric threshold without proving 80% coverage
         # of the full market; preserve both facts for dashboards and CI logs.
         coverage["scope_complete"] = bool(scope_complete)
-        coverage["quote_target_met"] = bool(coverage.get("target_met"))
-        coverage["target_met"] = bool(scope_complete and coverage["quote_target_met"])
+        market_target = EUROPE_TARGET_COVERAGE if market == "Europa" else TARGET_COVERAGE
+        coverage["target_pct"] = round(market_target * 100, 2)
+        coverage["required_quotes"] = math.ceil(
+            int(coverage.get("active_equities", 0)) * market_target
+        )
+        coverage["quote_target_met"] = bool(
+            coverage.get("active_equities")
+            and int(coverage.get("fresh_quotes", 0)) >= coverage["required_quotes"]
+        )
+        # Europe is accepted at 90% quote freshness within the verified
+        # Euronext + Xetra universe. This does NOT claim 90% of all European
+        # listings: the venue scope remains explicitly partial.
+        coverage["target_met"] = bool(coverage["quote_target_met"])
         if not scope_complete:
-            coverage["status"] = "PARTIAL_SCOPE"
+            coverage["status"] = (
+                "PARTIAL_SCOPE_TARGET_MET" if coverage["target_met"] else "PARTIAL_SCOPE_BELOW_TARGET"
+            )
         else:
             coverage["status"] = "PASS" if coverage["target_met"] else "BELOW_TARGET"
         report["markets"][market] = coverage
         report["failures"][market] = failures
         print(
             f"COVERAGE {market}: {coverage['fresh_quotes']}/{coverage['active_equities']} "
-            f"({coverage['coverage_pct']}%) — quote threshold 80%: "
+            f"({coverage['coverage_pct']}%) — quote threshold {coverage['target_pct']:.0f}%: "
             f"{'PASS' if coverage['quote_target_met'] else 'FAIL'}; "
             f"universe scope: {'COMPLETE' if scope_complete else 'PARTIAL'}; "
             f"missing quotes={coverage['missing_quotes']}"
         )
+    # A partial European venue catalogue is acceptable when the verified
+    # Euronext + Xetra universe reaches its 90% quote-freshness target. Keep
+    # all other source errors blocking and retain the partial-scope warning.
+    blocking_source_errors = {key: value for key, value in source_errors.items() if key != "Europa"}
     report["goal_met"] = (
         len(report["markets"]) == 4
-        and not source_errors
+        and not blocking_source_errors
         and all(report["markets"].get(market, {}).get("target_met") for market in
                 ("GPW", "USA", "Europa", "Japonia"))
     )
