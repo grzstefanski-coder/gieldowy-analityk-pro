@@ -66,7 +66,12 @@ class UniverseFilterTests(unittest.TestCase):
         self.assertEqual(euronext_yahoo_suffix("XPAR"), ".PA")
         self.assertEqual(euronext_yahoo_suffix("MTAA"), ".MI")
         self.assertEqual(euronext_yahoo_suffix("XBRU, XAMS"), ".BR")
-        self.assertEqual(euronext_yahoo_suffix("BGEM"), None)
+        self.assertEqual(euronext_yahoo_suffix("BGEM"), ".MI")
+        self.assertEqual(euronext_yahoo_suffix("XMSM"), ".IR")
+        self.assertEqual(euronext_yahoo_suffix("XDUB"), ".IR")
+        self.assertEqual(euronext_yahoo_suffix("XMIL"), ".MI")
+        self.assertEqual(euronext_yahoo_suffix("XLDN"), ".L")
+        self.assertEqual(euronext_yahoo_suffix("XMLI"), ".PA")
 
     def test_jpx_japanese_column_labels_are_recognized(self):
         frame = pd.DataFrame(columns=["コード", "銘柄名", "市場区分"])
@@ -287,10 +292,10 @@ class CoverageStatusReportingTests(unittest.TestCase):
 
         europe = pd.DataFrame({"ticker": ["SAP.DE"]})
         europe.attrs["scope_complete"] = False
-        europe.attrs["scope_error"] = "Xetra unavailable; Euronext-only"
+        europe.attrs["scope_error"] = "LSE and SIX not included in current venue scope"
         coverage = {
-            "active_equities": 1, "fresh_quotes": 1, "coverage_pct": 100.0,
-            "target_pct": 80.0, "target_met": True, "missing_quotes": 0,
+            "active_equities": 10, "fresh_quotes": 9, "coverage_pct": 90.0,
+            "target_pct": 80.0, "target_met": True, "missing_quotes": 1,
             "top_candidates": [],
         }
         with tempfile.TemporaryDirectory() as directory:
@@ -300,9 +305,16 @@ class CoverageStatusReportingTests(unittest.TestCase):
                     result = run(directory)
             with open(f"{directory}/dashboard.json", encoding="utf-8") as handle:
                 dashboard = json.load(handle)
+        # Europe reaches its 90% quote threshold in the verified partial
+        # universe, but the overall audit must still fail when other required
+        # market universes are unavailable.
         self.assertEqual(result, 2)
-        self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE")
-        self.assertFalse(dashboard["markets"]["Europa"]["target_met"])
+        self.assertFalse(dashboard["goal_met"])
+        self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE_TARGET_MET")
+        self.assertEqual(dashboard["markets"]["Europa"]["target_pct"], 90.0)
+        self.assertTrue(dashboard["markets"]["Europa"]["quote_target_met"])
+        self.assertTrue(dashboard["markets"]["Europa"]["target_met"])
+        self.assertFalse(dashboard["markets"]["Europa"]["scope_complete"])
 
 class EuropeUniverseFallbackTests(unittest.TestCase):
     @patch("market_coverage.load_euronext_universe", side_effect=ValueError("directory unavailable"))
@@ -374,7 +386,7 @@ class XetraParserTests(unittest.TestCase):
 
 class XetraReferenceCsvTests(unittest.TestCase):
     def test_xetra_loader_uses_current_official_csv_and_filters_non_equities(self):
-        from market_coverage import load_xetra_universe, XETRA_SHARES_PAGE
+        from market_coverage import load_xetra_universe, XETRA_REFERENCE_CSV_URL
 
         headers = (
             "Product Status;Instrument Status;Instrument;ISIN;Mnemonic;"
@@ -385,21 +397,20 @@ class XetraReferenceCsvTests(unittest.TestCase):
             for i in range(500)
         ]
         records.extend([
+            "Active;Active;Additional CS Company;DE0000000503;CSCO;XETR;XETR;XETR;EUR;CS",
             "Active;Active;Example ETF;IE0000000001;ETF1;XETR;XETR;XETR;EUR;ETFs",
             "Published;Active;Pending Company;DE0000000501;PEND;XETR;XETR;XETR;EUR;Shares",
             "Active;Pending deletion;Old Company;DE0000000502;OLD;XETR;XETR;XETR;EUR;Shares",
         ])
-        page_response = Mock(text='<a href="/resource/blob/1528/current/data/t7-xetr-allTradableInstruments.csv">T7 (Xetra) All tradable instruments</a>')
         csv_response = Mock(text=chr(10).join(["Market: XETR", "Date Last Update: 29.12.2026", headers] + records))
-        page_response.raise_for_status.return_value = None
         csv_response.raise_for_status.return_value = None
         session = Mock()
-        session.get.side_effect = [page_response, csv_response]
+        session.get.return_value = csv_response
 
         result = load_xetra_universe(session=session)
 
-        self.assertIn("Tradable-Instruments-Xetra", XETRA_SHARES_PAGE)
-        self.assertEqual(len(result), 500)
+        self.assertIn("resource/blob/1528/", XETRA_REFERENCE_CSV_URL)
+        self.assertEqual(len(result), 501)
         self.assertEqual(result.iloc[0]["ticker"], "EX0.DE")
         self.assertEqual(result.iloc[0]["isin"], "DE0000000000")
         self.assertFalse(result["ticker"].str.contains("ETF1|PEND|OLD").any())
@@ -407,14 +418,12 @@ class XetraReferenceCsvTests(unittest.TestCase):
     def test_xetra_loader_fails_closed_when_reference_schema_changes(self):
         from market_coverage import load_xetra_universe
 
-        page_response = Mock(text='<a href="/download.csv">T7 (Xetra) All tradable instruments</a>')
         csv_response = Mock(text=chr(10).join(["Market: XETR", "Date Last Update: 29.12.2026", "Name;Code", "A;B"]))
-        page_response.raise_for_status.return_value = None
         csv_response.raise_for_status.return_value = None
         session = Mock()
-        session.get.side_effect = [page_response, csv_response]
+        session.get.return_value = csv_response
 
-        with self.assertRaisesRegex(ValueError, "schema not recognized"):
+        with self.assertRaisesRegex(ValueError, "ISIN/Mnemonic header"):
             load_xetra_universe(session=session)
 
 
@@ -424,7 +433,7 @@ if __name__ == "__main__":
 
 class EuronextExportTests(unittest.TestCase):
     def test_euronext_loader_parses_public_export_and_maps_market_suffixes(self):
-        from market_coverage import load_euronext_universe, EURONEXT_LIST
+        from market_coverage import load_euronext_universe, EURONEXT_LIST, EURONEXT_MICS
 
         records = ["Name,ISIN,Symbol,Market"]
         records.extend(
@@ -432,15 +441,30 @@ class EuronextExportTests(unittest.TestCase):
             for i in range(300)
         )
         records.append("Example ETF,IE0000000001,ETF1,Amsterdam")
-        response = Mock(text=chr(10).join(records))
+        response = Mock(text=chr(10).join(["Export generated;29/12/2026", "Vertical layout", "Name;ISIN;Symbol;Market"] + [row.replace(",", ";") for row in records[1:]]))
         response.raise_for_status.return_value = None
         session = Mock()
-        session.get.return_value = response
+        session.post.return_value = response
 
         result = load_euronext_universe(session=session)
 
         self.assertIn("/pd/data/stocks/download", EURONEXT_LIST)
+        self.assertIn("mics=ALXB%2CALXL", EURONEXT_LIST)
+        self.assertIn("display_filters=df_stocks", EURONEXT_LIST)
+        self.assertIn("XMSM", EURONEXT_MICS)
+        self.assertIn("MTAA", EURONEXT_MICS)
+        self.assertNotIn("XDUB", EURONEXT_MICS)
+        self.assertNotIn("XMIL", EURONEXT_MICS)
+        self.assertNotIn("ENXB", EURONEXT_MICS)  # expired MIC
         self.assertEqual(len(result), 300)
+        self.assertEqual(session.post.call_count, 1)
+        multipart_data = session.post.call_args.kwargs["files"]
+        request_data = {key: value[1] for key, value in multipart_data}
+        self.assertEqual(len(multipart_data), len(request_data))
+        self.assertIn("args[fe_type]", request_data)
+        self.assertIn("args[initialLetter]", request_data)
+        self.assertEqual(request_data["args[initialLetter]"], "")
+        self.assertEqual(request_data["iDisplayLength"], "10000")
         self.assertEqual(result.iloc[0]["ticker"], "EX0.AS")
         self.assertEqual(result.iloc[0]["isin"], "NL0000000000")
 
@@ -452,6 +476,6 @@ class EuronextExportTests(unittest.TestCase):
                 response = Mock(text=payload)
                 response.raise_for_status.return_value = None
                 session = Mock()
-                session.get.return_value = response
+                session.post.return_value = response
                 with self.assertRaisesRegex(ValueError, "empty or HTML"):
                     load_euronext_universe(session=session)

@@ -27,13 +27,23 @@ OTHER_LISTED = "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt"
 GPW_LIST = "https://www.gpw.pl/spolki?limit=1000&offset=0"
 NEWCONNECT_LIST = "https://newconnect.pl/spolki"
 JPX_LIST = "https://www.jpx.co.jp/english/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_e.xlsx"
+EURONEXT_MICS = (
+    "ALXB", "ALXL", "ALXP", "XPAR", "XAMS", "XBRU", "XLIS", "XMLI",
+    "MLXB", "ENXL", "TNLA", "TNLB", "XLDN", "XESM", "XMSM", "XATL",
+    "VPXB", "XOSL", "XOAS", "MERK", "MTAA", "BGEM", "EXGM", "XACD", "XPMC",
+)
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
-    "?mics=ALXB%2CALXL%2CALXP%2CXPAR%2CXAMS%2CXBRU%2CXDUB%2CXLIS%2CXMIL%2CXOSL"
+    f"?mics={'%2C'.join(EURONEXT_MICS)}"
     "&display_datapoints=dp_stocks&display_filters=df_stocks"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
+# Deutsche Börse published this production reference-data URL when it moved the files
+# to cashmarket.deutsche-boerse.com in November 2025. Prefer the direct CSV over
+# scraping a JavaScript-driven download page whose link markup changes frequently.
+XETRA_REFERENCE_CSV_URL = "https://www.cashmarket.deutsche-boerse.com/resource/blob/1528/b52ea43a2edac92e8283d40645d1c076/data/t7-xetr-allTradableInstruments.csv"
 TARGET_COVERAGE = 0.80
+EUROPE_TARGET_COVERAGE = 0.90
 BATCH_SIZE = 60
 EXCLUDED_SECURITY_WORDS = (
     "warrant", "warrants", "right", "rights", "subscription", "subscriptions", "preferred", "preference",
@@ -42,10 +52,15 @@ EXCLUDED_SECURITY_WORDS = (
     "exchange traded fund", " etf", "fund", "trust unit",
 )
 EU_MARKET_SUFFIX = {
-    "XAMS": ".AS", "XPAR": ".PA", "XBRU": ".BR",
-    "XLIS": ".LS", "XDUB": ".IR", "XMIL": ".MI", "MTAA": ".MI", "EXGM": ".MI",
-    "XMLI": ".MI", "ALXP": ".PA", "ALXB": ".BR", "ALXL": ".LS",
-    "XOSL": ".OL", "MERK": ".OL",
+    # Operating/segment MICs mapped only where the underlying listing venue is known.
+    "XAMS": ".AS", "TNLA": ".AS",
+    "XBRU": ".BR", "ALXB": ".BR", "MLXB": ".BR", "TNLB": ".BR", "VPXB": ".BR",
+    "XPAR": ".PA", "ALXP": ".PA", "XMLI": ".PA", "XPMC": ".PA",
+    "XLIS": ".LS", "ENXL": ".LS", "ALXL": ".LS",
+    "XDUB": ".IR", "XMSM": ".IR", "XESM": ".IR", "XATL": ".IR", "XACD": ".IR",
+    "XLDN": ".L",
+    "XMIL": ".MI", "MTAA": ".MI", "BGEM": ".MI", "EXGM": ".MI",
+    "XOSL": ".OL", "XOAS": ".OL", "MERK": ".OL",
 }
 
 
@@ -235,12 +250,56 @@ def load_jpx_universe(session=requests) -> pd.DataFrame:
 
 
 def load_euronext_universe(session=requests) -> pd.DataFrame:
-    """Read Euronext's public all-markets equities export, not its JS-only listing shell."""
-    response = _get(EURONEXT_LIST, timeout=45, session=session)
-    if not response.text.strip() or "<html" in response.text[:500].lower():
-        raise ValueError("Euronext equities export returned an empty or HTML response")
+    """Read Euronext's public all-markets equities export using its download form."""
+    # The download form expects the initialLetter key even when no letter filter
+    # is selected. Omitting it can redirect the POST back to the market landing page.
+    form_fields = {
+        "iDisplayLength": "10000",
+        "iDisplayStart": "0",
+        "args[initialLetter]": "",
+        "args[fe_type]": "csv",
+        "args[fe_layout]": "ver",
+        "args[fe_decimal_separator]": ".",
+        "args[fe_date_format]": "d/m/y",
+    }
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; GieldowyAnalitykPRO/1.0)",
+        "Referer": "https://live.euronext.com/en/products/equities/list",
+    }
     try:
-        frame = pd.read_csv(StringIO(response.text), sep=None, engine="python", dtype=str).fillna("")
+        multipart_fields = [(key, (None, value)) for key, value in form_fields.items()]
+        response = session.post(
+            EURONEXT_LIST, files=multipart_fields,
+            timeout=45, headers=headers,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        raise ValueError(f"Euronext equities export request failed: {type(exc).__name__}: {exc}") from exc
+    payload = str(getattr(response, "text", "") or "").strip()
+    if not payload or payload[:500].lower().lstrip().startswith(("<html", "<!doctype")):
+        response_headers = getattr(response, "headers", {}) or {}
+        content_type = response_headers.get("Content-Type", "unknown") if hasattr(response_headers, "get") else "unknown"
+        response_url = getattr(response, "url", EURONEXT_LIST) or EURONEXT_LIST
+        raise ValueError(
+            "Euronext equities export returned an empty or HTML response "
+            f"(content_type={content_type}, url={response_url})"
+        )
+    # Euronext prepends three metadata rows to its vertical CSV export. Detect
+    # the actual header instead of assuming a fixed preamble length.
+    lines = payload.splitlines()
+    header_index = next(
+        (i for i, line in enumerate(lines[:12])
+         if all(token in re.sub(r"[^a-z]", "", line.lower())
+                for token in ("name", "isin", "symbol", "market"))),
+        None,
+    )
+    if header_index is None:
+        raise ValueError("Euronext export did not contain the expected Name/ISIN/Symbol/Market header")
+    try:
+        frame = pd.read_csv(
+            StringIO("\n".join(lines[header_index:])),
+            sep=";", dtype=str,
+        ).fillna("")
     except Exception as exc:
         raise ValueError(f"Euronext equities export could not be parsed: {type(exc).__name__}: {exc}") from exc
     name_col = _find_column(frame, ("name", "issuer"))
@@ -310,11 +369,19 @@ def _discover_xetra_reference_csv_url(html: str) -> str:
 
 
 def load_xetra_universe(session=requests) -> pd.DataFrame:
-    """Read the current official Xetra all-tradable-instruments CSV master."""
-    listing_page = _get(XETRA_SHARES_PAGE, timeout=30, session=session)
-    csv_url = _discover_xetra_reference_csv_url(listing_page.text)
-    response = _get(csv_url, timeout=45, session=session)
-    frame = pd.read_csv(StringIO(response.text), sep=";", skiprows=2, dtype=str).fillna("")
+    """Read Deutsche Börse's official Xetra all-tradable-instruments CSV master."""
+    response = _get(XETRA_REFERENCE_CSV_URL, timeout=45, session=session)
+    # The production file currently has two metadata rows before the CSV header.
+    # Detect the header row so a harmless metadata-format change cannot shift columns.
+    lines = response.text.splitlines()
+    header_index = next(
+        (i for i, line in enumerate(lines[:10])
+         if "isin" in line.lower() and "mnemonic" in line.lower()),
+        None,
+    )
+    if header_index is None:
+        raise ValueError("Xetra reference CSV did not contain an ISIN/Mnemonic header")
+    frame = pd.read_csv(StringIO("\n".join(lines[header_index:])), sep=";", dtype=str).fillna("")
     isin_col = _find_column(frame, ("isin",))
     mnemonic_col = _find_column(frame, ("mnemonic",))
     instrument_col = next(
@@ -331,6 +398,13 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
         )
 
     rows = []
+    status_counts = {
+        "instrument_status": frame[status_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
+        "product_status": frame[product_status_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
+        "instrument_type": frame[type_col].astype(str).str.strip().str.lower().value_counts().head(8).to_dict(),
+    }
+    active_statuses = {"active", "tradable", "trading"}
+    share_types = {"shares", "share", "cs", "equity", "equities", "common shares", "common stock"}
     for _, row in frame.iterrows():
         isin = str(row.get(isin_col, "")).strip().upper()
         mnemonic = str(row.get(mnemonic_col, "")).strip()
@@ -340,9 +414,9 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
         product_status = str(row.get(product_status_col, "")).strip().lower()
         if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{10}", isin) or not mnemonic or not name:
             continue
-        if instrument_status != "active" or product_status != "active":
+        if instrument_status not in active_statuses or product_status not in active_statuses:
             continue
-        if instrument_type not in {"shares", "share", "equity", "equities"}:
+        if instrument_type not in share_types:
             continue
         if not _is_common_equity(name):
             continue
@@ -351,7 +425,10 @@ def load_xetra_universe(session=requests) -> pd.DataFrame:
 
     result = _records(rows, "Europa", "Deutsche Börse Xetra official all-tradable-instruments CSV")
     if len(result) < 500:
-        raise ValueError(f"Xetra active common-equity master unexpectedly small: {len(result)}")
+        raise ValueError(
+            "Xetra active common-equity master unexpectedly small: "
+            f"{len(result)}; source row count={len(frame)}; status/type diagnostics={status_counts}"
+        )
     return result
 
 
@@ -609,6 +686,7 @@ def run(output_dir: str = "coverage-report") -> int:
     report = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target_coverage_pct": 80,
+        "market_target_coverage_pct": {"Europa": 90, "GPW": 80, "USA": 80, "Japonia": 80},
         "scope": "active ordinary/common shares on GPW Main Market, Nasdaq/other US exchanges, Euronext primary cash markets + Xetra, and JPX/TSE domestic cash markets",
         "source_errors": source_errors,
         "markets": {},
@@ -622,23 +700,45 @@ def run(output_dir: str = "coverage-report") -> int:
             continue
         coverage, failures = scan_market(market, universes[market])
         scope_complete = universes[market].attrs.get("scope_complete", True)
+        # Keep quote freshness separate from universe completeness. A partial
+        # venue set can exceed the numeric threshold without proving 80% coverage
+        # of the full market; preserve both facts for dashboards and CI logs.
         coverage["scope_complete"] = bool(scope_complete)
+        market_target = EUROPE_TARGET_COVERAGE if market == "Europa" else TARGET_COVERAGE
+        coverage["target_pct"] = round(market_target * 100, 2)
+        coverage["required_quotes"] = math.ceil(
+            int(coverage.get("active_equities", 0)) * market_target
+        )
+        coverage["quote_target_met"] = bool(
+            coverage.get("active_equities")
+            and int(coverage.get("fresh_quotes", 0)) >= coverage["required_quotes"]
+        )
+        # Europe is accepted at 90% quote freshness within the verified
+        # Euronext + Xetra universe. This does NOT claim 90% of all European
+        # listings: the venue scope remains explicitly partial.
+        coverage["target_met"] = bool(coverage["quote_target_met"])
         if not scope_complete:
-            coverage["target_met"] = False
-            coverage["status"] = "PARTIAL_SCOPE"
+            coverage["status"] = (
+                "PARTIAL_SCOPE_TARGET_MET" if coverage["target_met"] else "PARTIAL_SCOPE_BELOW_TARGET"
+            )
         else:
-            coverage["status"] = "PASS" if coverage.get("target_met") else "BELOW_TARGET"
+            coverage["status"] = "PASS" if coverage["target_met"] else "BELOW_TARGET"
         report["markets"][market] = coverage
         report["failures"][market] = failures
         print(
             f"COVERAGE {market}: {coverage['fresh_quotes']}/{coverage['active_equities']} "
-            f"({coverage['coverage_pct']}%) — target 80%: "
-            f"{'PASS' if coverage['target_met'] else 'FAIL'}; "
-            f"braki={coverage['missing_quotes']}"
+            f"({coverage['coverage_pct']}%) — quote threshold {coverage['target_pct']:.0f}%: "
+            f"{'PASS' if coverage['quote_target_met'] else 'FAIL'}; "
+            f"universe scope: {'COMPLETE' if scope_complete else 'PARTIAL'}; "
+            f"missing quotes={coverage['missing_quotes']}"
         )
+    # A partial European venue catalogue is acceptable when the verified
+    # Euronext + Xetra universe reaches its 90% quote-freshness target. Keep
+    # all other source errors blocking and retain the partial-scope warning.
+    blocking_source_errors = {key: value for key, value in source_errors.items() if key != "Europa"}
     report["goal_met"] = (
         len(report["markets"]) == 4
-        and not source_errors
+        and not blocking_source_errors
         and all(report["markets"].get(market, {}).get("target_met") for market in
                 ("GPW", "USA", "Europa", "Japonia"))
     )

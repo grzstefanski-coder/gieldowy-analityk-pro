@@ -5,6 +5,17 @@ on:
     branches: [main]
     paths:
       - 'market_coverage.py'
+      - 'market_data_sources.py'
+      - 'market_safety.py'
+      - 'tests/test_market_coverage.py'
+      - 'requirements.txt'
+      - '.github/workflows/market-coverage.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'market_coverage.py'
+      - 'market_data_sources.py'
+      - 'market_safety.py'
       - 'tests/test_market_coverage.py'
       - 'requirements.txt'
       - '.github/workflows/market-coverage.yml'
@@ -14,11 +25,11 @@ on:
   workflow_dispatch:
 
 # The long-running audit never receives a write-capable repository token.
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: broad-market-coverage
+  # Keep PR audits from cancelling scheduled/main audits.
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -39,13 +50,19 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Run full-universe coverage audit
+      # Pull-request code is untrusted: never expose repository secrets to it.
+      # The public-source audit is sufficient for PR validation.
+      - name: Run full-universe coverage audit (pull request, no secrets)
+        if: github.event_name == 'pull_request'
+        run: python market_coverage.py
+      - name: Run full-universe coverage audit (trusted event)
+        if: github.event_name != 'pull_request'
         env:
           STOOQ_API_KEY: ${{ secrets.STOOQ_API_KEY }}
         run: python market_coverage.py
       - name: Upload auditable coverage report
         if: always()
-        uses: actions/upload-artifact@0b7f8abb1508181956e8e162db84b466c27e18ce # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: market-coverage-${{ github.run_id }}
           path: coverage-report/
@@ -64,7 +81,7 @@ jobs:
       contents: write
     steps:
       - name: Download this run's coverage artifact
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: market-coverage-${{ github.run_id }}
