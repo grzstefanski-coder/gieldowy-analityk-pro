@@ -35,7 +35,7 @@ EURONEXT_MICS = (
 EURONEXT_LIST = (
     "https://live.euronext.com/pd/data/stocks/download"
     f"?mics={'%2C'.join(EURONEXT_MICS)}"
-    "&display_datapoints=dp_stocks&display_filters=df_stocks2"
+    "&display_datapoints=dp_stocks&display_filters=df_stocks"
 )
 XETRA_SHARES_PAGE = "https://www.cashmarket.deutsche-boerse.com/cash-en/trading/Tradable-Instruments-Xetra/"
 # Deutsche Börse published this production reference-data URL when it moved the files
@@ -266,7 +266,11 @@ def load_euronext_universe(session=requests) -> pd.DataFrame:
         "Referer": "https://live.euronext.com/en/products/equities/list",
     }
     try:
-        response = session.post(EURONEXT_LIST, data=form_fields, timeout=45, headers=headers)
+        multipart_fields = [(key, (None, value)) for key, value in form_fields.items()]
+        response = session.post(
+            EURONEXT_LIST, data=form_fields, files=multipart_fields,
+            timeout=45, headers=headers,
+        )
         response.raise_for_status()
     except requests.RequestException as exc:
         raise ValueError(f"Euronext equities export request failed: {type(exc).__name__}: {exc}") from exc
