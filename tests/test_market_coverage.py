@@ -305,7 +305,11 @@ class CoverageStatusReportingTests(unittest.TestCase):
                     result = run(directory)
             with open(f"{directory}/dashboard.json", encoding="utf-8") as handle:
                 dashboard = json.load(handle)
-        self.assertEqual(result, 0)
+        # Europe reaches its 90% quote threshold in the verified partial
+        # universe, but the overall audit must still fail when other required
+        # market universes are unavailable.
+        self.assertEqual(result, 2)
+        self.assertFalse(dashboard["goal_met"])
         self.assertEqual(dashboard["markets"]["Europa"]["status"], "PARTIAL_SCOPE_TARGET_MET")
         self.assertEqual(dashboard["markets"]["Europa"]["target_pct"], 90.0)
         self.assertTrue(dashboard["markets"]["Europa"]["quote_target_met"])
