@@ -22,6 +22,7 @@ Bezpłatny dashboard do analizy technicznej i fundamentalnej akcji oraz ETF-ów.
 - trwały zapis portfela i prognoz w Supabase (po konfiguracji sekretów),
 - brak składania zleceń i brak połączenia z rachunkiem maklerskim.
 - osobny backtest ML OOS z wejściem na następnym otwarciu, kosztami i symulacją kapitału;
+- porównanie pięciu strategii na wspólnych datach OOS: ML, momentum, wybicie z potwierdzeniem wolumenu, mean reversion RSI oraz buy-and-hold; reguły techniczne są oceniane wyłącznie na datach sygnałów OOS, z wejściem na następnym otwarciu, horyzontem i tym samym kosztem round-trip; wyniki są diagnostyczne i nie zmieniają kwalifikacji do paper tradingu;
 - opcjonalne alerty SMTP (maks. 2 próby dziennie) i raport dzienny po konfiguracji migracji Supabase oraz sekretów GitHub.
 - niezależny raport pracy agenta codziennie o 15:00 czasu Europe/Warsaw: liczba uruchomień, sprawdzone instrumenty, treningi modeli, nowe/odświeżone prognozy, błędy, zdarzenia portfela testowego oraz rzeczywiste nowe wyniki prognoz i status kalibracji;
 - raport pracy ma osobny workflow GitHub Actions i własną blokadę wysłania raz na lokalny dzień; harmonogram uwzględnia CET/CEST;
