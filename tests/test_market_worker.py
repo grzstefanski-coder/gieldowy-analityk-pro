@@ -1051,7 +1051,7 @@ class OOSStrategyBenchmarkWorkerTests(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         self.assertFalse(result["paper_trading_eligible"])
         self.assertEqual(result["round_trip_cost_pct"], 0.20)
-        self.assertEqual(set(result["strategies"]), {"ml", "momentum", "buy_and_hold"})
+        self.assertEqual(set(result["strategies"]), {"ml", "momentum", "breakout", "mean_reversion", "buy_and_hold"})
         self.assertNotIn("trades", result)
         self.assertGreater(result["oos_signal_count"], 0)
 
