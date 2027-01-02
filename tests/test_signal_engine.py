@@ -1647,3 +1647,49 @@ class MultiHorizonLearningTests(unittest.TestCase):
             result = compare_oos_strategy_benchmarks({}, {}, **kwargs)
             self.assertEqual(result["status"], "invalid_input")
             self.assertFalse(result["paper_trading_eligible"])
+
+
+class OOSRuleStrategyTests(unittest.TestCase):
+    def test_breakout_rule_uses_only_requested_oos_dates_and_next_open(self):
+        from signal_engine import _backtest_rule_on_oos_dates
+
+        rows = 60
+        dates = pd.bdate_range("2026-01-01", periods=rows, tz="UTC")
+        data = pd.DataFrame({
+            "Date": dates,
+            "Open": np.full(rows, 100.0),
+            "High": np.full(rows, 101.0),
+            "Low": np.full(rows, 99.0),
+            "Close": np.full(rows, 100.0),
+            "Volume": np.full(rows, 1000.0),
+        })
+        data.loc[40, ["Open", "High", "Low", "Close", "Volume"]] = [100, 112, 99, 110, 2000]
+        data.loc[41, ["Open", "High", "Low", "Close", "Volume"]] = [111, 113, 110, 112, 1200]
+        data.loc[50, ["Open", "High", "Low", "Close", "Volume"]] = [114, 116, 113, 115, 1100]
+        data.loc[52, ["Open", "High", "Low", "Close", "Volume"]] = [100, 120, 99, 118, 3000]
+
+        trades = _backtest_rule_on_oos_dates(
+            data, {dates[40]}, "breakout", horizon=10, cost=0.20,
+        )
+        self.assertEqual(len(trades), 1)
+        self.assertEqual(pd.Timestamp(trades[0]["signal_date"]), dates[40])
+        self.assertEqual(pd.Timestamp(trades[0]["entry_date"]), dates[41])
+        self.assertEqual(pd.Timestamp(trades[0]["exit_date"]), dates[50])
+        self.assertAlmostEqual(trades[0]["net_return_pct"], (115 / 111 - 1) * 100 - 0.20)
+
+    def test_mean_reversion_rule_is_available_as_separate_diagnostic(self):
+        from signal_engine import _backtest_rule_on_oos_dates
+
+        rows = 70
+        dates = pd.bdate_range("2026-01-01", periods=rows, tz="UTC")
+        close = np.r_[np.full(30, 120.0), np.linspace(119.0, 80.0, 40)]
+        data = pd.DataFrame({
+            "Date": dates, "Open": close,
+            "High": close * 1.01, "Low": close * 0.99,
+            "Close": close, "Volume": np.full(rows, 1000.0),
+        })
+        trades = _backtest_rule_on_oos_dates(
+            data, {dates[60]}, "mean_reversion", horizon=5, cost=0.20,
+        )
+        self.assertTrue(all(pd.Timestamp(row["signal_date"]) == dates[60] for row in trades))
+        self.assertTrue(all(pd.Timestamp(row["entry_date"]) > pd.Timestamp(row["signal_date"]) for row in trades))
